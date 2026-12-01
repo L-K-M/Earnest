@@ -552,7 +552,9 @@ and a merge only after the repository's stopping criteria are met.
   Android core/app unit tests, debug assembly and lint also passed in 7m15s.
 - A later complete Postgres-backed `go test -race -count=1 ./...` run passed,
   as did gofmt, `go vet`, backup tests and all 44 Python build/packaging tests.
-- Implementation started after this document: B0 is PR #237, B1 is PR #239,
-  B2 is PR #244 and B3 is PR #245. The B1 browser recheck measured zero movement of
+- Implementation started after this document: B0 is PR #237, B1 is PR #239 and
+  B3 is PR #245. B2 was implemented independently in this review as PR #244,
+  then closed without merging because equivalent work landed concurrently in
+  #234. The B1 browser recheck measured zero movement of
   the story's top coordinate and reduced total page CLS to 0.0044; the small
   remainder comes from the existing sidebar sync label changing width.
