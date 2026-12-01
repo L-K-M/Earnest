@@ -49,6 +49,7 @@ remaining backlog because the implementation and local verification are done.
 | Light-theme green failed AA and mobile had no `h1` | PR #240: the light green becomes `#2f7a74` (5.05:1 on white) and the mobile top-bar title becomes the page `h1`. Axe-core audit and a CSS regression. |
 | The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
 | Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
+| Image proxy responses omitted `Referrer-Policy` | Merged in #246: every proxy response sends `no-referrer`, matching `/v1/` and `/content/`. GLM's one major comment was refuted with the outbound-request evidence; all checks pass. |
 
 ## In flight from the 2026-12-01 Codex pass
 
@@ -474,12 +475,11 @@ HTML, so a revoked token silently serves old articles. Extend the bounded
 round-trip work in R8 to distinguish unauthorized `ApiException`s and route
 them through the existing expiry path.
 
-### C5: Small server hardening
+### C5: Bound the outbound host limiter
 
-The image proxy omits `Referrer-Policy` (`internal/imageproxy/imageproxy.go`)
-and the outbound host-limiter map (`internal/outbound/outbound.go`) never
-evicts idle hosts. Add the header and evict hosts that are not in use; both
-are small, isolated changes.
+The outbound host-limiter map (`internal/outbound/outbound.go`) never evicts
+idle hosts. Evict hosts that are not in use; this is a small, isolated change.
+The image-proxy `Referrer-Policy` half of this item merged in #246.
 
 ### C6: Correct the stale web-frame paragraph
 
@@ -796,8 +796,10 @@ it is redesigned.
   unverified by that pass.
 - The third pass opened PRs #246 (image proxy `Referrer-Policy`, C5), #252
   (session expiry throttle, R3) and #258 (search snippet highlighting, R10).
-  All three passed the local Go and web suites; CI and GLM review were still
-  pending when this document was written.
+  All three passed the local Go and web suites. #246 merged after every check
+  passed and the one GLM comment was refuted with outbound-request evidence;
+  #252 and #258 were still in the shared CI queue when this document was
+  written.
 - The third pass's read-only LongCat review of the macOS client completed. It
   confirmed the unbounded all-articles fetch and per-window refetch (R5) and
   found no defect beyond the recorded backlog; it specifically cleared the
