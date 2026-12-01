@@ -58,6 +58,9 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     var header: ArticleHeader?
     var imageOrigin: URL?
     var style = ReaderStyle.default
+    /// Identity of the entry the scheme's page belongs to, so two entries
+    /// with identical rendered content still reload as a new article.
+    var entryID: Int64?
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, url.scheme == "earnest-content", url.host == "article" else {
@@ -129,6 +132,16 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
         webView?.window?.makeFirstResponder(webView)
     }
 
+    /// Drop every trace of a previous document's find session: closing an
+    /// article or account must not leave its query, match banner or WebKit
+    /// highlight alive for the next one.
+    func resetFind() {
+        findVisible = false
+        findQuery = ""
+        findMatched = nil
+        clearFindHighlight()
+    }
+
     /// Two private-use characters in a row, which article text is very
     /// unlikely to contain; an article that had them would show them
     /// highlighted instead.
@@ -169,6 +182,7 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
 
 struct Reader: NSViewRepresentable {
     let html: String
+    var entryID: Int64? = nil
     var header: ArticleHeader? = nil
     var imageOrigin: URL? = nil
     var style: ReaderStyle = .default
@@ -195,8 +209,9 @@ struct Reader: NSViewRepresentable {
         if abs(web.pageZoom - zoom) > 0.001 { web.pageZoom = zoom }
         let scheme = context.coordinator.scheme
         guard scheme.html != html || scheme.header != header || scheme.imageOrigin != imageOrigin
-                || scheme.style != style || web.url == nil else { return }
+                || scheme.style != style || scheme.entryID != entryID || web.url == nil else { return }
         scheme.html = html
+        scheme.entryID = entryID
         scheme.header = header
         scheme.imageOrigin = imageOrigin
         scheme.style = style
@@ -263,7 +278,7 @@ struct Reader: NSViewRepresentable {
     private var article: some View {
         VStack(spacing: 0) {
             if reader.findVisible { findBar; Divider() }
-            Reader(html: window.html, header: header, imageOrigin: window.imageOrigin,
+            Reader(html: window.html, entryID: window.readingEntry?.id, header: header, imageOrigin: window.imageOrigin,
                    style: window.readerStyle, zoom: zoom, controller: reader)
                 .opacity(loading ? 0 : 1)
                 .overlay {

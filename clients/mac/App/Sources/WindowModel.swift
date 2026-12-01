@@ -245,6 +245,7 @@ import AppKit
     func endSession() {
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
+        reader.resetFind()
         search.reset()
         singleKeyShortcuts = true
         readerStyle = .default
@@ -1021,6 +1022,7 @@ import AppKit
     /// Loads the open article; a repeated load is not a new request to read it.
     func open(_ id: Int64?) {
         tasks["open"]?.cancel()
+        reader.resetFind()
         html = ""
         imageOrigin = nil
         readingEntry = nil

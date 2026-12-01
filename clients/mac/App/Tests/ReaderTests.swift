@@ -101,6 +101,48 @@ import EarnestKit
         XCTAssertFalse(reader.findVisible)
     }
 
+    func testResetFindClearsQueryMatchAndHighlight() {
+        final class RecordingWebView: WKWebView {
+            var searches: [String] = []
+            override func __find(_ string: String, with configuration: WKFindConfiguration?,
+                                 completionHandler: @escaping @MainActor (WKFindResult) -> Void) {
+                searches.append(string)
+            }
+        }
+        let web = RecordingWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let reader = ReaderController()
+        reader.webView = web
+        reader.showFind()
+        reader.findQuery = "ladder"
+        reader.resetFind()
+        XCTAssertFalse(reader.findVisible)
+        XCTAssertEqual(reader.findQuery, "")
+        XCTAssertNil(reader.findMatched)
+        XCTAssertEqual(web.searches, [ReaderController.unmatchable])
+    }
+
+    func testOpeningAnArticleDropsThePreviousFindSession() {
+        let window = WindowModel(app: AppModel())
+        window.reader.showFind()
+        window.reader.findQuery = "previous article"
+        // The reset happens before the request, so no logged-in session or
+        // network is needed to observe it.
+        window.open(42)
+        XCTAssertFalse(window.reader.findVisible)
+        XCTAssertEqual(window.reader.findQuery, "")
+        XCTAssertNil(window.reader.findMatched)
+    }
+
+    func testSigningOutDropsTheFindSession() {
+        let window = WindowModel(app: AppModel())
+        window.reader.showFind()
+        window.reader.findQuery = "private query"
+        window.endSession()
+        XCTAssertFalse(window.reader.findVisible)
+        XCTAssertEqual(window.reader.findQuery, "")
+        XCTAssertNil(window.reader.findMatched)
+    }
+
     private func attribute(_ value: NSObject, _ name: String) -> Any? {
         let selector = NSSelectorFromString(name)
         guard value.responds(to: selector) else { return nil }
