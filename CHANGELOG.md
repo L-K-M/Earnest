@@ -102,6 +102,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `update.sh`, `Makefile`, `scripts/build.sh`, `scripts/release.sh`
   (tag-only), CI, image verification and automated PR review.
 
+### Changed
+
+- The front page loads its entries, excerpts and feature images in batches
+  instead of one query per story, so a refresh costs a handful of queries
+  rather than several per story.
+
 ### Fixed
 
 - The Android home-screen widget renders instead of saying it can't show
