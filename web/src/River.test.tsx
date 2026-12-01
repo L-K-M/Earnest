@@ -325,6 +325,15 @@ describe('river interactions', () => {
     expect(onOpen).not.toHaveBeenCalled()
     expect(open).not.toHaveBeenCalled()
   })
+  it.each([
+    ['j', entries[0]],
+    ['k', entries[entries.length - 1]],
+  ])('starts %s navigation from the correct end when nothing is selected', async (key, expected) => {
+    const {onSelect}=mount(true,'disabled',null)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body,{key})
+    expect(onSelect).toHaveBeenCalledWith(expected)
+  })
   it('switches off single-key shortcuts', async () => {
     const {act}=mount(false)
     await screen.findByText('Article 1')
