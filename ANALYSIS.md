@@ -48,6 +48,7 @@ remaining backlog because the implementation and local verification are done.
 | Web materials, segmented front windows, sign-in composition, file inputs, search guidance, palette depth | Merged in #250: 806 web tests plus typecheck, lint, build and generated-client checks; screenshots at four widths with no horizontal overflow; GLM review returned zero actionable suggestions. |
 | Ask repeated submissions spent daily budget and cleared newer drafts | Merged in #268: a ref-based in-flight guard blocks repeats, the draft clears only when unchanged, and focused Pipeline regressions pass; GLM review returned zero actionable suggestions. |
 | Reader progress edge, translucent toolbar, deeper selected row | Merged in #256: scroll-driven scaleX with content-size observers, forced-colour fallbacks and a regression for height changes without scrolling; two minor-only review rounds. |
+| Stale signed-content 401 ended the Mac API session | Merged in #266: the reader falls back to authenticated content instead of signing out; ContentLoadingTests (34) and CI pass, GLM review returned zero actionable suggestions. |
 | Light-theme green failed AA and mobile had no `h1` | PR #240: the light green becomes `#2f7a74` (5.05:1 on white) and the mobile top-bar title becomes the page `h1`. Axe-core audit and a CSS regression. |
 | The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
 | Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
@@ -62,7 +63,6 @@ Move each row up to "Implemented in this review" only after its PR merges.
 | Item | Branch | Local verification |
 | --- | --- | --- |
 | Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests |
-| Stale signed-content 401 no longer ends the API session (PR #266) | `codex/mac-content-auth` | ContentLoadingTests, 34 tests; app build |
 
 ## Priority map
 
