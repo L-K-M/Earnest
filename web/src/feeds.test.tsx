@@ -184,7 +184,7 @@ describe('Feeds', () => {
     expect(screen.queryByText('Feed One')).toBeNull()
     expect(screen.getByText('Broken Feed')).toBeTruthy()
     fireEvent.change(input, {target: {value: 'nothing'}})
-    expect(screen.getByText(/No subscriptions match/)).toBeTruthy()
+    expect(screen.getByText(/No subscriptions match/).getAttribute('role')).toBe('status')
     fireEvent.change(input, {target: {value: ''}})
     expect(screen.getByText('Feed One')).toBeTruthy()
     expect(screen.getByText('Broken Feed')).toBeTruthy()
