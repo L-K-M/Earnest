@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useId, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {hasOriginalURL, type Entry, type ReaderActions, type Subscription} from './reader'
 import {readerURL} from './reader'
@@ -14,6 +14,45 @@ import {longDate} from './format'
 // A shortcut reminder for the toolbar's spare room: keys pressed alone and
 // what they do, such as j and k for the next or previous article.
 export type KeyHint = {keys: readonly string[]; label: string}
+
+// A slim reading-progress edge at the top of the reader pane. It reads the
+// scroller directly and writes a transform, so ordinary scrolling causes no
+// React re-render. The bar is decorative: the article itself and the scroll
+// position carry the same information to assistive technology.
+function ReadingProgress({scroller, entryID}: {scroller: RefObject<HTMLDivElement | null>; entryID?: number}) {
+  const bar = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const update = () => {
+      const range = node.scrollHeight - node.clientHeight
+      const value = range > 0 ? Math.min(1, Math.max(0, node.scrollTop / range)) : 0
+      if (bar.current) bar.current.style.transform = `scaleX(${value})`
+    }
+    update()
+    node.addEventListener('scroll', update, {passive: true})
+    if (typeof ResizeObserver === 'undefined') return () => node.removeEventListener('scroll', update)
+    // The scroller's own box does not grow when its content does; observe
+    // the content too, so images, fonts and async sections refresh the bar
+    // without waiting for the user to scroll.
+    let observer = new ResizeObserver(update)
+    const observe = () => {
+      observer.disconnect()
+      observer = new ResizeObserver(update)
+      for (const target of [node, ...node.children]) observer.observe(target)
+    }
+    observe()
+    // Sections are added and replaced as summaries and bodies settle.
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observe)
+    mutations?.observe(node, {childList: true, subtree: true})
+    return () => {
+      node.removeEventListener('scroll', update)
+      observer.disconnect()
+      mutations?.disconnect()
+    }
+  }, [scroller, entryID])
+  return <div className="reader-progress" aria-hidden="true"><span ref={bar} /></div>
+}
 
 export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = []}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]}) {
   const online = useOnline()
@@ -33,6 +72,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   // reader's own address, and the original is not offered at all.
   const original = hasOriginalURL(entry) ? entry.url : undefined
   const shareURL = original ?? window.location.href
+  const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => { title.current?.focus({preventScroll: true}) }, [entry.id])
   useEffect(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)')
@@ -89,6 +129,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const date = entry.published_at || entry.first_seen_at
   const shelf = state.shelf.value === 'done' ? 'Done' : state.shelf.value === 'later' ? 'Later' : ''
   return <article className="reader" aria-labelledby={`${ids}-title`} data-theme={surface} data-font={typography.font} style={{'--measure': typography.measure} as React.CSSProperties}>
+    <ReadingProgress scroller={scroller} entryID={entry.id} />
     <div className="reader-toolbar" role="group" aria-label="Article actions">
       <button type="button" className="tool back" onClick={onClose} title="Back (Esc or c)" aria-keyshortcuts="Escape c"><Icon name="back" /><span className="label">Back</span></button>
       <span className="tool-divider" aria-hidden="true" />
@@ -105,7 +146,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
       {original && <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
       <button type="button" className="tool secondary" popoverTarget={`${ids}-typography`} title="Typography for this feed"><Icon name="type" /><span className="label">Typography</span></button>
     </div>
-    <div className="reader-scroll">
+    <div className="reader-scroll" ref={scroller}>
       <header className="article-header">
         <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>

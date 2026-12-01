@@ -278,7 +278,7 @@ dd {margin: 0}
    shows while it loads. */
 .entry-thumb {width: 4rem; height: 4rem; border-radius: var(--r1); object-fit: cover; background: var(--hover)}
 .entry:hover {background: var(--hover)}
-.entry[data-selected] {background: var(--selected)}
+.entry[data-selected] {background: color-mix(in oklab, var(--selected) 82%, var(--brand))}
 .entry[aria-current=page] {box-shadow: inset 3px 0 0 var(--brand)}
 .entry:focus-visible {outline: 2px solid var(--brand); outline-offset: -2px}
 /* A title keeps its place in every state. Reading an article narrows the
@@ -318,6 +318,8 @@ dd {margin: 0}
 
 /* Reader */
 .reader {display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--surface); color: var(--ink)}
+.reader-progress {flex: none; height: 3px; background: var(--surface-2); overflow: hidden}
+.reader-progress > span {display: block; width: 100%; height: 100%; background: var(--brand); transform: scaleX(0); transform-origin: 0 50%}
 .reader-toolbar {display: flex; align-items: center; gap: 2px; padding: var(--s1) var(--s2); border-bottom: 1px solid var(--line); background: var(--surface); overflow-x: auto; scrollbar-width: none}
 .tool {display: inline-flex; align-items: center; gap: .35rem; flex: none; min-height: var(--control); padding: 0 .6rem; border: 0; border-radius: var(--r2); background: transparent; color: var(--ink); font-size: var(--step--1); font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer}
 .tool:hover {background: var(--hover)}
@@ -648,4 +650,12 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 @media (forced-colors: active) {
   .sidebar, .topbar, dialog.drawer, .popover, .context-menu, dialog.palette, dialog.shortcuts, .toast {background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none}
   dialog::backdrop {background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none}
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .reader-toolbar {background: color-mix(in oklab, var(--surface) 84%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2)}
+}
+@media (forced-colors: active) {
+  .reader-toolbar {background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none}
+  .reader-progress {background: CanvasText}
+  .reader-progress > span {background: Highlight}
 }
