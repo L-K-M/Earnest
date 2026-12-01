@@ -1,11 +1,11 @@
 # Earnest engineering and product backlog
 
-Consolidated on 2026-12-02 from two concurrent full project reviews (Codex and
-a second agent) against baseline
-`9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9`. The earlier review records under
-`docs/plans/` remain historical evidence; this document is the forward-looking,
-shovel-ready list. Duplicate findings from the two passes are folded together
-under one entry.
+Consolidated on 2026-12-02 from three concurrent full project reviews against
+baseline `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9` (Codex and two agents,
+including a pass that ran the web client live at several window sizes and
+reviewed the macOS client). The earlier review records under `docs/plans/`
+remain historical evidence; this document is the forward-looking, shovel-ready
+list. Duplicate findings from the passes are folded together under one entry.
 
 ## Historical review record
 
@@ -48,9 +48,25 @@ remaining backlog because the implementation and local verification are done.
 | --- | --- |
 | P1 | R1, R2, R3, R4, R5, R6 |
 | P2 | R7, R8, R9, R10, R11, R12, R13, R14 |
-| P3 | R15 through R22 |
-| Delight | R23 through R29 |
-| Design quality | R30 through R32 |
+| P3 | R15 through R22, R33, R34, R35 |
+| Delight | R23 through R29, R36 through R38 |
+| Design quality | R30 through R32, R39 |
+
+## Web accessibility
+
+Three concrete gaps at the baseline, all cheap:
+
+- **Light-theme green fails AA.** `--green: #428e87` on the white front-page
+  card is 3.85:1 for the small "Read" label, below the 4.5:1 AA threshold.
+  `#2f7a74` gives 5.05:1 on white and 4.67:1 on the paper background. Dark,
+  black and e-ink themes pass.
+- **The mobile layout has no level-one heading.** The only `h1` is the brand
+  lockup; below 1099 px the sidebar becomes a dialog and the `h1` leaves the
+  accessibility tree, while the top bar title is a `p`. Make the top bar title
+  an `h1` on the narrow layout.
+- **The sidebar resize handle is outside every landmark.** It is focusable and
+  labelled but sits in a plain `div` beside the `nav`, so automated audits report
+  content outside landmarks.
 
 ## Correctness and performance
 
@@ -93,6 +109,8 @@ Above 759px the web keeps list and reader side by side. At 800px the measured
 reader is only 368px wide. Introduce an intermediate layout that gives an open
 article the workspace while retaining a clear Back control and restoring list
 scroll/selection on return. Verify 760, 800, 900, 1024 and 1100px.
+At 900px the reader toolbar also collapses to icon-only buttons; keep the most
+important labels or make the compromise explicit.
 
 ### R5: Bound Mac list refresh and row work
 
@@ -159,6 +177,8 @@ Web typography controls theme, measure and font but not size. Android has local
 zoom and Mac has window zoom; there is no synced reading size. Design one
 bounded scale in the shared settings schema, preserve per-feed overrides and
 apply it to header and content. Test 200% text on every client.
+The font choice needs a live preview too, and the current dyslexia option is
+Verdana with extra letter and word spacing rather than a dedicated face.
 
 ### R13: Make onboarding measurement non-blocking
 
@@ -221,6 +241,26 @@ Feed deletion, credential clearing and some account actions still use
 `window.confirm`. Use a styled destructive confirmation with safe defaults,
 Escape behavior and focus restoration, matching the rest of the interface.
 
+### R33: Unread counts for folders and labels
+
+Counts are requested only in unread-count mode and return per-feed totals. The
+sidebar sums a folder total client-side, but label rows carry no count and
+river mode shows no per-feed signal. Extend the counts query to folders and
+labels and decide whether river mode shows a compact per-feed unread dot.
+
+### R34: Group Android Edition by feed
+
+The web groups Edition by subscription for deterministic order; Android still
+renders a flat sequence-sorted list. Reuse the same grouping and show the feed
+icon or letter mark, matching the web and Mac readers.
+
+### R35: Protocol and parser hardening
+
+Wrong-method requests return 404 instead of 405, and the feed charset scanner
+rejects a literal `<!DOCTYPE` or `<!ENTITY` anywhere in a document, including
+article text. Keep the XML attack rejection but narrow the scan to the prolog,
+and answer known paths with 405 when the method is wrong.
+
 ## Delightful additions
 
 ### R23: Morning paper colophon
@@ -264,6 +304,24 @@ A device-local Previously read view grouped by day could make the archive
 useful without turning Done into a dumping ground. Provide clear retention and
 never sync private history as a surprise.
 
+### R36: Give agent briefs their own surface
+
+Briefs are `<details>` rows nested in the Today river. Promote them to a panel
+with the prompt, the source-version fingerprint and a dry run, so an agent's
+morning brief is reproducible rather than a row among articles.
+
+### R37: Per-feed quiet hours
+
+A feed that posts constantly could be silenced for a window without
+unsubscribing. This needs a policy decision about what quiet means for counts,
+retention and agent briefs before it is built.
+
+### R38: Reply-to-article drafts
+
+For newsletters, a mailto draft or a saved note would connect reading to
+writing. Scope and privacy need care: never send publisher addresses or stored
+article text to a third party without an explicit action.
+
 ## Design quality
 
 ### R30: Update pre-front-page settings copy
@@ -285,9 +343,16 @@ Useful touches: calmer sync-state transitions, consistent relative timestamps,
 a more informative masthead and clearer selected rows in dark mode. Avoid
 decorative gradients, excess transparency and gratuitous motion in a reader.
 
+### R39: Make the web sidebar sync foot as informative as the Mac one
+
+The Mac sidebar foot shows transfer, pending changes and a relative last-synced
+time on a 30-second timeline. The web foot says only "Reading actions synced".
+Bring the same richness to the web, including the offline note and the number of
+waiting actions.
+
 ## Additional findings from the concurrent Codex pass
 
-These were not already covered above. Entries that duplicate R1-R32 are folded
+These were not already covered above. Entries that duplicate R1-R39 are folded
 there rather than repeated.
 
 ### C1: Index pending writes in `SyncClient.state`
@@ -383,6 +448,30 @@ existing batch write path.
 Add first-run hints for swipe-to-turn and long-press actions, and the
 per-article Load Images control the Mac reader already has.
 
+## Additional performance candidates
+
+Code-reading claims from the review backlog that are not covered by R1-R39.
+Each needs a measurement (query plan, timing or a large-account trace) before
+it is redesigned.
+
+- **Native Activity history paging.** Mac and Android loop until the activity
+  history is exhausted on every refresh. Bound the initial window and page on
+  demand, as R1 proposes for the web.
+- **JSON Feed parsing buffers every item.** `internal/feed/jsonfeed.go`
+  accumulates all raw items before decoding; stream them instead.
+- **Gemini embeddings are one request per text.** `internal/llm/gemini.go` does
+  not use the batch endpoint.
+- **`semantic_queries` grows forever.** `internal/service/semantic.go` caches
+  every distinct search description with no TTL or LRU.
+- **Ask loads full source text per fused candidate.** `internal/service/ask.go`
+  issues one content query per candidate in a loop.
+- **`pipelinePending` sweeps entries per pass.** `internal/store/embed_pipeline.go`
+  has no pending-work table or processed-seq watermark.
+- **Android builds an OkHttpClient per API instance.** Share one client and
+  connection pool.
+- **Android re-parses subscription and mute JSON on the UI thread.**
+  `River.fields()` parses raw JSON on every membership check.
+
 ## Explicit deferrals and non-findings
 
 - Android's HTTPS-only origin check is not a general plain-HTTP support bug:
@@ -422,3 +511,7 @@ per-article Load Images control the Mac reader already has.
   isolated Postgres 18 + pgvector container. Full `make check`, native
   Xcode/Gradle builds, real providers and production deployment remain
   unverified by that pass.
+- The third pass opened PRs #246 (image proxy `Referrer-Policy`, C5), #252
+  (session expiry throttle, R3) and #258 (search snippet highlighting, R10).
+  All three passed the local Go and web suites; CI and GLM review were still
+  pending when this document was written.
