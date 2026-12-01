@@ -21,7 +21,7 @@ function withShelf(entry: Entry, value: 'none' | 'later' | 'done'): Entry {
   return {...entry, state: {...entry.state, shelf: {...entry.state.shelf, value}}}
 }
 afterEach(() => {cleanup();vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();virtualItems.items=[0,1];observers.length=0;observed.length=0})
-function mount(shortcuts=true, blurbStatus="disabled", selected=entries[0], rows=entries, subscriptions: Subscription[]=[], reading=false) {
+function mount(shortcuts=true, blurbStatus="disabled", selected: Entry | null = entries[0], rows=entries, subscriptions: Subscription[]=[], reading=false) {
   vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? {blurb:blurbStatus} : path.startsWith('/v1/positions') ? {seq:0} : {entries:rows})
   const act = vi.fn().mockResolvedValue(undefined)
   const actions: ReaderActions = {act,state:entry=>entry.state}
@@ -314,6 +314,15 @@ describe('river interactions', () => {
     const open = vi.spyOn(window,'open').mockReturnValue(null)
     await screen.findByText('Article 1')
     fireEvent.keyDown(document.body,{key:'v'})
+    expect(open).not.toHaveBeenCalled()
+  })
+  it('does not act on the first row when nothing is selected', async () => {
+    const {act,onOpen}=mount(true,'disabled',null)
+    const open = vi.spyOn(window,'open').mockReturnValue(null)
+    await screen.findByText('Article 1')
+    for (const key of ['e','s','f','m','o','Enter','v']) fireEvent.keyDown(document.body,{key})
+    expect(act).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
     expect(open).not.toHaveBeenCalled()
   })
   it('switches off single-key shortcuts', async () => {

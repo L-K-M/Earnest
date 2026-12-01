@@ -293,8 +293,12 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
       const index = entries.findIndex(entry => entry.id === selected?.id)
-      const entry = entries[Math.max(0, index)]
-      if (!entry) return
+      // j and k can start from nothing by choosing an end of the list. Every
+      // other single-key action needs a selected row: acting on the first
+      // article just because none was selected marks or opens the wrong one.
+      if (index < 0 && event.key !== 'j' && event.key !== 'k') return
+      const entry = index < 0 ? undefined : entries[index]
+      if (!entry && index >= 0) return
       if (event.key === 'j' || event.key === 'k') {
         event.preventDefault()
         const next = index < 0 ? (event.key === 'j' ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'j' ? 1 : -1)))
@@ -302,6 +306,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         move(next, index, inList)
         return
       }
+      if (!entry) return
       // Enter belongs to whatever control has focus (a link, a button, the
       // summary of a brief); it opens the selection only from plain content.
       if (event.key === 'o' || event.key === 'Enter') { if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return; event.preventDefault(); open(entry); return }
