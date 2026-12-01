@@ -53,6 +53,8 @@ remaining backlog because the implementation and local verification are done.
 | The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
 | Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
 | Image proxy responses omitted `Referrer-Policy` | Merged in #246: every proxy response sends `no-referrer`, matching `/v1/` and `/content/`. GLM's one major comment was refuted with the outbound-request evidence; all checks pass. |
+| Every authenticated request rewrote the session row | Merged in #252: `ResolveSession` reads first and only extends the idle expiry when it was last written more than a minute ago, or the session is already at its absolute limit. Sliding expiry, remembered sessions and the absolute cap are covered by clock-controlled regressions. |
+| Search snippets did not mark their matches | Merged in #275: query terms are highlighted with `<mark>`, deduplicated and sorted longest-first, bounded and escaped. Regression tests cover the marked term, the unchanged text, the shared-prefix case and a one-character query. |
 
 ## In flight from the 2026-12-01 Codex pass
 
@@ -795,11 +797,15 @@ it is redesigned.
   Xcode/Gradle builds, real providers and production deployment remain
   unverified by that pass.
 - The third pass opened PRs #246 (image proxy `Referrer-Policy`, C5), #252
-  (session expiry throttle, R3) and #258 (search snippet highlighting, R10).
-  All three passed the local Go and web suites. #246 merged after every check
-  passed and the one GLM comment was refuted with outbound-request evidence;
-  #252 and #258 were still in the shared CI queue when this document was
-  written.
+  (session expiry throttle, R3) and #258 (search snippet highlighting, R10),
+  all now merged. #246's one GLM major comment was refuted with
+  outbound-request evidence. #252 and its successor #275 went through review
+  rounds that added the remembered-session and absolute-cap regressions, the
+  SQL/Go invariant comment, the longest-first and bounded highlight regex,
+  and the one-character query case. The `web/search-snippet-highlight`
+  branches did not trigger `pull_request` CI on synchronize in the shared
+  queue; the change was rebased onto current main as #275, which triggered CI
+  normally.
 - The third pass's read-only LongCat review of the macOS client completed. It
   confirmed the unbounded all-articles fetch and per-window refetch (R5) and
   found no defect beyond the recorded backlog; it specifically cleared the
