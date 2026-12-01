@@ -49,3 +49,12 @@ it('withoutFeedOverride is a no-op when the feed has no override',()=>{
   const settings={...defaultSettings,feed_overrides:{'9':{measure:72}}}
   expect(withoutFeedOverride(settings,'4')).toBe(settings)
 })
+it('keeps the retention field a number when cleared',async()=>{
+  vi.mocked(request).mockResolvedValue({...defaultSettings,rev:12})
+  render(<Settings settings={{...defaultSettings,today_decay_days:7,rev:11}} onSaved={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('River retention in days'),{target:{value:''}})
+  fireEvent.click(screen.getByRole('button',{name:'Save settings'}))
+  await waitFor(()=>expect(vi.mocked(request)).toHaveBeenCalled())
+  const body=JSON.parse(String(vi.mocked(request).mock.calls[0][1]?.body)) as Record<string,unknown>
+  expect(body.today_decay_days).toBe(defaultSettings.today_decay_days)
+})
