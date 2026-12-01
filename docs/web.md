@@ -255,6 +255,8 @@ in-memory server for server steps, and checks the manifest and step language so
 new fixtures/operations cannot disappear from the drift gate. Local tests cover
 stale request-generation acknowledgements and immutable retries as well.
 
-The isolated article frame keeps its own keyboard focus. App shortcuts resume
-when focus returns to the reader toolbar or article list; the frame does not run
-a keyboard-forwarding script or gain script permissions.
+The article frame is sandboxed on the content origin. It runs one script of
+Earnest's own, admitted by its hash in the page's Content-Security-Policy: it
+reports the article's height and passes scrolling keys and single-key
+shortcuts to the reader. The sandbox allows scripts but never the same origin,
+so the sanitizer and the policy still stop every script an article carries.

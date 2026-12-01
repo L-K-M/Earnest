@@ -195,6 +195,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Manage feeds says "about 1 post a day" rather than "1 posts a day", and
+  web Settings and onboarding call the Today decay "Days Today feeds stay in
+  the river" instead of "River retention in days", which read like deleting
+  articles.
 
 ### Changed
 

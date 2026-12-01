@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {Link, useBlocker} from './router'
 import {
-  CADENCES, EXTRACT_MODES, groupByFolder, healthPending, isFirehose, newOp, normalizeFeedURLInput, parseCredentialHeaders, summarizeImport,
+  CADENCES, EXTRACT_MODES, groupByFolder, healthPending, isFirehose, newOp, normalizeFeedURLInput, parseCredentialHeaders, postsPerDay, summarizeImport,
   createFolder, createMute, deleteFolder, deleteMute, explainHealth, exportOPML, importKept, importOPML, readFileText, summarizeKeptImport,
   listFolders, listMutes, listSubscriptions, patchSubscription, refreshSubscription, renameFolder, subscribe, unsubscribe,
   type Folder, type KeptImportReport, type MissingFeeds, type Mute, type OPMLResult, type SubscribeBody, type Subscription, type SubscriptionPatch,
@@ -446,7 +446,7 @@ function SubscriptionRow({sub, folders, busy, act}: {sub: Subscription; folders:
           {sub.health.last_success_at && ` Succeeded ${when(sub.health.last_success_at)}.`}
           {sub.health.next_fetch_at && ` Next fetch ${when(sub.health.next_fetch_at)}.`}
           {sub.health.http_status > 0 && ` HTTP ${sub.health.http_status}.`}
-          {sub.health.posts_per_day > 0 && ` About ${Math.round(sub.health.posts_per_day * 10) / 10} posts a day.`}
+          {sub.health.posts_per_day > 0 && ` About ${postsPerDay(sub.health.posts_per_day)}.`}
         </p>}
         <Credentials sub={sub} busy={busy} patch={patch} />
         <button disabled={busy} onClick={() => { void act(() => refreshSubscription(sub.id), 'Refresh requested.') }}>Refresh now</button>
@@ -464,7 +464,7 @@ function healthSummary(sub: Subscription) {
   if (explanation) {
     return <span className="feed-health-problem"><strong>Failing:</strong> {explanation}{sub.health.consecutive_failures > 1 && ` It has failed ${sub.health.consecutive_failures} times in a row.`}</span>
   }
-  const posts = sub.health.posts_per_day > 0 ? ` · about ${Math.round(sub.health.posts_per_day * 10) / 10} posts a day` : ''
+  const posts = sub.health.posts_per_day > 0 ? ` · about ${postsPerDay(sub.health.posts_per_day)}` : ''
   return <>Healthy{posts}.</>
 }
 

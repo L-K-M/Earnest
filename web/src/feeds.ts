@@ -95,6 +95,13 @@ export function explainHealth(health: FeedHealth | undefined): string | null {
   return HEALTH_EXPLANATIONS[health.error_class] ?? `Fetch failed (${health.error_class}).`
 }
 
+// postsPerDay says how often a feed publishes, to one decimal, with the noun
+// agreeing with the number: "1 post a day", "2.5 posts a day".
+export function postsPerDay(rate: number): string {
+  const rounded = Math.round(rate * 10) / 10
+  return `${rounded} ${rounded === 1 ? 'post' : 'posts'} a day`
+}
+
 // Feeds above twenty posts a day are marked firehose by the service.
 export const FIREHOSE_POSTS_PER_DAY = 20
 export function isFirehose(sub: Subscription): boolean {
