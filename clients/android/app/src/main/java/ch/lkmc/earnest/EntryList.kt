@@ -628,7 +628,7 @@ internal fun EntryRow(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(ReaderSpace.xs))
-            Text(entry.firstSeenAt.relativeTime(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
+            Text(entryRowDate(entry).relativeTime(), style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1)
             if (kept) {
                 Icon(
                     EarnestIcons.KeptSelected,

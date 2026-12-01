@@ -49,6 +49,12 @@ internal fun entryDateLabel(entry: CachedEntry, zone: ZoneId = ZoneId.systemDefa
     return instant?.atZone(zone)?.format(DateTimeFormatter.ofPattern("MMM d, yyyy")) ?: ""
 }
 
+/**
+ * The timestamp a list row shows: the publication date, falling back to when
+ * Earnest first saw the entry, as [entryDateLabel] does for the reader.
+ */
+internal fun entryRowDate(entry: CachedEntry): String = entry.publishedAt?.takeIf { it.isNotBlank() } ?: entry.firstSeenAt
+
 /** The publisher's page, when the entry carries a browsable URL. */
 internal fun originalUrl(entry: CachedEntry): String? =
     entry.url.takeIf { it.isNotBlank() }?.let { url ->

@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Android article rows show when the article was published, falling back to
+  when Earnest first saw it, like the reader and the other clients. Rows of
+  an imported backlog no longer all say "now".
 
 ### Changed
 
