@@ -14,6 +14,21 @@ final class TestTokens: TokenStore, @unchecked Sendable {
     func delete() throws { lock.withLock { token = nil } }
 }
 
+private final class CountingSyncStore: SyncStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var snapshot = SyncSnapshot()
+    private(set) var loads = 0
+
+    func load() throws -> SyncSnapshot {
+        lock.withLock { loads += 1 }
+        return snapshot
+    }
+
+    func save(_ snapshot: SyncSnapshot) throws {
+        self.snapshot = snapshot
+    }
+}
+
 /// Each test owns one queue; serialization prevents URLProtocol's global registry crossing tests.
 final class ScriptedHTTP: URLProtocol {
     struct Reply: Sendable {
@@ -128,6 +143,34 @@ final class ScriptedHTTP: URLProtocol {
 }
 
 extension NetworkTests {
+    @Test @MainActor func changePagesDoNotReloadSnapshotForCursor() async throws {
+        let store = CountingSyncStore()
+        let engine = SyncEngine(store: store)
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let initialLoads = store.loads
+
+        let session = ScriptedHTTP.install([
+            .init(path: "/v1/mutes", body: "[]"),
+            .init(path: "/v1/settings", body: readerSettingsJSON),
+            .init(path: "/v1/changes", body: #"{"changes":[{"rev":2,"type":"entry.created","payload":{"entry":{"id":1,"subscription_id":1,"seq":1,"rev":2}}}],"next":{"generation":"g1","rev":2},"next_cursor":"g1:2"}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[{"rev":3,"type":"entry.created","payload":{"entry":{"id":2,"subscription_id":1,"seq":2,"rev":3}}}],"next":{"generation":"g1","rev":3},"next_cursor":"g1:3"}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g1","rev":3},"next_cursor":"g1:3"}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g1","rev":3},"next_cursor":"g1:3"}"#),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: TestTokens(), session: session)
+
+        _ = try await SyncCoordinator(engine: engine, api: api).synchronize()
+
+        // Startup, river resources, each page's atomic apply, the final empty
+        // page, outbox inspection and the post-push pull. Reading the cursor
+        // for the next request must not decode the full snapshot again.
+        #expect(store.loads - initialLoads == 10)
+        #expect(try engine.snapshot().cursor == Cursor(generation: "g1", rev: 3))
+        ScriptedHTTP.assertFinished()
+    }
+
     @Test @MainActor func missingRiverInputsLeaveBootstrapIncomplete() async throws {
         let engine = SyncEngine(store: MemorySyncStore())
         var replies: [ScriptedHTTP.Reply] = [.init(path: "/v1/bootstrap", body: #"{"generation":"g","rev":0}"#)]

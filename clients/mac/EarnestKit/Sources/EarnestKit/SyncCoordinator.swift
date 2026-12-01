@@ -94,15 +94,16 @@ public struct SyncReport: Sendable {
     }
 
     private func pull() async throws {
+        guard var cursor = try engine.snapshot().cursor else { throw SyncError.invalidPage }
         while true {
             try Task.checkCancellation()
-            guard let cursor = try engine.snapshot().cursor else { throw SyncError.invalidPage }
             let page = try await api.changes(cursor: "\(cursor.generation):\(cursor.rev)")
             try Task.checkCancellation()
             let next = Cursor(generation: page.next.generation, rev: page.next.rev)
             try engine.apply(page.changes ?? [], next: next)
             if (page.changes ?? []).isEmpty { return }
             guard next.rev > cursor.rev else { throw SyncError.invalidPage }
+            cursor = next
         }
     }
 
