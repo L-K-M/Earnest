@@ -170,3 +170,14 @@ it('puts translucent materials behind a backdrop-filter support check', () => {
   expect(block).toMatch(/\.sidebar\s*\{[^}]*backdrop-filter:\s*blur/)
   expect(block).toMatch(/dialog\.palette[^{]*\{[^}]*backdrop-filter:\s*blur/)
 })
+
+// The front page's "Read" label is small text, not an icon, so its tone needs
+// the AA text ratio on the card surfaces it sits on.
+it('keeps the read label legible on the front page card', () => {
+  const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
+  const green = base.get('green')
+  expect(green).toBeTruthy()
+  for (const surface of ['#ffffff', '#f8f6ef']) {
+    expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
+  }
+})

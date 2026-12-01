@@ -691,11 +691,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     }
   }
 
+  // A river that is not reading has no title to show. Keep the top bar's flex
+  // spacer, but do not render an empty level-one heading.
+  const topbarTitle = route.name === 'river' ? (reading ? view.title : '') : route.name === 'front' && reading && openEntry ? openEntry.title : pageTitle
   return <div className={`app${reading ? ' is-reading' : ''}`} style={{'--sidebar': `${paneWidths.navigation.value}px`, '--list-width': `${paneWidths.list.value}px`} as CSSProperties}>
     <a className="skip-link" href="#main" onClick={event => {event.preventDefault();document.getElementById('main')?.focus()}}>Skip to content</a>
     {narrow && <header className="topbar">
       <button type="button" className="icon-button" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => drawer.current?.showModal()}><Icon name="menu" /><span className="sr-only">Menu</span></button>
-      <p className="topbar-title">{route.name === 'river' ? (reading ? view.title : '') : route.name === 'front' && reading && openEntry ? openEntry.title : pageTitle}</p>
+      {topbarTitle ? <h1 className="topbar-title">{topbarTitle}</h1> : <span className="topbar-title" aria-hidden="true" />}
       {syncTone !== 'quiet' && <span className={`sync-dot ${syncTone}`} title={syncText}><Icon name={syncTone === 'problem' ? 'warning' : 'sync'} size={16} /><span className="sr-only">{syncText}</span></span>}
       <Link to="/search" className="icon-button"><Icon name="search" /><span className="sr-only">Search</span></Link>
       <button type="button" className="icon-button" onClick={() => palette.current?.openPalette()}><Icon name="command" /><span className="sr-only">Command palette</span></button>

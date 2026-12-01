@@ -30,7 +30,7 @@
   --plum: #8e3b68;
   --purple: #916e9d;
   --blue: #3e8aab;
-  --green: #428e87;
+  --green: #2f7a74;
   --glow: rgb(254 223 193 / .6);
   --shadow: 0 1px 2px rgb(40 36 30 / .08), 0 10px 32px rgb(40 36 30 / .14);
 }
@@ -57,7 +57,7 @@
     --plum: light-dark(#8e3b68, #da7fad);
     --purple: light-dark(#916e9d, #b38fc0);
     --blue: light-dark(#3e8aab, #5aa5c7);
-    --green: light-dark(#428e87, #5ea9a2);
+    --green: light-dark(#2f7a74, #5ea9a2);
     --glow: light-dark(rgb(254 223 193 / .6), rgb(234 95 18 / .12));
     --shadow: 0 1px 2px light-dark(rgb(40 36 30 / .08), rgb(0 0 0 / .4)), 0 10px 32px light-dark(rgb(40 36 30 / .14), rgb(0 0 0 / .45));
   }
@@ -458,7 +458,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .app {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr)}
   .navigation-pane {display: none}
   .topbar {display: flex; align-items: center; gap: var(--s1); min-height: 3rem; padding: max(var(--s1), env(safe-area-inset-top)) max(var(--s2), env(safe-area-inset-right)) var(--s1) max(var(--s2), env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--paper)}
-  .topbar-title {flex: 1; min-width: 0; margin: 0 var(--s1); overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap}
+  .topbar-title {flex: 1; min-width: 0; margin: 0 var(--s1); overflow: hidden; font-size: var(--step-0); font-weight: 600; text-overflow: ellipsis; white-space: nowrap}
   .sync-dot {display: inline-flex; color: var(--ink-muted)}
   .sync-dot.problem {color: var(--danger)}
   dialog.drawer {width: min(20rem, 88vw); max-width: none; height: 100dvh; max-height: none; margin: 0; inset: 0 auto 0 0; padding: 0 0 0 env(safe-area-inset-left); border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--paper); overflow: hidden}
