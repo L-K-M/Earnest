@@ -380,16 +380,16 @@ function Session({onLogout}: {onLogout: () => void}) {
   // shelf and a tombstone are left alone.
   // A plain function, published through the ref above: the notification
   // effect and the memoized openers all call the current render's actions.
+  // Assigning during render keeps the ref current without an effect that
+  // would re-run on every render; the closure only reads this render's
+  // actions, which are equivalent until the next render replaces them.
   const markOpened = (entry: Entry) => {
     if (actions.deleted?.(entry)) return
     const state = actions.state(entry)
     if (state.seen.value !== 'unseen' || state.shelf.value === 'done') return
     void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
   }
-  // The ref must hold the current render's actions, so it is republished on
-  // every render; its changing identity is the point.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { markOpenedRef.current = markOpened }, [markOpened])
+  markOpenedRef.current = markOpened
 
   const openArticle = useCallback((entry: Entry, options: {view?: ViewRef | FrontTarget; mode?: OpenMode} = {}) => {
     if (!alive.current) return
@@ -419,7 +419,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     markOpenedRef.current(entry)
     const now = routeRef.current
     const target = now.name === 'river' ? now.view : now.name === 'front' ? {kind: 'front' as const, period: now.period} : DAILY
-    openArticle(entry, {view: target, mode: 'push'})
+    return openArticle(entry, {view: target, mode: 'push'})
   }, [openArticle])
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {

@@ -26,7 +26,7 @@ vi.mock('./search/Search', async importOriginal => {
   const actual = await importOriginal<typeof import('./search/Search')>()
   return {...actual, Search: ({onOpen}: {onOpen: (entry: Entry) => void}) => <section><h2>Search results</h2><button onClick={() => onOpen(entries[0] as Entry)}>Open search result</button></section>}
 })
-vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,settings,hints = []}: {entry: Entry; onClose: () => void; settings: ReadingSettings; hints?: readonly KeyHint[]}) => <article><h2>{entry.title}</h2><button onClick={onClose}>Back</button><p data-testid="hints" data-settings-rev={settings.rev}>{hints.map(hint => `${hint.keys.join(' ')}: ${hint.label}`).join('; ')}</p></article>}))
+vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,onOpen,settings,hints = []}: {entry: Entry; onClose: () => void; onOpen?: (entry: Entry) => void; settings: ReadingSettings; hints?: readonly KeyHint[]}) => <article><h2>{entry.title}</h2><button onClick={onClose}>Back</button>{onOpen && <button onClick={() => onOpen(entries[1] as Entry)}>Open similar</button>}<p data-testid="hints" data-settings-rev={settings.rev}>{hints.map(hint => `${hint.keys.join(' ')}: ${hint.label}`).join('; ')}</p></article>}))
 
 let queryClient: QueryClient
 beforeEach(async () => {
@@ -161,6 +161,14 @@ it('marks an article opened from search read, like opening it from a list', asyn
   fireEvent.click(screen.getByRole('button', {name: 'Open search result'}))
   await waitFor(() => expect(location.pathname).toBe('/front/articles/4'))
   await waitFor(() => expect(act).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive'))
+})
+
+it('marks an article opened from the reader read', async () => {
+  await start('/feeds/8/articles/4')
+  await screen.findByRole('heading', {name: 'Article 4'}, {timeout: 5000})
+  expect(act).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name: 'Open similar'}))
+  await waitFor(() => expect(act).toHaveBeenCalledWith(entries[1], 'seen', 'seen', 'passive'))
 })
 
 it('explains an article that no longer exists instead of showing a blank pane', async () => {

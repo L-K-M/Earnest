@@ -8,12 +8,12 @@ import {clearOffline} from './offline/Offline'
 import {defaultSettings} from './Settings'
 import type {Entry} from './reader'
 
-const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void)}))
+const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn()}))
 let app: ReactElement<{client: QueryClient}>
 vi.mock('react-dom/client',() => ({createRoot:() => ({render:(node:ReactNode) => {app=node as typeof app}})}))
 vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,request:vi.fn(),setCSRF:vi.fn()}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn()}))
-vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {sync.refresh=refresh;return {state:(entry:Entry) => entry.state,act:vi.fn(),retry:vi.fn(),status:'Synced',error:''}}}))
+vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {sync.refresh=refresh;return {state:(entry:Entry) => entry.state,act:sync.act,retry:vi.fn(),status:'Synced',error:''}}}))
 vi.mock('./River',() => ({River:() => <main>Today articles</main>}))
 vi.mock('./ArticleReader',() => ({Reader:({entry}:{entry:Entry}) => <article>{entry.title}</article>}))
 
@@ -37,6 +37,7 @@ it('consumes only the notification parameter and does not reopen it after signin
   history.replaceState(null,'','/?notification=42&keep=yes#workspace')
   render(app)
   await screen.findByText('Notification article')
+  await waitFor(() => expect(sync.act).toHaveBeenCalledWith(expect.objectContaining({id:7}),'seen','seen','passive'))
   expect(location.search).toBe('?keep=yes')
   expect(location.hash).toBe('#workspace')
   fireEvent.click(screen.getByRole('button',{name:'Sign out'}))
@@ -47,6 +48,20 @@ it('consumes only the notification parameter and does not reopen it after signin
   await screen.findByRole('button',{name:'Sign out'})
   expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/notifications/42')).toHaveLength(1)
   expect(screen.queryByText('Notification article')).toBeNull()
+})
+
+it('does not mark a notification article read when it is already seen',async () => {
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/me') return {user_id:1,principal_id:1}
+    if (path === '/v1/settings') return {...defaultSettings,rev:1}
+    if (path === '/v1/notifications/42') return {entry_ids:[7]}
+    if (path === '/v1/entries/7') return {id:7,title:'Notification article',state:{seen:{value:'seen'},shelf:{value:'none'},kept:{value:false}}}
+    return []
+  })
+  history.replaceState(null,'','/?notification=42')
+  render(app)
+  await screen.findByText('Notification article')
+  expect(sync.act).not.toHaveBeenCalled()
 })
 
 it('coalesces sync-driven resource refreshes into one burst', async () => {
