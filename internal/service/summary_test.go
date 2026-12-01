@@ -174,6 +174,15 @@ func TestLazySummariesCacheVersionAndProvenance(t *testing.T) {
 			t.Fatalf("unexpected blurb %+v", entry)
 		}
 	}
+	// A single-entry read takes the same blurb path as a list page, so a
+	// notification or deep link shows the blurb the list already had.
+	single, err := f.s.Entry(ctx, f.a, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.Blurb == nil || *single.Blurb != "Beacon launched." {
+		t.Fatalf("single entry blurb %+v", single)
+	}
 
 	if len(p.payloads()) != 2 {
 		t.Fatal("blurb reused summary output")
