@@ -1,5 +1,5 @@
 import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
 import {request, RequestError, setCSRF} from './request'
 import {readUnreadCounts} from './counts'
@@ -10,7 +10,7 @@ import {ArticleFrame} from './ArticleFrame'
 import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
-import {hasOriginalURL, isMarkUnreadShortcut, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {hasOriginalURL, isMarkUnreadShortcut, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -53,6 +53,14 @@ const THEME_COLORS: Record<string, string> = {light:'#f8f6ef', dark:'#1d1d1b', b
 const HELP_HINT: KeyHint = {keys:['?'], label:'All shortcuts'}
 const LIST_READER_HINTS: readonly KeyHint[] = [{keys:['j','k'], label:'Next or previous'}, HELP_HINT]
 const READER_HINTS: readonly KeyHint[] = [HELP_HINT]
+
+// Every loaded page for one river view, newest first, from react-query's
+// infinite cache. Prefix matching keeps this view's cluster and filter
+// variants, and the palette's reading shortcuts act only on what is loaded.
+function riverEntries(client: QueryClient, key: string): Entry[] {
+  const queries = client.getQueriesData<{pages?: {entries?: Entry[]}[]}>({queryKey: ['river', key]})
+  return queries.flatMap(([, data]) => data?.pages?.flatMap(page => page.entries ?? []) ?? [])
+}
 
 // Rarely visited screens load on demand. A failed chunk download is retried
 // from the screen's error boundary rather than leaving a blank page.
@@ -522,6 +530,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   // Bulk marks run through the newest article this browser knows of: what
   // sync has delivered, or what any list loaded if sync has not caught up.
   const newestKnown = () => Math.max(sync.newestSeq(), newestListed(queryClient.getQueriesData({queryKey: ['river']}).map(([, data]) => data)))
+  // The palette's reading shortcuts act on the entries this river view has
+  // loaded. The front page keeps its own selection and is not included.
+  const paletteEntries = route.name === 'river' ? paletteUnread(riverEntries(queryClient, viewKey(view)), actions.state) : []
   const confirmAction = (message: string) => window.confirm(message)
   function showListMenu(event: ReactMouseEvent<HTMLElement>, target: View) {
     showMenu(event, `${target.title} actions`, listMenu(target, subs, {
@@ -575,6 +586,16 @@ function Session({onLogout}: {onLogout: () => void}) {
     }),
     {id:'undo', title:'Undo the last action', key:'z', group:'Article', disabled:!toast?.undo, run:async () => {await toast?.undo?.()}},
     ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq)), group:'Article' as const, key:undefined}] : []),
+    ...(route.name === 'river' ? [
+      {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
+        const oldest = paletteEntries[paletteEntries.length - 1]
+        if (oldest) go(viewHref(view, oldest.id))
+      }},
+      {id:'random-unread', title:'Open a random unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
+        const pick = paletteEntries[Math.floor(Math.random() * paletteEntries.length)]
+        if (pick) go(viewHref(view, pick.id))
+      }},
+    ] : []),
     {id:'subscribe', title:'Subscribe to a feed', group:'Feeds', run:() => {go('/feeds#subscribe')}},
     {id:'search', title:'Search', key:'/', group:'Go to', run:() => {go('/search')}},
     ...(pipeline.data?.ask === 'enabled' ? [{id:'ask', title:'Ask my feeds', group:'Go to', run:() => {go('/ask')}}] : []),
