@@ -287,3 +287,47 @@ func TestRememberedSessionLimits(t *testing.T) {
 		t.Fatalf("idle remembered session: %v", err)
 	}
 }
+
+func TestResolveSessionWriteThrottle(t *testing.T) {
+	db := storetest.NewTemplate(t).New(t)
+	ctx := context.Background()
+	start := time.Now().UTC()
+	now := start
+	a := NewAuth(db, func() time.Time { return now }, nil)
+	actor, err := a.CreateUser(ctx, "web", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.CreateSession(ctx, actor, SessionStandard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := func() time.Time {
+		var expires time.Time
+		if err := db.Pool().QueryRow(ctx, "SELECT expires_at FROM sessions WHERE id_hash=$1", hashSecret(session.ID)).Scan(&expires); err != nil {
+			t.Fatal(err)
+		}
+		return expires
+	}
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := expiresAt()
+	if !first.Equal(session.ExpiresAt) {
+		t.Fatalf("first resolve changed expiry: %v -> %v", session.ExpiresAt, first)
+	}
+	now = now.Add(30 * time.Second)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := expiresAt(); !got.Equal(first) {
+		t.Fatalf("throttled resolve changed expiry: %v -> %v", first, got)
+	}
+	now = now.Add(2 * sessionWriteWindow)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := expiresAt(), now.Add(sessionIdle); !got.Equal(want) {
+		t.Fatalf("extension = %v, want %v", got, want)
+	}
+}

@@ -28,6 +28,11 @@ const (
 	sessionAbsolute         = 30 * 24 * time.Hour
 	rememberedSessionIdle   = 30 * 24 * time.Hour
 	rememberedSessionMaxAge = 90 * 24 * time.Hour
+	// sessionWriteWindow is how recently the idle expiry must have been
+	// extended for the next request to skip the write. A session used after a
+	// longer gap still extends, so sliding expiry is preserved; a burst of
+	// reads costs one SELECT each instead of an UPDATE.
+	sessionWriteWindow = time.Minute
 )
 
 // Queries pick each session row's limits from its remembered flag. The
@@ -39,6 +44,15 @@ var (
 
 func sessionLimitSQL(standard, remembered time.Duration) string {
 	return fmt.Sprintf("(CASE WHEN s.remembered THEN interval '%d seconds' ELSE interval '%d seconds' END)", int64(remembered/time.Second), int64(standard/time.Second))
+}
+
+// sessionLimits returns the idle and absolute lifetimes for a session's
+// remembered flag.
+func sessionLimits(remembered bool) (idle, absolute time.Duration) {
+	if remembered {
+		return rememberedSessionIdle, rememberedSessionMaxAge
+	}
+	return sessionIdle, sessionAbsolute
 }
 
 // limits returns the idle and absolute lifetimes of a new session.
@@ -91,21 +105,45 @@ func (a *Auth) CreateSession(ctx context.Context, actor Actor, persistence Sessi
 	return SessionCredentials{ID: id, CSRF: base64.RawURLEncoding.EncodeToString(csrf), ExpiresAt: expires, AbsoluteExpiresAt: now.Add(absolute)}, nil
 }
 
-// ResolveSession authenticates and refreshes the idle expiry up to the absolute limit.
+// ResolveSession authenticates the session and refreshes the idle expiry up to
+// the absolute limit. The refresh is throttled: a request that arrives within
+// sessionWriteWindow of the last extension only reads, which keeps a burst of
+// reads from rewriting the row. A request after a longer gap still extends, so
+// the sliding idle expiry is unchanged.
 func (a *Auth) ResolveSession(ctx context.Context, id string) (Actor, error) {
 	now := a.now()
 	var actor Actor
-	err := a.db.Pool().QueryRow(ctx, "UPDATE sessions s SET expires_at=LEAST($2::timestamptz + "+sessionIdleSQL+",s.created_at + "+sessionAbsoluteSQL+") FROM principals p WHERE s.id_hash=$1 AND s.principal_id=p.id AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2 RETURNING p.user_id,p.id", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID)
+	var createdAt, expiresAt time.Time
+	var remembered bool
+	err := a.db.Pool().QueryRow(ctx, "SELECT p.user_id,p.id,s.created_at,s.expires_at,s.remembered FROM sessions s JOIN principals p ON s.principal_id=p.id WHERE s.id_hash=$1 AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID, &createdAt, &expiresAt, &remembered)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Actor{}, ErrUnauthorized
 	}
 	if err != nil {
 		return Actor{}, fmt.Errorf("resolve session: %w", err)
 	}
+	idle, absolute := sessionLimits(remembered)
+	// A session already at its absolute limit cannot be extended again, and a
+	// session extended within the write window is still fresh. Otherwise the
+	// expiry is refreshed, which also re-checks both limits.
+	if !expiresAt.Before(createdAt.Add(absolute)) || expiresAt.Add(-idle).After(now.Add(-sessionWriteWindow)) {
+		return humanSession(actor), nil
+	}
+	err = a.db.Pool().QueryRow(ctx, "UPDATE sessions s SET expires_at=LEAST($2::timestamptz + "+sessionIdleSQL+",s.created_at + "+sessionAbsoluteSQL+") FROM principals p WHERE s.id_hash=$1 AND s.principal_id=p.id AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2 RETURNING p.user_id,p.id", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Actor{}, ErrUnauthorized
+	}
+	if err != nil {
+		return Actor{}, fmt.Errorf("resolve session: %w", err)
+	}
+	return humanSession(actor), nil
+}
+
+func humanSession(actor Actor) Actor {
 	actor.Kind = PrincipalHuman
 	actor.Via = CredentialSession
 	actor.Scopes = append([]Scope(nil), HumanScopes...)
-	return actor, nil
+	return actor
 }
 
 // VerifyCSRF checks the session-bound CSRF token without extending the session.
