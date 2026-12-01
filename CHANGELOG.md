@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Full-text search and Ask my feeds look up matches in the search index
+  instead of testing every article in the account: a selective search of
+  210,000 articles drops from about a second to a few milliseconds.
 
 ### Changed
 

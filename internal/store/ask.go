@@ -20,13 +20,7 @@ func (s *Store) AskReserve(ctx context.Context, user int64, day time.Time, limit
 // The text projection is bounded like SemanticSearch: retrieval renders short
 // snippets only.
 func (s *Store) AskLexical(ctx context.Context, user int64, query string, limit int) ([]SemanticHit, error) {
-	rows, err := s.pool.Query(ctx, `SELECT e.id,sub.id,e.feed_id,e.seq,e.title,coalesce(e.url,''),coalesce(left(c.text,2048),''),ts_rank(e.search_vector,websearch_to_tsquery(entry_search_config(effective_search_language(e.language,f.language)),$2))::float8 AS rank
- FROM entries e JOIN feeds f ON f.id=e.feed_id
- JOIN subscriptions sub ON sub.feed_id=e.feed_id AND sub.user_id=$1 AND sub.deleted_at IS NULL
- JOIN LATERAL(SELECT text FROM contents WHERE entry_id=e.id AND content_hash=e.content_hash ORDER BY (source='extracted') DESC,sanitizer_version DESC LIMIT 1)c ON true
- WHERE e.deleted_at IS NULL AND (f.owner_user_id IS NULL OR (f.owner_user_id=$1 AND f.llm_allowed))
- AND e.search_vector @@ websearch_to_tsquery(entry_search_config(effective_search_language(e.language,f.language)),$2)
- ORDER BY rank DESC,e.seq DESC LIMIT $3`, user, query, limit)
+	rows, err := s.pool.Query(ctx, askLexicalQuery, user, query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ask lexical retrieval: %w", err)
 	}
@@ -41,3 +35,13 @@ func (s *Store) AskLexical(ctx context.Context, user int64, query string, limit 
 	}
 	return out, rows.Err()
 }
+
+// askLexicalQuery finds publisher text for Ask: $1 user, $2 query, $3 limit.
+var askLexicalQuery = `SELECT e.id,sub.id,e.feed_id,e.seq,e.title,coalesce(e.url,''),coalesce(left(c.text,2048),''),ts_rank(e.search_vector,websearch_to_tsquery(entry_search_config(effective_search_language(e.language,f.language)),$2))::float8 AS rank
+ FROM entries e JOIN feeds f ON f.id=e.feed_id
+ JOIN subscriptions sub ON sub.feed_id=e.feed_id AND sub.user_id=$1 AND sub.deleted_at IS NULL
+ JOIN LATERAL(SELECT text FROM contents WHERE entry_id=e.id AND content_hash=e.content_hash ORDER BY (source='extracted') DESC,sanitizer_version DESC LIMIT 1)c ON true
+ WHERE e.deleted_at IS NULL AND (f.owner_user_id IS NULL OR (f.owner_user_id=$1 AND f.llm_allowed))
+ AND e.search_vector @@ ` + SearchPrefilter("$2") + `
+ AND e.search_vector @@ websearch_to_tsquery(entry_search_config(effective_search_language(e.language,f.language)),$2)
+ ORDER BY rank DESC,e.seq DESC LIMIT $3`
