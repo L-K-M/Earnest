@@ -7,8 +7,10 @@ import "strings"
 // leave out entries that no listed configuration matches.
 var searchConfigs = [...]string{"english", "german", "french", "spanish", "italian", "portuguese", "dutch", "russian", "simple"}
 
-// SearchPrefilter returns a tsquery expression for the query text in param
-// that every entry matching in its own language also matches. An entry's
+// SearchPrefilter returns a tsquery expression for the query text bound to
+// param, a placeholder such as "$2" that is pasted into the SQL as is, so it
+// must never carry the text itself. Every entry matching the text in its own
+// language also matches the expression. An entry's
 // search vector is built with its language's configuration, so the exact
 // predicate, search_vector @@ websearch_to_tsquery(entry_search_config(...),
 // query), depends on each row and cannot use the entries_search GIN index.

@@ -8,8 +8,10 @@ import (
 )
 
 // Every configuration entry_search_config can choose must be in
-// searchConfigs, or the prefilter would hide that language's entries. Probe
-// it with every installed configuration name and every two-letter code.
+// searchConfigs, or the prefilter would hide that language's entries. The
+// function maps codes to configuration literals, so every literal in its
+// source is checked. Probing it with every installed configuration name and
+// every two- and three-letter code also covers a result it would compute.
 func TestSearchPrefilterCoversEveryLanguage(t *testing.T) {
 	db := migrationDatabase(t)
 	ctx := context.Background()
@@ -17,23 +19,32 @@ func TestSearchPrefilterCoversEveryLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := db.pool.Query(ctx, `WITH letters AS (SELECT chr(c) AS l FROM generate_series(97,122) c),
- probes AS (SELECT cfgname::text AS probe FROM pg_ts_config UNION SELECT a.l||b.l FROM letters a,letters b)
- SELECT DISTINCT entry_search_config(probe)::text FROM probes`)
+ probes AS (SELECT cfgname::text AS probe FROM pg_ts_config UNION SELECT a.l||b.l FROM letters a,letters b
+  UNION SELECT a.l||b.l||c.l FROM letters a,letters b,letters c)
+ SELECT 'literal',m[1] FROM pg_proc,regexp_matches(prosrc,'''([a-z_.]+)''::regconfig','g') AS m WHERE proname='entry_search_config'
+ UNION SELECT 'probe',entry_search_config(probe)::text FROM probes`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
+	literals := 0
 	for rows.Next() {
-		var config string
-		if err := rows.Scan(&config); err != nil {
+		var source, config string
+		if err := rows.Scan(&source, &config); err != nil {
 			t.Fatal(err)
 		}
+		if source == "literal" {
+			literals++
+		}
 		if !slices.Contains(searchConfigs[:], strings.TrimPrefix(config, "pg_catalog.")) {
-			t.Errorf("entry_search_config returns %q, which SearchPrefilter does not cover", config)
+			t.Errorf("entry_search_config can return %q (%s), which SearchPrefilter does not cover", config, source)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	if literals == 0 {
+		t.Fatal("found no configuration literal in entry_search_config")
 	}
 }
 
