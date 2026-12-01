@@ -69,8 +69,8 @@ per existing story cluster and selects separate shared and single-source section
 Reading state accompanies the articles but does not influence selection.
 
 The response includes a revision independent of reading state and request time.
-Clients hold their displayed selection until refresh and cache each period per
-account. Summary jobs use the governed Edition provider and exact source-version
+Clients hold their displayed selection until refresh, except that an empty
+selection takes newer coverage at once, and cache each period per account. Summary jobs use the governed Edition provider and exact source-version
 fingerprints; cached claims are returned only while those sources remain eligible
 and consented. Feature images are stored, uncropped derivatives served by the
 same authorization boundary as thumbnails.

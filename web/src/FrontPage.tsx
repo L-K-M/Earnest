@@ -138,6 +138,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     return () => { mounted.current = false }
   }, [])
   const pageRevision = page?.page.revision
+  const pageEmpty = !page || page.page.sections.every(section => (section.stories ?? []).length === 0)
   const query = useQuery({
     queryKey: ['front', userID, period],
     queryFn: ({signal}) => request<FrontPageData>(`/v1/front-page?period=${period}`, {signal}),
@@ -147,12 +148,14 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   })
 
   // A successful read replaces the visit's page only when it is the same
-  // revision. A newer revision waits behind the explicit refresh offer.
+  // revision. A newer revision waits behind the explicit refresh offer,
+  // unless the visit shows no stories: then there is no order to protect,
+  // as on first run when the page loads before the first fetches land.
   useEffect(() => {
     const data = query.data
     if (!data) return
     const updatedAt = new Date().toISOString()
-    if (!pageRevision || pageRevision === data.revision) {
+    if (!pageRevision || pageRevision === data.revision || pageEmpty) {
       const next = {page: data, updated_at: updatedAt}
       // The visit's page changes only here or through the explicit refresh.
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -163,7 +166,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     }
     setAvailable(data)
     saveFrontPage(userID, period, data, updatedAt)
-  }, [query.data, pageRevision, userID, period])
+  }, [query.data, pageRevision, pageEmpty, userID, period])
 
   const sections = useMemo(() => {
     const visible = (story: FrontStory) => (story.coverage ?? []).some(item => !item.entry.deleted && !actions.deleted?.(item.entry))

@@ -1019,6 +1019,20 @@ class AppViewModelTest {
         Unit
     }
 
+    /** On first run the page loads before the first fetches land; an empty page has no order to protect. */
+    @Test fun backgroundRefreshReplacesAnEmptyPage() = runBlocking(Dispatchers.IO) {
+        frontPageOverride = """{"period":"daily","window_start":"2026-11-02T10:00:00Z","window_end":"2026-11-03T10:00:00Z","selected_at":"2026-11-03T10:00:00Z","revision":"rev-1","sections":[]}"""
+        val model = model()
+        await("empty front page") { model.state.value.frontPage.page?.revision == "rev-1" }
+
+        frontPageOverride = frontPageJson("rev-2", "daily")
+        model.refresh()
+        await("first coverage") { model.state.value.frontPage.page?.revision == "rev-2" }
+        assertNull(model.state.value.frontPage.pendingRevision)
+        assertNull(model.state.value.frontPage.pendingPage)
+        Unit
+    }
+
     @Test fun pendingCoverageCanBeAppliedAfterTheNetworkDrops() = runBlocking(Dispatchers.IO) {
         frontPageOverride = frontPageJson("rev-1", "daily")
         val model = model()

@@ -1748,7 +1748,10 @@ class AppViewModel internal constructor(
                     if (it.frontPage.period != period) it
                     else {
                         val previous = it.frontPage.page
-                        val changed = previous != null && previous.revision != page.revision
+                        // An empty page has no order to protect: on first run it loads before
+                        // the first fetches land, and newer coverage must not wait for Refresh.
+                        val changed = previous != null && previous.revision != page.revision &&
+                            previous.sections.any { section -> section.stories.isNotEmpty() }
                         it.copy(frontPage = it.frontPage.copy(
                             page = if (previous == null || !changed) page else previous,
                             updatedAt = if (previous == null || !changed) System.currentTimeMillis() else it.frontPage.updatedAt,

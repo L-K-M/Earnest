@@ -366,7 +366,10 @@ import AppKit
             let changed = page.revision != frontPage?.revision
             // A different window's page is always a replacement, not an offer.
             let periodChanged = frontPage?.period != expectedPeriod
-            if force || frontPage == nil || periodChanged || !changed {
+            // An empty page has no order to protect: on first run it loads
+            // before the first fetches land, and must not wait for Refresh.
+            let empty = frontPage?.sections.allSatisfy { $0.stories.isEmpty } ?? true
+            if force || frontPage == nil || periodChanged || !changed || empty {
                 frontPage = page
                 frontPageUpdated = Date()
                 frontPageAvailable = nil

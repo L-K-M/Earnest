@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- A Front page that shows no stories, as on first run before the first
+  fetches finish, takes new coverage as it arrives on the web, Mac and
+  Android instead of waiting behind "New coverage available".
 
 ### Changed
 
