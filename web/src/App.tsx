@@ -30,7 +30,7 @@ import {usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
-import {LAST_VISIT_HEARTBEAT_MS, lastVisitSince} from './lastVisit'
+import {LAST_VISIT_HEARTBEAT_MS, LAST_VISIT_KEY, lastVisitSince, recordVisit} from './lastVisit'
 
 type Identity = {user_id: number; principal_id: number}
 type Toast = {id: number; message: string; undo?: () => Promise<void>}
@@ -137,7 +137,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const [onboardingStarted, setOnboardingStarted] = useState(false)
   const [summary, setSummary] = useState<SessionSummary>({seen:0,done:0,later:0,kept:0})
   const [sessionStart] = useState(() => new Date().toISOString())
-  const [since] = useState(() => lastVisitSince(localStorage.getItem('earnest.lastVisit')))
+  const [since] = useState(() => lastVisitSince(localStorage.getItem(LAST_VISIT_KEY)))
   const [toast, setToast] = useState<Toast | null>(null)
   const palette = useRef<PaletteHandle>(null)
   const drawer = useRef<HTMLDialogElement>(null)
@@ -154,7 +154,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => {
     // Record the visit on a heartbeat and when the tab hides or closes, so a
     // killed tab still leaves a recent timestamp for the next visit.
-    const save = () => localStorage.setItem('earnest.lastVisit', new Date().toISOString())
+    const save = () => recordVisit()
     const timer = window.setInterval(save, LAST_VISIT_HEARTBEAT_MS)
     document.addEventListener('visibilitychange', save)
     window.addEventListener('pagehide', save)
