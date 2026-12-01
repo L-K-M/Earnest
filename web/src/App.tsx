@@ -178,6 +178,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   const online = useOnline()
 
   const notificationOpened = useRef(false)
+  // The notification effect runs before the actions exist; the ref always
+  // holds the current opener so a deep link can mark its article read.
+  const markOpenedRef = useRef<(entry: Entry) => void>(() => {})
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('notification')
     if (!identity || !id || notificationOpened.current) return
@@ -197,6 +200,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       if (!entryID) { go(`/notifications/${id}${rest}`, {replace: true}); return }
       const entry = await request<Entry>(`/v1/entries/${entryID}`)
       if (!active || currentHref() !== landed) return
+      markOpenedRef.current(entry)
       remember(entry); setSelected(entry)
       go(`${frontHref('daily', entry.id)}${rest}`, {replace: true})
     }).catch(e => {if (active && currentHref() === landed) {setError(e instanceof Error ? e.message : 'Could not open notification.'); go(`/notifications${rest}`, {replace: true})}})
@@ -368,6 +372,25 @@ function Session({onLogout}: {onLogout: () => void}) {
     },
   }
 
+  // Opening an article is the one automatic read mark
+  // (docs/research/decisions.md). River and the front page mark their own
+  // opens; this covers the opens that arrive from outside a list, such as
+  // search, Ask, a notification, a citation or "More like this", so reading
+  // an article means the same thing everywhere. A deliberate unread, a Done
+  // shelf and a tombstone are left alone.
+  // A plain function, published through the ref above: the notification
+  // effect and the memoized openers all call the current render's actions.
+  const markOpened = (entry: Entry) => {
+    if (actions.deleted?.(entry)) return
+    const state = actions.state(entry)
+    if (state.seen.value !== 'unseen' || state.shelf.value === 'done') return
+    void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
+  }
+  // The ref must hold the current render's actions, so it is republished on
+  // every render; its changing identity is the point.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { markOpenedRef.current = markOpened }, [markOpened])
+
   const openArticle = useCallback((entry: Entry, options: {view?: ViewRef | FrontTarget; mode?: OpenMode} = {}) => {
     if (!alive.current) return
     remember(entry)
@@ -388,17 +411,15 @@ function Session({onLogout}: {onLogout: () => void}) {
     if (routeRef.current.name !== 'front' || routeRef.current.entry === undefined) {
       frontScroll.current = document.querySelector('.front')?.scrollTop ?? 0
     }
-    const state = actions.state(entry)
-    if (!actions.deleted?.(entry) && state.seen.value === 'unseen' && state.shelf.value !== 'done') {
-      void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
-    }
+    markOpened(entry)
     const period: FrontPeriod = routeRef.current.name === 'front' ? routeRef.current.period : 'daily'
     openArticle(entry, {view: {kind: 'front', period}, mode: mode ?? (routeRef.current.name === 'front' && routeRef.current.entry !== undefined ? 'replace' : 'push')})
   }
   const openElsewhere = useCallback((entry: Entry) => {
+    markOpenedRef.current(entry)
     const now = routeRef.current
     const target = now.name === 'river' ? now.view : now.name === 'front' ? {kind: 'front' as const, period: now.period} : DAILY
-    return openArticle(entry, {view: target, mode: 'push'})
+    openArticle(entry, {view: target, mode: 'push'})
   }, [openArticle])
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {
@@ -649,7 +670,7 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => openArticle(entry, {mode: 'push'})} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => { markOpened(entry); openArticle(entry, {mode: 'push'}) }} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }

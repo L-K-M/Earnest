@@ -27,7 +27,7 @@ beforeEach(() => {
     if (path === '/v1/session/login') return {csrf_token:'new-test-session'}
     if (path === '/v1/settings') return {...defaultSettings,rev:1}
     if (path === '/v1/notifications/42') return {entry_ids:[7]}
-    if (path === '/v1/entries/7') return {id:7,title:'Notification article'}
+    if (path === '/v1/entries/7') return {id:7,title:'Notification article',state:{seen:{value:'unseen'},shelf:{value:'none'},kept:{value:false}}}
     return []
   })
 })

@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Opening an article from search, Ask, notifications, citations or
+  "More like this" marks it read, matching the river, the front page and the
+  native apps. Browsing a list still never marks anything read.
 - The Android home-screen widget renders instead of saying it can't show
   content.
 - Android article text follows the system font size, Back closes the drawer
