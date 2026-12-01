@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import { asArray, asObj, parseJson, stringifyJson, type JsonValue } from "./json.js";
 import { Model } from "./model.js";
 import { LocalLocks, ReaderSync, type ChannelLike, type ReaderSyncOptions, type RequestFn } from "./runtime.js";
-import { MemorySyncStore } from "./store.js";
+import { MemorySyncStore, type SnapshotDelta } from "./store.js";
+import type { ClientSnapshot, SyncClient } from "./client.js";
 import { initialState, SyncError, type Context, type Revision } from "./types.js";
 import { decodeRangeWrite, decodeWrite, encodeChange, encodeEntry, encodePosition, encodeRangeResult, encodeResult, encodeState } from "./wire.js";
 
@@ -302,4 +303,125 @@ describe("ReaderSync", () => {
     await rs1.stop();
     await peer.stop();
   });
+
+  // The store must hold exactly the live cache after every save: a change
+  // the journal missed would vanish on the next reload or in another tab.
+  it("keeps the saved cache identical to the live one through every kind of step", async () => {
+    const e = env();
+    for (let id = 1n; id <= 6n; id++) e.model.ingest(entry(id), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "s", rev: 0n, deleted: false });
+    const rs = sync(e);
+    const live = (): ClientSnapshot => {
+      const inner = rs as unknown as { client: SyncClient; rawItems: Map<string, JsonValue>; bootstrapped: boolean };
+      return { ...inner.client.toSnapshot(), rawItems: [...inner.rawItems], bootstrapped: inner.bootstrapped };
+    };
+    const check = async (step: string) => expect(comparable(await e.store.load()), step).toEqual(comparable(live()));
+
+    await rs.start();
+    await drive(rs);
+    await check("bootstrap");
+    await rs.queue(1n, "seen", "seen");
+    await rs.queue(2n, "shelf", "later");
+    await rs.queue(3n, "kept", true);
+    await check("queued intent");
+    await drive(rs);
+    await check("flush and acknowledgement");
+    e.model.ingest(entry(7n), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "renamed", rev: 0n, deleted: false });
+    e.model.batch(CTX, [{ opId: "elsewhere", principal: 1n, entryId: 4n, register: "shelf", value: "done", base: { generation: "g1", rev: 0n }, occurredAt: T, kind: "explicit" }]);
+    await drive(rs);
+    await check("pulled changes");
+    e.model.deleteEntry(5n);
+    await rs.queue(5n, "seen", "seen");
+    await drive(rs);
+    await check("gone acknowledgement");
+    await rs.queueRange({ kind: "subscriptions", ids: [1n] }, { throughSeq: 3n });
+    await drive(rs);
+    await check("range");
+    e.model.batch(CTX, [{ opId: "unseen", principal: 1n, entryId: 6n, register: "shelf", value: "later", base: { generation: "g1", rev: 0n }, occurredAt: T, kind: "explicit" }]);
+    e.model.retainAfter(e.model.cursor().rev);
+    await drive(rs);
+    await check("bootstrap after 410");
+    await rs.stop();
+
+    const restarted = sync(e);
+    await restarted.start();
+    for (let id = 1n; id <= 7n; id++) expect(restarted.state(1n, id), `entry ${id} after restart`).toEqual(rs.state(1n, id));
+    await restarted.stop();
+  });
+
+  it("saves only the records an action changed", async () => {
+    const e = env();
+    for (let id = 1n; id <= 50n; id++) e.model.ingest(entry(id), T);
+    const deltas: SnapshotDelta[] = [];
+    class Recording extends MemorySyncStore {
+      saveDelta(delta: SnapshotDelta): Promise<void> {
+        deltas.push(delta);
+        return super.saveDelta(delta);
+      }
+    }
+    const store = new Recording();
+    const rs = sync({ ...e, store });
+    await rs.start();
+    await drive(rs);
+    deltas.length = 0;
+    await rs.queue(7n, "shelf", "later");
+    const queued = deltas.at(-1)!;
+    expect(queued.reset).toBe(false);
+    expect([queued.entries.put.length, queued.states.put.length, queued.objects.put.length, queued.raw.put.length]).toEqual([0, 0, 0, 0]);
+    expect(queued.meta.pending).toHaveLength(1);
+    await drive(rs);
+    const written = deltas.flatMap((d) => d.states.put.map((s) => s.entryId));
+    expect(new Set(written)).toEqual(new Set([7n]));
+    expect(deltas.every((d) => !d.reset && d.entries.put.length === 0)).toBe(true);
+    await rs.stop();
+  });
+
+  it("rolls back the live cache when a delta save fails", async () => {
+    const e = env();
+    e.model.ingest(entry(1n), T);
+    class Full extends MemorySyncStore {
+      full = false;
+      saveDelta(delta: SnapshotDelta): Promise<void> {
+        if (this.full) return Promise.reject(new Error("Storage is full"));
+        return super.saveDelta(delta);
+      }
+    }
+    const store = new Full();
+    const rs = sync({ ...e, store });
+    await rs.start();
+    await drive(rs);
+    const before = comparable(await store.load());
+    store.full = true;
+    await expect(rs.queue(1n, "shelf", "done")).rejects.toThrow("Storage is full");
+    expect(rs.state(1n, 1n).shelf.value).toBe("none");
+    e.model.ingest(entry(2n), T);
+    await expect(drive(rs)).rejects.toThrow("Storage is full");
+    expect(rs.hasEntry(2n)).toBe(false);
+    expect(comparable(await store.load())).toEqual(before);
+    store.full = false;
+    await drive(rs);
+    expect(rs.hasEntry(2n)).toBe(true);
+    await rs.queue(1n, "shelf", "done");
+    expect(rs.state(1n, 1n).shelf.value).toBe("done");
+    await rs.stop();
+  });
 });
+
+// comparable orders a snapshot's records and drops the save counter, so a
+// stored snapshot and a live one compare by content.
+function comparable(s: ClientSnapshot | null) {
+  if (s === null) return null;
+  const sorted = <V,>(items: V[], key: (item: V) => string) => [...items].sort((a, b) => key(a).localeCompare(key(b)));
+  return {
+    cursor: s.cursor,
+    entries: sorted(s.entries, (e) => String(e.id)),
+    states: sorted(s.states, (st) => `${st.principal}:${st.entryId}`),
+    goneEntries: [...(s.goneEntries ?? [])].sort(),
+    objects: sorted(s.objects, (o) => `${o.kind}:${o.id}`),
+    positions: sorted(s.positions, (p) => `${p.principal}:${p.view}`),
+    pending: s.pending,
+    rawItems: sorted(s.rawItems ?? [], ([key]) => key),
+    bootstrapped: s.bootstrapped === true,
+  };
+}

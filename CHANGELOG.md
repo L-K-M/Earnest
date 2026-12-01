@@ -195,6 +195,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Reading actions on the web no longer freeze a large account. Every save
+  rewrote the whole local copy of the account in IndexedDB: with 210,000
+  articles, pressing a key such as Later blocked the page for about three
+  seconds. Saves now write only the records that changed, and the existing
+  copy moves to the new layout on first load with queued actions kept.
 
 ### Changed
 

@@ -22,8 +22,15 @@ network access is injected through the shared request seam.
   overlay, 30-day intent expiry, snapshots.
 - `model.ts`: `Model`: in-memory port of the server's `internal/syncmodel`,
   used by tests to simulate every server-only vector step.
-- `store.ts`: `SyncStore`: `IdbSyncStore` (one structured-clone record per
-  save, so a snapshot write is a single transaction) plus `MemorySyncStore`.
+- `store.ts`: `SyncStore`: `IdbSyncStore` and `MemorySyncStore`. The cursor,
+  outbox, positions and gone set form one small meta record; entries,
+  states, objects and raw bootstrap items are one record each. A save writes
+  the meta record and only the records `SyncClient` journalled since its
+  last checkpoint, in one transaction across all stores. Database version 2
+  moves a version 1 single-record snapshot over on first load.
+- `client.ts` journals each changed record with the value it replaced:
+  `delta()` lists what to save, `checkpoint()` accepts it once durable and
+  `rollback()` restores it after a failed save, without copying the cache.
 - `runtime.ts`: `ReaderSync`: the browser orchestrator (below).
 - `harness.ts` + `vectors.test.ts`: drift gate: all shared files in
   `testdata/vectors` replayed through `SyncClient`; unregistered files and

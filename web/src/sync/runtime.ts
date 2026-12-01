@@ -11,7 +11,7 @@
 
 import { SyncClient, type ClientSnapshot, type DroppedOperation, type FlushRequest } from "./client.js";
 import { asArray, asObj, boolIn, intIn, parseJson, strIn, stringifyJson, type JsonObject, type JsonValue } from "./json.js";
-import { MemorySyncStore, defaultStore, type SyncStore } from "./store.js";
+import { MemorySyncStore, defaultStore, type SnapshotDelta, type SyncStore } from "./store.js";
 import {
   errInvalid,
   SyncError,
@@ -219,6 +219,10 @@ export class ReaderSync {
 
   private client: SyncClient;
   private rawItems = new Map<string, JsonValue>();
+  // rawJournal is rawItems' counterpart of the client's journal: the value
+  // each raw item replaced since the last durable save, or the whole map a
+  // bootstrap cleared.
+  private rawJournal: { cleared: Map<string, JsonValue> | null; replaced: Map<string, JsonValue | undefined> } = { cleared: null, replaced: new Map() };
   private listeners = new Set<(status: SyncStatus) => void>();
   private running = false;
   private leader = false;
@@ -444,31 +448,60 @@ export class ReaderSync {
 
   // mutate serializes reload → apply → persist inside the shared lock, so a
   // second tab's queue() cannot interleave inside one transaction. A failed
-  // persist rolls the in-memory view back to the durable snapshot: undurable
-  // intent must never be visible as if queued.
+  // persist rolls the in-memory view back to what was last saved: undurable
+  // intent must never be visible as if queued. The client and the raw items
+  // journal their own changes, so neither a save nor a rollback copies the
+  // whole cache.
   private async mutate<T>(fn: () => T): Promise<T> {
     return this.withLock(async () => {
       await this.reloadIfStale();
-      const before = this.client.toSnapshot();
       const wasBootstrapped = this.bootstrapped;
-      const rawBefore = new Map(this.rawItems);
-      const versionBefore = this.version;
       let out: T;
       try {
         out = fn();
         await this.persist();
       } catch (err) {
-        this.client = SyncClient.fromSnapshot(before);
+        this.client.rollback();
+        this.rollbackRaw();
         this.bootstrapped = wasBootstrapped;
-        this.rawItems = rawBefore;
-        this.version = versionBefore;
         this.notify();
         throw err;
       }
+      this.client.checkpoint();
+      this.rawJournal = { cleared: null, replaced: new Map() };
       this.channel?.postMessage("changed");
       this.notify();
       return out;
     });
+  }
+
+  private setRaw(key: string, item: JsonValue): void {
+    if (this.rawJournal.cleared === null && !this.rawJournal.replaced.has(key)) this.rawJournal.replaced.set(key, this.rawItems.get(key));
+    this.rawItems.set(key, item);
+  }
+
+  private clearRaw(): void {
+    if (this.rawJournal.cleared === null) {
+      for (const [key, value] of this.rawJournal.replaced) {
+        if (value === undefined) this.rawItems.delete(key);
+        else this.rawItems.set(key, value);
+      }
+      this.rawJournal = { cleared: this.rawItems, replaced: new Map() };
+    }
+    this.rawItems = new Map();
+  }
+
+  private rollbackRaw(): void {
+    const journal = this.rawJournal;
+    if (journal.cleared !== null) {
+      this.rawItems = journal.cleared;
+    } else {
+      for (const [key, value] of journal.replaced) {
+        if (value === undefined) this.rawItems.delete(key);
+        else this.rawItems.set(key, value);
+      }
+    }
+    this.rawJournal = { cleared: null, replaced: new Map() };
   }
 
   // reloadIfStale reads the small version record and only pays for the full
@@ -498,15 +531,36 @@ export class ReaderSync {
     } else {
       this.version = 0;
     }
+    this.rawJournal = { cleared: null, replaced: new Map() };
   }
 
+  // persist saves what changed since the last save: the few records a
+  // reading action touches, not the whole cache. A store without delta
+  // support gets the full snapshot.
   private async persist(): Promise<void> {
-    const snap = this.client.toSnapshot();
-    snap.bootstrapped = this.bootstrapped;
-    snap.rawItems = [...this.rawItems];
-    this.version += 1;
-    snap.version = this.version;
-    await this.store.save(snap);
+    const version = this.version + 1;
+    if (this.store.saveDelta === undefined) {
+      const snap = this.client.toSnapshot();
+      snap.bootstrapped = this.bootstrapped;
+      snap.rawItems = [...this.rawItems];
+      snap.version = version;
+      await this.store.save(snap);
+    } else {
+      const rawReset = this.rawJournal.cleared !== null;
+      const cache = this.client.delta(rawReset);
+      const raw: SnapshotDelta["raw"] = { put: [], remove: [] };
+      if (cache.reset) {
+        raw.put = [...this.rawItems];
+      } else {
+        for (const key of this.rawJournal.replaced.keys()) {
+          const value = this.rawItems.get(key);
+          if (value === undefined) raw.remove.push(key);
+          else raw.put.push([key, value]);
+        }
+      }
+      await this.store.saveDelta({ ...cache, raw, bootstrapped: this.bootstrapped, version });
+    }
+    this.version = version;
   }
 
   private async acquireLead(): Promise<void> {
@@ -633,7 +687,7 @@ export class ReaderSync {
     await this.mutate(() => {
       this.client.beginBootstrap(cursor);
       this.bootstrapped = false;
-      this.rawItems.clear();
+      this.clearRaw();
     });
     // Pages are buffered so a large bootstrap pays one reload and one persist
     // per batch instead of per page. A crash between batches leaves the
@@ -690,7 +744,7 @@ export class ReaderSync {
           deleted: boolIn(o, "deleted", "subscription"),
         };
         this.client.mergeObject(obj);
-        this.rawItems.set(`subscription:${obj.id}`, item);
+        this.setRaw(`subscription:${obj.id}`, item);
         return;
       }
       case "folders": {
@@ -706,7 +760,7 @@ export class ReaderSync {
           deleted: boolIn(o, "deleted", "folder"),
         };
         this.client.mergeObject(obj);
-        this.rawItems.set(`folder:${obj.id}`, item);
+        this.setRaw(`folder:${obj.id}`, item);
         return;
       }
       case "labels": {
@@ -715,13 +769,13 @@ export class ReaderSync {
         // entry-label membership objects.
         const o = asObj(item, "label");
         const id = intIn(o, "id", "label");
-        this.rawItems.set(`labeldef:${id}`, item);
+        this.setRaw(`labeldef:${id}`, item);
         return;
       }
       case "label_memberships": {
         const obj = decodeObject(item);
         this.client.mergeObject(obj);
-        this.rawItems.set(`label:${obj.id}`, item);
+        this.setRaw(`label:${obj.id}`, item);
         return;
       }
       case "positions": {
@@ -735,7 +789,7 @@ export class ReaderSync {
       case "entries": {
         const entry = decodeEntry(item);
         this.client.mergeEntry(entry);
-        this.rawItems.set(`entry:${entry.id}`, item);
+        this.setRaw(`entry:${entry.id}`, item);
         return;
       }
     }

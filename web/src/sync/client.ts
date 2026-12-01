@@ -43,6 +43,27 @@ const objectKey = (kind: ObjectKind, id: bigint) => `${kind}:${id}`;
 const positionKey = (principal: bigint, view: string) => `${principal}:${view}`;
 const maxFlushWrites = 1000;
 
+// restore puts journalled values back into a map: undefined means the record
+// did not exist.
+function restore<K, V>(map: Map<K, V>, journalled: Map<K, V | undefined>): void {
+  for (const [key, value] of journalled) {
+    if (value === undefined) map.delete(key);
+    else map.set(key, value);
+  }
+}
+
+// changed lists the journalled records' current values to write and the
+// ones that no longer exist to delete.
+function changed<K, V>(journalled: Map<K, unknown>, current: Map<K, V>): RecordChanges<V, K> {
+  const out: RecordChanges<V, K> = { put: [], remove: [] };
+  for (const key of journalled.keys()) {
+    const value = current.get(key);
+    if (value === undefined) out.remove.push(key);
+    else out.put.push(value);
+  }
+  return out;
+}
+
 // OutboxEntry is one persisted outbox slot. In-flight entries are frozen: the
 // exact submitted payload is retained for retries and never coalesced into.
 export interface OutboxEntry {
@@ -75,6 +96,54 @@ export interface ClientSnapshot {
   version?: number;
 }
 
+// SnapshotMeta is the small part of a snapshot, rewritten on every save. The
+// cached records (entries, states, objects) are saved per record instead.
+export interface SnapshotMeta {
+  v: 1;
+  cursor: Revision;
+  goneEntries: bigint[];
+  positions: Position[];
+  pending: OutboxEntry[];
+}
+
+// RecordChanges lists the records of one kind to write and to delete.
+export interface RecordChanges<T, K> {
+  put: T[];
+  remove: K[];
+}
+
+// CacheDelta is what changed since the last checkpoint. After a reset (a
+// bootstrap replaced the cache) put holds every record and the store first
+// drops the ones it had.
+export interface CacheDelta {
+  reset: boolean;
+  meta: SnapshotMeta;
+  entries: RecordChanges<Entry, bigint>;
+  states: RecordChanges<State, string>;
+  objects: RecordChanges<SyncObject, string>;
+}
+
+// Journal remembers, for every record changed since the last checkpoint, the
+// value it replaced (undefined: there was none), plus copies of the small
+// parts. The store writes only journalled records, and rollback puts the old
+// values back. Cached records are replaced, never mutated in place, so a
+// journalled value stays as it was.
+interface Journal {
+  // The whole cache as it was, once a bootstrap replaced it.
+  replaced: { entries: Map<bigint, Entry>; states: Map<string, State>; objects: Map<string, SyncObject> } | null;
+  entries: Map<bigint, Entry | undefined>;
+  states: Map<string, State | undefined>;
+  objects: Map<string, SyncObject | undefined>;
+  cursor: Revision;
+  goneEntries: Set<bigint>;
+  positions: Map<string, Position>;
+  pending: OutboxEntry[];
+}
+
+// Record keys, shared with the store so both name records alike.
+export const stateRecordKey = (s: State): string => stateKey(s.principal, s.entryId);
+export const objectRecordKey = (o: SyncObject): string => objectKey(o.kind, o.id);
+
 // FlushRequest is the next outbox group to submit. Register writes go as one
 // atomic batch; a range goes individually. requestGeneration binds the
 // response to the generation it was sent under, so a late response from a
@@ -101,9 +170,11 @@ export class SyncClient {
   private objects = new Map<string, SyncObject>();
   private positions = new Map<string, Position>();
   private pending: OutboxEntry[] = [];
+  private journal: Journal;
 
   constructor(cursor: Revision) {
     this.cursor = { ...cursor };
+    this.journal = this.freshJournal();
   }
 
   static fromSnapshot(s: ClientSnapshot): SyncClient {
@@ -114,7 +185,90 @@ export class SyncClient {
     for (const o of s.objects) c.objects.set(objectKey(o.kind, o.id), { ...o });
     for (const p of s.positions) c.positions.set(positionKey(p.principal, p.view), { ...p });
     c.pending = s.pending.map((e) => ({ item: clonePending(e.item), inflight: e.inflight }));
+    c.checkpoint();
     return c;
+  }
+
+  private freshJournal(): Journal {
+    return {
+      replaced: null,
+      entries: new Map(),
+      states: new Map(),
+      objects: new Map(),
+      cursor: { ...this.cursor },
+      goneEntries: new Set(this.goneEntries),
+      positions: new Map(this.positions),
+      pending: this.pending.map((e) => ({ item: clonePending(e.item), inflight: e.inflight })),
+    };
+  }
+
+  // checkpoint accepts every change so far as durable: the next delta and
+  // the next rollback start from here.
+  checkpoint(): void {
+    this.journal = this.freshJournal();
+  }
+
+  // rollback restores the state at the last checkpoint.
+  rollback(): void {
+    const j = this.journal;
+    if (j.replaced !== null) {
+      this.entries = j.replaced.entries;
+      this.states = j.replaced.states;
+      this.objects = j.replaced.objects;
+    } else {
+      restore(this.entries, j.entries);
+      restore(this.states, j.states);
+      restore(this.objects, j.objects);
+    }
+    this.goneEntries = j.goneEntries;
+    this.cursor = j.cursor;
+    this.positions = j.positions;
+    this.pending = j.pending;
+    this.checkpoint();
+  }
+
+  // delta lists the records changed since the last checkpoint with the
+  // current small parts, for a store to save; every record, as a reset, after
+  // a bootstrap or when everything is asked for. It does not checkpoint: call
+  // checkpoint once the save is durable, or rollback when it failed.
+  delta(everything = false): CacheDelta {
+    const j = this.journal;
+    const meta: SnapshotMeta = {
+      v: 1,
+      cursor: { ...this.cursor },
+      goneEntries: [...this.goneEntries],
+      positions: [...this.positions.values()].map((p) => ({ ...p })),
+      pending: this.pending.map((e) => ({ item: clonePending(e.item), inflight: e.inflight })),
+    };
+    if (j.replaced !== null || everything) {
+      return {
+        reset: true,
+        meta,
+        entries: { put: [...this.entries.values()], remove: [] },
+        states: { put: [...this.states.values()], remove: [] },
+        objects: { put: [...this.objects.values()], remove: [] },
+      };
+    }
+    return { reset: false, meta, entries: changed(j.entries, this.entries), states: changed(j.states, this.states), objects: changed(j.objects, this.objects) };
+  }
+
+  // The record writers journal the value a record replaces, the first time
+  // it changes after a checkpoint.
+  private putEntry(e: Entry): void {
+    if (!this.journal.entries.has(e.id)) this.journal.entries.set(e.id, this.entries.get(e.id));
+    this.entries.set(e.id, e);
+  }
+  private putState(key: string, s: State): void {
+    if (!this.journal.states.has(key)) this.journal.states.set(key, this.states.get(key));
+    this.states.set(key, s);
+  }
+  private removeState(key: string): void {
+    if (!this.journal.states.has(key)) this.journal.states.set(key, this.states.get(key));
+    this.states.delete(key);
+  }
+  private putObject(key: string, o: SyncObject): void {
+    if (!this.journal.objects.has(key)) this.journal.objects.set(key, this.objects.get(key));
+    this.objects.set(key, o);
   }
 
   toSnapshot(): ClientSnapshot {
@@ -164,9 +318,21 @@ export class SyncClient {
     // bootstrap must retain the submitted payload for deduplicated retry.
     if (generationChanged) for (const e of this.pending) e.inflight = false;
     this.cursor = { ...cursor };
+    const j = this.journal;
+    if (j.replaced === null) {
+      // Changes since the checkpoint go back into the old maps first, so
+      // they hold exactly what a rollback restores.
+      restore(this.entries, j.entries);
+      restore(this.states, j.states);
+      restore(this.objects, j.objects);
+      j.replaced = { entries: this.entries, states: this.states, objects: this.objects };
+      j.entries.clear();
+      j.states.clear();
+      j.objects.clear();
+    }
     this.entries = new Map();
     this.states = new Map();
-    this.goneEntries.clear();
+    this.goneEntries = new Set();
     this.objects = new Map();
     this.positions = new Map();
   }
@@ -174,11 +340,12 @@ export class SyncClient {
   mergeEntry(e: Entry): void {
     const old = this.entries.get(e.id);
     if (old === undefined || (e.rev > old.rev && (!old.deleted || this.goneEntries.has(e.id)))) {
-      this.entries.set(e.id, { ...e });
+      this.putEntry({ ...e });
       this.goneEntries.delete(e.id);
     }
   }
 
+  // mergeStateRegisters merges into old in place; callers pass a copy.
   private static mergeStateRegisters(old: State, next: State): State {
     if (next.seen.rev > old.seen.rev) old.seen = next.seen;
     if (next.shelf.rev > old.shelf.rev) old.shelf = next.shelf;
@@ -193,13 +360,13 @@ export class SyncClient {
 
   mergeState(s: State): void {
     const key = stateKey(s.principal, s.entryId);
-    this.states.set(key, SyncClient.mergeStateRegisters(this.serverState(s.principal, s.entryId), cloneState(s)));
+    this.putState(key, SyncClient.mergeStateRegisters(cloneState(this.serverState(s.principal, s.entryId)), cloneState(s)));
   }
 
   mergeObject(o: SyncObject): void {
     const key = objectKey(o.kind, o.id);
     const old = this.objects.get(key);
-    if (old === undefined || o.rev > old.rev) this.objects.set(key, { ...o });
+    if (old === undefined || o.rev > old.rev) this.putObject(key, { ...o });
   }
 
   mergePosition(p: Position): void {
@@ -379,8 +546,7 @@ export class SyncClient {
         const e = this.entries.get(r.state.entryId);
         if (e !== undefined && !e.deleted) {
           this.goneEntries.add(e.id);
-          e.deleted = true;
-          this.entries.set(e.id, e);
+          this.putEntry({ ...e, deleted: true });
         }
         dropped.push({ opId: r.opId, status: r.status });
       }
@@ -400,12 +566,11 @@ export class SyncClient {
         const entry = this.entries.get(result.state.entryId);
         if (entry !== undefined && !entry.deleted) {
           this.goneEntries.add(entry.id);
-          entry.deleted = true;
-          this.entries.set(entry.id, entry);
+          this.putEntry({ ...entry, deleted: true });
         }
         // Gone applies to the entry, not just the acknowledging principal.
         for (const [key, state] of this.states) {
-          if (state.entryId === result.state.entryId) this.states.delete(key);
+          if (state.entryId === result.state.entryId) this.removeState(key);
         }
       }
     }
