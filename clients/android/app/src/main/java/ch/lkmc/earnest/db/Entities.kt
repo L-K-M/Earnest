@@ -22,6 +22,7 @@ data class ContentEntity(
     @ColumnInfo(name = "sanitizer_version") val sanitizerVersion: Long,
     val source: String,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "last_used_at") val lastUsedAt: Long = 0,
 )
 
 /** Cached Today briefs, so the top of the river survives offline. */
