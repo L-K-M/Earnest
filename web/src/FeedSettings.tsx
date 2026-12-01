@@ -229,7 +229,7 @@ function SubscribeForm({folders, busy, act, prefill, onPrefillApplied}: {folders
           <p>Credentials are stored encrypted and are never shown again.</p>
         </>}
       </details>
-      <button disabled={busy}>Subscribe</button>
+      <button className="primary" disabled={busy}>Subscribe</button>
       {urlError && <p id="subscribe-url-error" role="alert">{urlError}</p>}
       {error && <p role="alert">{error}</p>}
     </form>

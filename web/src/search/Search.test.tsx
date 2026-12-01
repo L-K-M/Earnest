@@ -215,3 +215,12 @@ it('keeps unsubmitted search text when a filter changes',() => {
   rerender(<QueryClientProvider client={client}><Search route={{q:'funding',feed:5}} onRoute={onRoute} onOpen={vi.fn()} subscriptions={subscriptions}/></QueryClientProvider>)
   expect((screen.getByLabelText('Search your feeds') as HTMLInputElement).value).toBe('newer')
 })
+
+it('offers search guidance before the first query and hides it while searching',async () => {
+  mount()
+  expect(screen.getByText(/Search titles, full text, authors and agent notes/)).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'funding'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  await screen.findByRole('region',{name:'Article matches'})
+  expect(screen.queryByText(/Search titles, full text, authors and agent notes/)).toBeNull()
+})

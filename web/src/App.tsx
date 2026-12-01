@@ -555,7 +555,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const articleCommand = (id: string, title: string, key: string, run: (entry: Entry) => Promise<void> | void): Command => ({id, title, key, group:'Article', disabled:!current, run:async () => {if (current) await run(current)}})
   const commands: Command[] = [
     ...READING_VIEWS.map(item => ({id:`view-${item.id}`, title:item.title, group:'Go to', key:item.shortcut, run:() => {go(item.to)}})),
-    {id:'view-front-week', title:'This week', group:'Go to', key:'g e', run:() => {go('/front?period=weekly')}},
+    {id:'view-front-week', title:'Front page: This week', group:'Go to', key:'g e', run:() => {go('/front?period=weekly')}},
     ...subs.map(sub => ({id:`feed-${sub.id}`, title:`Feed: ${sub.title || sub.url}`, group:'Feed', run:() => {go(viewHref({kind:'feed', id:sub.id}))}})),
     ...(folders.data ?? []).filter(folder => !folder.deleted).map(folder => ({id:`folder-${folder.id}`, title:`Folder: ${folder.name}`, group:'Folder', run:() => {go(viewHref({kind:'folder', id:folder.id}))}})),
     ...(labels.data ?? []).filter(label => !label.deleted).map(label => ({id:`label-${label.id}`, title:`Label: ${label.name}`, group:'Label', run:() => {go(viewHref({kind:'label', id:label.id}))}})),

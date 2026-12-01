@@ -137,3 +137,26 @@ it('keeps every icon tone legible on every surface', () => {
     for (const surface of darkSurfaces) expect(contrast(darkValue, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+it('centres sign-in and keeps an idle primary action distinct', () => {
+  const login = ruleBody('\n.login {')
+  expect(login).toContain('min-height: 100dvh')
+  expect(login).toContain('justify-content: center')
+  expect(ruleBody('\nbutton.primary:disabled {')).toContain('background: var(--surface-2)')
+})
+
+it('gives the front windows a real segmented control', () => {
+  const tabs = ruleBody('\n.front-tabs {')
+  expect(tabs).toContain('display: inline-flex')
+  expect(tabs).toContain('border: 1px solid var(--line)')
+  expect(tabs).toContain('background: var(--surface-2)')
+  expect(ruleBody('\n.front-tab.current {')).toContain('background: var(--surface)')
+})
+
+it('puts translucent materials behind a backdrop-filter support check', () => {
+  const supports = css.indexOf('@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px)))')
+  expect(supports).toBeGreaterThan(0)
+  const block = css.slice(supports, css.indexOf('\n}\n', supports))
+  expect(block).toMatch(/\.sidebar\s*\{[^}]*backdrop-filter:\s*blur/)
+  expect(block).toMatch(/dialog\.palette[^{]*\{[^}]*backdrop-filter:\s*blur/)
+})
