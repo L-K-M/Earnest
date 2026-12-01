@@ -26,6 +26,18 @@ it('opens the article title in a new tab without giving the publisher an opener'
   expect(link.getAttribute('rel')).toBe('noopener noreferrer')
 })
 
+it('offers no original link when the article carries no publisher URL', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: '', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  expect(screen.queryByRole('link', {name: 'Open original'})).toBeNull()
+  const heading = screen.getByRole('heading', {name: 'An article'})
+  expect(within(heading).queryByRole('link')).toBeNull()
+  expect(within(screen.getByRole('group', {name: 'Article actions'})).getByRole('button', {name: 'Copy link'})).toBeTruthy()
+})
+
 it('labels the close and unread shortcuts and shows the shortcut hints it is given', () => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
   const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry

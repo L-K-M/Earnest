@@ -13,6 +13,12 @@ export type ReaderActions = {
   act: (entry: Entry, register: Register, value: Value, kind?: 'explicit' | 'passive') => Promise<void>
 }
 export function viewKey(view: View): string { return `${view.kind}${view.id === undefined ? '' : `:${view.id}`}` }
+// A publisher link is the article's own URL. Some feeds carry none, and every
+// "open original" affordance checks this before offering a destination, so an
+// empty href cannot open a blank tab or reload the reader.
+export function hasOriginalURL(entry: Pick<Entry, 'url'>): boolean {
+  return typeof entry.url === 'string' && entry.url.trim() !== ''
+}
 export type RangeScope = {kind: 'subscriptions' | 'folder'; ids: number[]}
 
 // The sync range "Mark the rest read" covers for a view. Today covers the

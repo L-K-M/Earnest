@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState, type ReactNode} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import type {Entry, ReaderActions, Subscription} from './reader'
+import {hasOriginalURL, type Entry, type ReaderActions, type Subscription} from './reader'
 import {readerURL} from './reader'
 import {request} from './request'
 import {Typography, settingsInput, withoutFeedOverride, type ReadingSettings} from './Settings'
@@ -29,6 +29,10 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const [overrideDraft, setOverrideDraft] = useState<Pick<ReadingSettings, 'theme' | 'measure' | 'font'>>(() => ({theme: typography.theme, measure: typography.measure, font: typography.font}))
   const [savingOverride, setSavingOverride] = useState(false)
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  // Some feeds carry no publisher link. Copying or sharing then uses the
+  // reader's own address, and the original is not offered at all.
+  const original = hasOriginalURL(entry) ? entry.url : undefined
+  const shareURL = original ?? window.location.href
   useEffect(() => { title.current?.focus({preventScroll: true}) }, [entry.id])
   useEffect(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)')
@@ -47,15 +51,15 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   }
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(entry.url)
-      onNotify?.('Link to the original copied.')
+      await navigator.clipboard.writeText(shareURL)
+      onNotify?.(original ? 'Link to the original copied.' : 'Link to this article copied.')
     } catch {
       setError('Could not copy the link. Your browser may need permission to use the clipboard.')
     }
   }
   async function share() {
     try {
-      await navigator.share({title: entry.title || undefined, url: entry.url})
+      await navigator.share({title: entry.title || undefined, url: shareURL})
     } catch (cause) {
       // Closing the share sheet is a choice, not an error.
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) setError('Could not open the share sheet.')
@@ -96,14 +100,14 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
           buttons carry their own keys, and ? lists every one. */}
       <span className="tool-spacer tool-hints" aria-hidden="true">{hints.map(hint => <span key={hint.label} className="tool-hint">{hint.keys.map(key => <kbd key={key}>{key}</kbd>)}<span>{hint.label}</span></span>)}</span>
       <SendActions key={entry.id} entryID={entry.id} onNotify={onNotify} />
-      <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>
-      <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title="Copy link to the original"><Icon name="link" /><span className="label">Copy link</span></button>
+      <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title={original ? 'Copy link to the original' : 'Copy link to this article'}><Icon name="link" /><span className="label">Copy link</span></button>
       {canShare && <button type="button" className="tool secondary" onClick={() => {void share()}} title="Share"><Icon name="share" /><span className="label">Share</span></button>}
+      {original && <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
       <button type="button" className="tool secondary" popoverTarget={`${ids}-typography`} title="Typography for this feed"><Icon name="type" /><span className="label">Typography</span></button>
     </div>
     <div className="reader-scroll">
       <header className="article-header">
-        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto"><a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a></h2>
+        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>
       </header>
       <Summary entryID={entry.id}/>

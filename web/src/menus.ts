@@ -75,21 +75,21 @@ export type ArticleMenuServices = {
 // atomically from that deliberate unseen (see the "native-unread-done"
 // vector), so a Done article becomes genuinely unread and the label flips
 // with it. The label follows the row's display, where Done reads as read.
-export function articleMenu(state: EntryState, services: ArticleMenuServices): MenuItem[] {
+export function articleMenu(state: EntryState, services: ArticleMenuServices, hasOriginal = true): MenuItem[] {
   const done = state.shelf.value === 'done'
   const later = state.shelf.value === 'later'
   const kept = state.kept.value === true
   const unread = state.seen.value !== 'seen' && !done
-  return [
+  return tidy([
     {id: 'open', label: 'Open', hint: 'o', run: services.open},
     {id: 'open-tab', label: 'Open in new tab', run: services.openTab},
-    {id: 'open-original', label: 'Open original', icon: 'external', hint: 'v', run: services.openOriginal},
+    hasOriginal ? {id: 'open-original', label: 'Open original', icon: 'external', hint: 'v', run: services.openOriginal} : null,
     SEPARATOR,
     {id: 'done', label: done ? 'Remove from Done' : 'Done', icon: 'done', hint: done ? undefined : 'e', run: () => services.act('shelf', done ? 'none' : 'done')},
     {id: 'later', label: later ? 'Remove from Later' : 'Later', icon: 'later', hint: 's', run: () => services.act('shelf', later ? 'none' : 'later')},
     {id: 'keep', label: kept ? 'Stop keeping' : 'Keep', icon: 'keep', hint: 'f', run: () => services.act('kept', !kept)},
     {id: 'read', label: unread ? 'Mark read' : 'Mark unread', icon: 'unread', hint: unread ? undefined : 'm', run: () => services.act('seen', unread ? 'seen' : 'unseen')},
-  ]
+  ])
 }
 
 // Marks a list read from its start through one article, for clearing what
