@@ -570,6 +570,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-tools {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2)}
 .front-updated {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-updating, .front-available {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
+.front-updating {min-height: calc(var(--step--1) * 1.5)}
 .front-available {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2)}
 .front-offline {font-weight: 600}
 .front-tabs {display: flex; gap: var(--s2); margin-top: var(--s3); border-top: 1px solid var(--line); padding-top: var(--s2)}

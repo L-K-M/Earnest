@@ -89,6 +89,14 @@ describe('front page rendering', () => {
     expect(document.querySelector('.front-meta time')?.getAttribute('dateTime')).toBe('2026-11-12T08:30:00Z')
   })
 
+  it('keeps the refresh status in the layout after loading finishes', async () => {
+    mount()
+    await screen.findByText('Lead story')
+    const status = document.querySelector('.front-updating')
+    expect(status).not.toBeNull()
+    expect(status?.textContent).toBe('')
+  })
+
   it('shows the attributed excerpt when there is no cached summary', async () => {
     mount()
     expect(await screen.findAllByText('An attributed excerpt.')).toHaveLength(2)
