@@ -62,7 +62,7 @@ Move each row up to "Implemented in this review" only after its PR merges.
 
 | Item | Branch | Local verification |
 | --- | --- | --- |
-| Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests |
+| Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests locally; all checks green except the Mac `app` job, which stayed queued on the `xcode-27` runner behind a repository-wide Actions backlog. GLM review returned zero actionable suggestions. |
 
 ## Priority map
 
