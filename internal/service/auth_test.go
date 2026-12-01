@@ -347,6 +347,19 @@ func TestResolveSessionWriteThrottleRemembered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A resolve inside the write window must not rewrite a remembered session.
+	now = now.Add(sessionWriteWindow / 2)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	var mid time.Time
+	if err := db.Pool().QueryRow(ctx, "SELECT expires_at FROM sessions WHERE id_hash=$1", hashSecret(session.ID)).Scan(&mid); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := mid, session.ExpiresAt; got.Sub(want).Abs() > time.Microsecond {
+		t.Fatalf("in-window resolve rewrote remembered expiry: %v -> %v", want, got)
+	}
+	// Past the window the session extends by the remembered idle.
 	now = now.Add(2 * sessionWriteWindow)
 	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
 		t.Fatal(err)
