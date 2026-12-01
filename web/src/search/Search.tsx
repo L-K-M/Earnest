@@ -15,7 +15,7 @@ export function useSavedSearches(enabled=true) {
   return useQuery({queryKey:['saved-searches'], enabled, queryFn:({signal}) => request<SavedSearch[] | null>('/v1/saved-searches',{signal})})
 }
 
-function Matches({matches, onOpen}: {matches: Match[]; onOpen: (entry: Entry) => void}) {
+function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string}) {
   const [error,setError] = useState('')
   const [opening,setOpening] = useState(false)
   async function open(id: number) {
@@ -31,8 +31,22 @@ function Matches({matches, onOpen}: {matches: Match[]; onOpen: (entry: Entry) =>
   return <>{(['entry','agent_note'] as const).map(kind => <section key={kind} aria-label={kind === 'entry' ? 'Article matches' : 'Agent note matches'}><h3>{kind === 'entry' ? 'Articles' : 'Agent notes'}</h3><ul>{matches.filter(match => match.kind === kind).map(match => <li key={`${kind}:${match.entry_id}:${match.annotation_id ?? 0}`}>
     <button disabled={opening} onClick={() => {void open(match.entry_id)}}>{match.title || 'Untitled'}</button>
     {kind === 'agent_note' && <p>Agent note · {match.agent_name || 'Unknown agent'}</p>}
-    <p className="search-snippet">{match.snippet}</p>
+    <p className="search-snippet"><Highlighted text={match.snippet} query={query}/></p>
   </li>)}</ul></section>)}{error && <p role="alert">{error}</p>}</>
+}
+
+// Highlight the query terms in a plain-text snippet. The server returns the
+// snippet with its own markers suppressed, so the terms are matched here; the
+// snippet is rendered as text nodes, never as HTML.
+function escapeRegExp(value: string): string { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
+function queryTerms(query: string): string[] {
+  return query.split(/\s+/).map(term => term.replace(/^["'(]+|["')]+$/g, '').trim()).filter(term => term && !['OR', 'AND', 'NOT'].includes(term.toUpperCase()))
+}
+function Highlighted({text, query}: {text: string; query: string}) {
+  const terms = queryTerms(query)
+  if (!terms.length) return <>{text}</>
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).sort((a, b) => b.length - a.length).join('|')})`, 'gi')
+  return <>{text.split(pattern).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : <span key={index}>{part}</span>)}</>
 }
 
 // Search takes its query and filters from `route` when one is given, and
@@ -146,7 +160,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     {results.isFetching && <p role="status">Searching…</p>}
     {(status === 'disabled' || status === 'paused') && <p role="status">Hybrid search is {status}. <button onClick={() => {setMode('fulltext');publish({mode:'fulltext'},true)}}>Use full-text search</button></p>}
     {results.isSuccess && !unavailable && !matches.length && <p>No matches.</p>}
-    {results.isSuccess && <Matches matches={matches} onOpen={onOpen}/>}
+    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query}/>}
     {results.hasNextPage && <button disabled={results.isFetchingNextPage} onClick={() => {void results.fetchNextPage()}}>More search results</button>}
     {query && <form onSubmit={event => {void save(event)}}><label>Saved search name<input required value={name} onChange={event => setName(event.target.value)}/></label><button disabled={saving}>Save search as a view</button></form>}
     {savedMessage && <p role="status">{savedMessage}</p>}

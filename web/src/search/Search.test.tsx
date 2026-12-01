@@ -78,6 +78,21 @@ it('populates the rename field without renaming until submitted',async () => {
   expect((await screen.findByLabelText('Rename saved search') as HTMLInputElement).value).toBe('Funding view')
   expect(vi.mocked(request).mock.calls.some(([path,options]) => path.startsWith('/v1/saved-searches/3') && options?.method === 'PATCH')).toBe(false)
 })
+it('marks the query terms in a snippet without interpreting its HTML',async () => {
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[{kind:'entry',entry_id:4,title:'Funding news',snippet:'Funding <img src=x onerror=alert(1)> news'}]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={vi.fn()}/></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'funding'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const region = await screen.findByRole('region',{name:'Article matches'})
+  const snippet = region.querySelector('.search-snippet')!
+  expect(snippet.textContent).toBe('Funding <img src=x onerror=alert(1)> news')
+  expect(snippet.querySelectorAll('img')).toHaveLength(0)
+  expect([...snippet.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['Funding'])
+})
 it('renames the saved search explicitly and invalidates the sidebar cache',async () => {
   const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
   client.setQueryData(['saved-searches'],[{id:3,name:'Funding view',query:'funding',filters:{folder_id:7,mode:'hybrid',limit:10}}])
