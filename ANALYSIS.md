@@ -521,6 +521,8 @@ complements C1 (the outbox index) and C2 (the keyboard listener).
 - A small agent mark on rows an agent changed, so a returned list explains
   itself.
 - A keyboard-driven speed-read mode with the original one key away.
+- Empty states as design objects: a consistent illustration and one clear
+  action on the Mac and Android, matching the web's empty copy.
 
 ### D9: Offer a random article from the Kept shelf
 
