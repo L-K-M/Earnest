@@ -3,9 +3,10 @@
 Consolidated on 2026-12-02 from concurrent full project reviews against
 baseline `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9` (Codex and several
 agents, including passes that ran the web client live at several window sizes
-and reviewed the macOS client). The earlier review records under `docs/plans/`
-remain historical evidence; this document is the forward-looking, shovel-ready
-list. Duplicate findings from the passes are folded together under one entry.
+audited the rendered DOM with axe-core, and reviewed the macOS client). The
+earlier review records under `docs/plans/` remain historical evidence; this
+document is the forward-looking, shovel-ready list. Duplicate findings from
+the passes are folded together under one entry.
 
 ## Historical review record
 
@@ -44,6 +45,9 @@ remaining backlog because the implementation and local verification are done.
 | Opening an article outside a list did not mark it read | PR #235: search, Ask, notifications, citations and "More like this" now write the same passive read mark as the river and front page, with regression tests for the search, notification, already-seen and reader-open paths. |
 | The front page read three queries per story | PR #253: entries, representative excerpts and feature images load in batches, and summary coverage uses one visibility query plus one content query. |
 | The Mac front page image letterboxed | PR #262: the feature image covers and clips its frame, matching the web newspaper crop. |
+| Light-theme green failed AA and mobile had no `h1` | PR #240: the light green becomes `#2f7a74` (5.05:1 on white) and the mobile top-bar title becomes the page `h1`. Axe-core audit and a CSS regression. |
+| The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
+| Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
 
 ## Priority map
 
@@ -54,7 +58,7 @@ remaining backlog because the implementation and local verification are done.
 | P3 | R15 through R22, R33, R34, R35 |
 | Delight | R23 through R29, R36 through R38 |
 | Design quality | R30 through R32, R39 |
-| 2026-12-01 pass | D1 through D8 |
+| 2026-12-01 pass | D1 through D15 |
 
 ## Web accessibility
 
@@ -518,6 +522,52 @@ complements C1 (the outbox index) and C2 (the keyboard listener).
   itself.
 - A keyboard-driven speed-read mode with the original one key away.
 
+### D9: Offer a random article from the Kept shelf
+
+At the session end, a "One from your Kept shelf" action opens a random kept
+article as a deliberate reread. The web session-end card already has the
+entries and the open path; the pick needs one bounded `view=kept` page. Keep it
+opt-in and quiet, not a prompt or a notification.
+
+### D10: Build a macOS Notification Center widget
+
+The Android app has a home-screen widget (R11) and the Mac client has none. A
+Notification Center widget for today's headlines would reuse the front-page API
+and make the reader feel established on the platform. Define its refresh budget
+and its behavior when the account is offline.
+
+### D11: Add native Share-sheet and Quick Note actions
+
+The Mac reader has Share, but there is no Share-menu entry or Quick Note action
+to send an article to another app. Scope and privacy need care: never send
+publisher addresses or stored article text to a third party without an explicit
+action.
+
+### D12: Keep past editions reachable
+
+`service.editionByID` can read one edition by id, but the API exposes only
+`POST /v1/editions` and `GET /v1/editions/latest`, so past weekly editions are
+unreachable. Add a list route and a sidebar or front-page history, or drop the
+stored editions that the product does not intend to keep.
+
+### D13: Let the desktop sidebar collapse
+
+The sidebar is fixed at 15.5 rem with no control; only below 1099 px does it
+become a drawer. A collapse toggle with a remembered width would give the reader
+the same focus mode as R18 without hiding the navigation entirely.
+
+### D14: Finish the Android empty rows and swipe motion
+
+Untitled rows render blank, and the swipe snaps back without animation. Add the
+same "(untitled)" fallback the web and Mac use and animate the release. Recheck
+the redesign doc's claim that this is already handled.
+
+### D15: Give the Android Activity screen an empty and error state
+
+Activity renders only grouped rows and swallows failures, so an empty or failed
+load is a blank list. Add the shared empty and error components and a retry, as
+the other screens already do.
+
 ## Additional performance candidates
 
 Code-reading claims from the review backlog that are not covered by R1-R39.
@@ -599,3 +649,11 @@ it is redesigned.
   confirmed the unbounded all-articles fetch and per-window refetch (R5) and
   found no defect beyond the recorded backlog; it specifically cleared the
   reader sandbox, settings models, API transport, sync merge and login paths.
+- The 2026-12-01 stingray pass ran the web client against a disposable Postgres
+  and six public feeds, then audited the rendered DOM with axe-core at 1440 px
+  and 390 px and measured computed styles. It reproduced the light-theme
+  contrast failure and the missing mobile `h1` (both fixed in PR #240) and
+  confirmed the resize-handle landmark gap. Its duplicate PRs for the
+  empty-URL fix (#247, superseded by #234), the single-entry blurb (#241,
+  superseded by #242), the NaN retention guard (#243, superseded by #238) and
+  search highlighting (#257, superseded by #258) were closed without merging.
