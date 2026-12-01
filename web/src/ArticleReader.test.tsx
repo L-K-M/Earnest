@@ -72,3 +72,16 @@ it('offers a configured integration send in the article toolbar, but not an unco
     if (original) vi.mocked(request).mockImplementation(original)
   }
 })
+
+it('omits the publisher actions when the entry has no original URL', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: '', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const heading = screen.getByRole('heading', {name: 'An article'})
+  expect(within(heading).queryByRole('link')).toBeNull()
+  const toolbar = screen.getByRole('group', {name: 'Article actions'})
+  expect(within(toolbar).queryByRole('link', {name: 'Open original'})).toBeNull()
+  expect(within(toolbar).queryByRole('button', {name: 'Copy link'})).toBeNull()
+})

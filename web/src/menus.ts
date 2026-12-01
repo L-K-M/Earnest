@@ -65,7 +65,8 @@ export function listMenu(view: View, subscriptions: Subscription[], services: Li
 export type ArticleMenuServices = {
   open: () => void
   openTab: () => void
-  openOriginal: () => void
+  // Absent when the entry has no original URL, so the menu omits the action.
+  openOriginal?: () => void
   act: (register: Register, value: Value) => Promise<void>
 }
 
@@ -80,16 +81,16 @@ export function articleMenu(state: EntryState, services: ArticleMenuServices): M
   const later = state.shelf.value === 'later'
   const kept = state.kept.value === true
   const unread = state.seen.value !== 'seen' && !done
-  return [
+  return tidy([
     {id: 'open', label: 'Open', hint: 'o', run: services.open},
     {id: 'open-tab', label: 'Open in new tab', run: services.openTab},
-    {id: 'open-original', label: 'Open original', icon: 'external', hint: 'v', run: services.openOriginal},
+    services.openOriginal ? {id: 'open-original', label: 'Open original', icon: 'external', hint: 'v', run: services.openOriginal} : null,
     SEPARATOR,
     {id: 'done', label: done ? 'Remove from Done' : 'Done', icon: 'done', hint: done ? undefined : 'e', run: () => services.act('shelf', done ? 'none' : 'done')},
     {id: 'later', label: later ? 'Remove from Later' : 'Later', icon: 'later', hint: 's', run: () => services.act('shelf', later ? 'none' : 'later')},
     {id: 'keep', label: kept ? 'Stop keeping' : 'Keep', icon: 'keep', hint: 'f', run: () => services.act('kept', !kept)},
     {id: 'read', label: unread ? 'Mark read' : 'Mark unread', icon: 'unread', hint: unread ? undefined : 'm', run: () => services.act('seen', unread ? 'seen' : 'unseen')},
-  ]
+  ])
 }
 
 // Marks a list read from its start through one article, for clearing what

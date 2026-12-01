@@ -84,6 +84,9 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   }
   const date = entry.published_at || entry.first_seen_at
   const shelf = state.shelf.value === 'done' ? 'Done' : state.shelf.value === 'later' ? 'Later' : ''
+  // A feed item can have no original URL. The reader still opens from
+  // Earnest, but the actions that need the publisher's address are omitted.
+  const hasOriginal = Boolean(entry.url)
   return <article className="reader" aria-labelledby={`${ids}-title`} data-theme={surface} data-font={typography.font} style={{'--measure': typography.measure} as React.CSSProperties}>
     <div className="reader-toolbar" role="group" aria-label="Article actions">
       <button type="button" className="tool back" onClick={onClose} title="Back (Esc or c)" aria-keyshortcuts="Escape c"><Icon name="back" /><span className="label">Back</span></button>
@@ -96,14 +99,14 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
           buttons carry their own keys, and ? lists every one. */}
       <span className="tool-spacer tool-hints" aria-hidden="true">{hints.map(hint => <span key={hint.label} className="tool-hint">{hint.keys.map(key => <kbd key={key}>{key}</kbd>)}<span>{hint.label}</span></span>)}</span>
       <SendActions key={entry.id} entryID={entry.id} onNotify={onNotify} />
-      <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>
-      <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title="Copy link to the original"><Icon name="link" /><span className="label">Copy link</span></button>
+      {hasOriginal && <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
+      {hasOriginal && <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title="Copy link to the original"><Icon name="link" /><span className="label">Copy link</span></button>}
       {canShare && <button type="button" className="tool secondary" onClick={() => {void share()}} title="Share"><Icon name="share" /><span className="label">Share</span></button>}
       <button type="button" className="tool secondary" popoverTarget={`${ids}-typography`} title="Typography for this feed"><Icon name="type" /><span className="label">Typography</span></button>
     </div>
     <div className="reader-scroll">
       <header className="article-header">
-        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto"><a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a></h2>
+        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{hasOriginal ? <a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>
       </header>
       <Summary entryID={entry.id}/>

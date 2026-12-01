@@ -545,14 +545,14 @@ function Session({onLogout}: {onLogout: () => void}) {
       ...items,
       SEPARATOR,
       markUpToHere(entry, view, subs, {markRange, confirm: confirmAction, notify}),
-      {id: 'copy-original', label: 'Copy link to the original', icon: 'link', run: async () => {
+      entry.url ? {id: 'copy-original', label: 'Copy link to the original', icon: 'link', run: async () => {
         if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost.')
         await navigator.clipboard.writeText(entry.url)
         notify('Link to the original copied.')
-      }},
+      }} : null,
     ]))
   }
-  const articleCommand = (id: string, title: string, key: string, run: (entry: Entry) => Promise<void> | void): Command => ({id, title, key, group:'Article', disabled:!current, run:async () => {if (current) await run(current)}})
+  const articleCommand = (id: string, title: string, key: string, run: (entry: Entry) => Promise<void> | void, disabled: boolean = !current): Command => ({id, title, key, group:'Article', disabled, run:async () => {if (current) await run(current)}})
   const commands: Command[] = [
     ...READING_VIEWS.map(item => ({id:`view-${item.id}`, title:item.title, group:'Go to', key:item.shortcut, run:() => {go(item.to)}})),
     {id:'view-front-week', title:'This week', group:'Go to', key:'g e', run:() => {go('/front?period=weekly')}},
@@ -564,7 +564,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     articleCommand('later', 'Toggle Later', 's', entry => actions.act(entry,'shelf',actions.state(entry).shelf.value === 'later' ? 'none' : 'later')),
     articleCommand('keep', 'Toggle Keep', 'f', entry => actions.act(entry,'kept',actions.state(entry).kept.value !== true)),
     articleCommand('unread', 'Mark unread', 'u', entry => actions.act(entry,'seen','unseen')),
-    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}),
+    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}, !current || !current.url),
     articleCommand('copy-link', 'Copy Earnest link to the article', '', async entry => {
       // The clipboard API exists only in secure contexts (HTTPS or localhost).
       if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost. Copy the address bar instead.')
