@@ -1,0 +1,109 @@
+package service
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/L-K-M/Earnest/internal/store/storetest"
+)
+
+// Atom requires <updated> but not <published>, and Hugo's default template,
+// xkcd and others publish only the former. Such an entry is dated by its
+// update instead of by the fetch that found it, and keeps that first date
+// when a later edit moves <updated>.
+func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	ctx := context.Background()
+	written := time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC)
+
+	t.Run("stored_date_and_stability", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		item := coreItem("updated-only")
+		item.UpdatedAt = &written
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedPublication(t, f, item); got == nil || !got.Equal(written) {
+			t.Fatalf("published_at = %v, want the item's update %v", got, written)
+		}
+
+		// An edit moves <updated>; the article was still published when first seen.
+		edited := written.Add(48 * time.Hour)
+		item.UpdatedAt = &edited
+		item.ContentHash = coreHash("edited body")
+		item.ContentHTML = "<p>edited</p>"
+		summary, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}})
+		if err != nil || summary.Updated != 1 {
+			t.Fatalf("edit: %+v %v", summary, err)
+		}
+		if got := storedPublication(t, f, item); got == nil || !got.Equal(written) {
+			t.Fatalf("edit moved published_at to %v, want %v", got, written)
+		}
+
+		// A publisher date, when one appears, still wins.
+		explicit := written.Add(-24 * time.Hour)
+		item.PublishedAt = &explicit
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedPublication(t, f, item); got == nil || !got.Equal(explicit) {
+			t.Fatalf("published_at = %v, want the publisher's %v", got, explicit)
+		}
+	})
+
+	t.Run("rows_stored_without_a_date_heal", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		item := coreItem("legacy")
+		item.UpdatedAt = &written
+		id := f.ingest(t, "legacy")
+		if _, err := f.db.Pool().Exec(ctx, "UPDATE entries SET published_at=NULL,updated_at=NULL WHERE id=$1", id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedPublication(t, f, item); got == nil || !got.Equal(written) {
+			t.Fatalf("published_at = %v, want %v after the next fetch", got, written)
+		}
+	})
+
+	t.Run("old_backlog_is_not_todays_volume", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		var items []IngestItem
+		for i, name := range []string{"first", "second", "third"} {
+			at := written.Add(time.Duration(i) * 7 * 24 * time.Hour)
+			item := coreItem(name)
+			item.UpdatedAt = &at
+			items = append(items, item)
+		}
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: items}); err != nil {
+			t.Fatal(err)
+		}
+		var rate float64
+		var interval *time.Duration
+		var seconds *float64
+		if err := f.db.Pool().QueryRow(ctx, "SELECT posts_per_day,extract(epoch FROM posting_interval)::double precision FROM feeds WHERE id=$1", f.feed).Scan(&rate, &seconds); err != nil {
+			t.Fatal(err)
+		}
+		if seconds != nil {
+			d := time.Duration(*seconds * float64(time.Second))
+			interval = &d
+		}
+		if rate != 0 {
+			t.Fatalf("posts_per_day = %v for a backlog from September, want 0", rate)
+		}
+		if interval == nil || *interval != 7*24*time.Hour {
+			t.Fatalf("posting_interval = %v, want the weekly gap between updates", interval)
+		}
+	})
+}
+
+func storedPublication(t *testing.T, f *coreFixture, item IngestItem) *time.Time {
+	t.Helper()
+	var at *time.Time
+	if err := f.db.Pool().QueryRow(context.Background(), "SELECT published_at FROM entries WHERE feed_id=$1 AND identity_hash=$2", f.feed, mustCoreHash(t, item.IdentityHash)).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}

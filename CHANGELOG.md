@@ -195,6 +195,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Feeds whose entries carry only an update date, as Atom allows and Hugo,
+  xkcd and many blogs do, are dated by it instead of by the fetch that
+  found them. Their backlog no longer shows as published today, fills the
+  Front page or counts as daily volume, and a later edit keeps the first
+  date.
 
 ### Changed
 

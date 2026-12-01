@@ -166,6 +166,9 @@ type ingestChange struct {
 	// candidates are the item's thumbnail image URLs, best first, chosen
 	// before the transaction so HTML is not parsed under the core lock.
 	candidates []string
+	// datedByUpdate marks an item whose publication date is its update
+	// date, because the publisher gave no publication date.
+	datedByUpdate bool
 }
 
 // RecordFetch commits identity/content versions, user events and health together.
@@ -195,7 +198,19 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 	}
 	prepared := make([]ingestChange, 0, len(outcome.Items))
 	identities := map[string]bool{}
+	// dated replaces outcome.Items, so the posting cadence below learns from
+	// the same publication dates that are stored.
+	dated := make([]IngestItem, 0, len(outcome.Items))
 	for _, item := range outcome.Items {
+		// Atom requires <updated> but not <published>, and many feeds send
+		// only the former. Such an item was published no later than its
+		// update, not when this fetch happened to find it.
+		datedByUpdate := item.PublishedAt == nil && item.UpdatedAt != nil
+		if datedByUpdate {
+			at := *item.UpdatedAt
+			item.PublishedAt = &at
+		}
+		dated = append(dated, item)
 		identity, err := decodeHash(item.IdentityHash)
 		if err != nil {
 			return IngestSummary{}, err
@@ -235,8 +250,9 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 				legacy = nil
 			}
 		}
-		prepared = append(prepared, ingestChange{item: item, excerptOnly: excerptOnly, identity: identity, legacy: legacy, content: content, candidates: thumbnailCandidates(item)})
+		prepared = append(prepared, ingestChange{item: item, excerptOnly: excerptOnly, identity: identity, legacy: legacy, content: content, candidates: thumbnailCandidates(item), datedByUpdate: datedByUpdate})
 	}
+	outcome.Items = dated
 	summary := IngestSummary{}
 	var newEntries []int64
 	// requeue holds unchanged entries whose thumbnail candidates are new or
@@ -329,6 +345,11 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 				changes = append(changes, p)
 				summary.Updated++
 				continue
+			}
+			if p.datedByUpdate && pub != nil {
+				// The date first stored stays: an edit moves <updated>, not
+				// the article's publication, so it never returns to Today.
+				p.item.PublishedAt = pub
 			}
 			var oldEnclosures []Enclosure
 			if err := json.Unmarshal(enclosures, &oldEnclosures); err != nil {
