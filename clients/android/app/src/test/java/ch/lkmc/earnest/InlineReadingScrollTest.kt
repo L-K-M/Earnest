@@ -65,7 +65,7 @@ class InlineReadingScrollTest {
                         states = emptyMap(), principalId = 1, subscriptionTitles = emptyMap(), subscriptionIcons = emptyMap(),
                         briefs = emptyList(), principalNames = emptyMap(), entryTitles = emptyMap(), agentChanges = emptyList(),
                         sessionChanges = emptyList(), agentChangesError = null, onRevert = {}, onOpenAgentSelected = {},
-                        onOpen = {}, onLater = {}, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
+                        onOpen = {}, onLater = {}, onUnlater = {}, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
                         accountKey = "inline-scroll", layoutOverride = ArticleLayout.READING, listState = listState,
                         onLoadContent = { ContentUrlResult(null, null, "Body $it") },
                         inlineContent = { _, _, viewport ->
@@ -102,7 +102,7 @@ class InlineReadingScrollTest {
                     states = emptyMap(), principalId = 1, subscriptionTitles = emptyMap(), subscriptionIcons = emptyMap(),
                     briefs = emptyList(), principalNames = emptyMap(), entryTitles = emptyMap(), agentChanges = emptyList(),
                     sessionChanges = emptyList(), agentChangesError = null, onRevert = {}, onOpenAgentSelected = {},
-                    onOpen = { showingList.value = false }, onLater = {}, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
+                    onOpen = { showingList.value = false }, onLater = {}, onUnlater = {}, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
                     accountKey = "account", layoutOverride = ArticleLayout.READING, readingState = readingState,
                     onLoadContent = { loads++; ContentUrlResult(null, null, "Body") },
                     inlineContent = { _, _, state ->
@@ -227,7 +227,7 @@ class InlineReadingScrollTest {
                     principalId = 1, subscriptionTitles = emptyMap(), subscriptionIcons = emptyMap(),
                     briefs = emptyList(), principalNames = emptyMap(), entryTitles = emptyMap(), agentChanges = emptyList(),
                     sessionChanges = emptyList(), agentChangesError = null, onRevert = {}, onOpenAgentSelected = {},
-                    onOpen = {}, onLater = onLater, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
+                    onOpen = {}, onLater = onLater, onUnlater = {}, onDone = {}, onKeep = {}, onUnkeep = {}, onMarkUnread = {},
                     accountKey = "measured", layoutOverride = layout(), readingState = reading, onExpand = onExpand,
                     onLoadContent = { ContentUrlResult(null, null, "Body $it") },
                     inlineContent = { _, _, viewport ->

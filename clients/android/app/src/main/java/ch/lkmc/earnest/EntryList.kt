@@ -149,6 +149,7 @@ internal fun EntryListScreen(
     onOpen: (Long) -> Unit,
     onOpenAgentSelected: (Long) -> Unit,
     onLater: (Long) -> Unit,
+    onUnlater: (Long) -> Unit,
     onDone: (Long) -> Unit,
     onKeep: (Long) -> Unit,
     onUnkeep: (Long) -> Unit,
@@ -416,6 +417,7 @@ internal fun EntryListScreen(
                             onKeep = { onKeep(entry.id) },
                             onUnkeep = { onUnkeep(entry.id) },
                             onLater = { onLater(entry.id) },
+                            onUnlater = { onUnlater(entry.id) },
                             onDone = { onDone(entry.id) },
                             onMarkUnread = { onMarkUnread(entry.id) },
                         )
@@ -591,11 +593,13 @@ internal fun EntryRow(
     onKeep: () -> Unit = {},
     onUnkeep: () -> Unit = {},
     onLater: () -> Unit = {},
+    onUnlater: () -> Unit = {},
     onDone: () -> Unit = {},
     onMarkUnread: () -> Unit = {},
 ) {
     val unread = isUnread(state)
     val kept = state.kept.value == JsonPrimitive(true)
+    val later = state.shelf.value == JsonPrimitive(SyncEngine.VALUE_LATER)
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().clickable(
@@ -639,10 +643,11 @@ internal fun EntryRow(
             }
             EntryMenu(
                 kept = kept,
+                later = later,
                 canUnread = canMarkUnread(state),
                 onOpenReader = onOpenReader,
                 onToggleKept = if (kept) onUnkeep else onKeep,
-                onLater = onLater,
+                onToggleLater = if (later) onUnlater else onLater,
                 onDone = onDone,
                 onMarkUnread = onMarkUnread,
             )
@@ -687,10 +692,11 @@ internal fun EntryRow(
 @Composable
 private fun EntryMenu(
     kept: Boolean,
+    later: Boolean,
     canUnread: Boolean,
     onOpenReader: () -> Unit,
     onToggleKept: () -> Unit,
-    onLater: () -> Unit,
+    onToggleLater: () -> Unit,
     onDone: () -> Unit,
     onMarkUnread: () -> Unit,
 ) {
@@ -711,7 +717,11 @@ private fun EntryMenu(
                 choose(onToggleKept),
                 if (kept) EarnestIcons.KeptSelected else EarnestIcons.Kept,
             )
-            AppMenuItem("Later", choose(onLater), EarnestIcons.Later)
+            AppMenuItem(
+                if (later) "Remove from Later" else "Later",
+                choose(onToggleLater),
+                if (later) EarnestIcons.LaterSelected else EarnestIcons.Later,
+            )
             AppMenuItem("Done", choose(onDone), EarnestIcons.Done)
             if (canUnread) AppMenuItem("Mark unread", choose(onMarkUnread), EarnestIcons.MarkUnread)
         }

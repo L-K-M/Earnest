@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- Android can take an article out of Later. Later now toggles in the
+  reader bar, and the reader and row menus offer "Remove from Later", with
+  Undo. Before, once the undo notice expired the only way out was Done.
 
 ### Changed
 

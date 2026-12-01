@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** A reversible entry action, named for its operation and its undo snackbar. */
 internal enum class EntryActionName(val id: String, val message: String) {
     LATER("later", "Moved to Later"),
+    UNLATER("unlater", "Removed from Later"),
     DONE("done", "Moved to Done"),
     KEEP("keep", "Kept"),
     UNKEEP("unkeep", "Removed from Kept"),

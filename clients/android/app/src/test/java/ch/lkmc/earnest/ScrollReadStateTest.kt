@@ -57,7 +57,7 @@ class ScrollReadStateTest {
                     principalNames = emptyMap(), entryTitles = emptyMap(), agentChanges = emptyList(),
                     sessionChanges = emptyList(), agentChangesError = null, onRevert = { actions += "revert $it" },
                     onOpen = { actions += "open $it" }, onOpenAgentSelected = { actions += "open $it" },
-                    onLater = { actions += "later $it" }, onDone = { actions += "done $it" },
+                    onLater = { actions += "later $it" }, onUnlater = { actions += "unlater $it" }, onDone = { actions += "done $it" },
                     onKeep = { actions += "keep $it" }, onUnkeep = { actions += "unkeep $it" },
                     onMarkUnread = { actions += "unread $it" },
                     accountKey = "scroll-read", layoutOverride = layout, listState = listState,

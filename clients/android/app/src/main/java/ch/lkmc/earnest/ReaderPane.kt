@@ -86,20 +86,30 @@ internal data class ReaderShelf(
     val later: Boolean,
     val done: Boolean,
     val onToggleKept: () -> Unit,
-    val onLater: () -> Unit,
+    val onToggleLater: () -> Unit,
     val onDone: () -> Unit,
 ) {
     val keepLabel: String get() = if (kept) "Unkeep" else "Keep"
+    val laterLabel: String get() = if (later) "Remove from Later" else "Later"
 }
 
-internal fun readerShelf(state: State, onKeep: () -> Unit, onUnkeep: () -> Unit, onLater: () -> Unit, onDone: () -> Unit): ReaderShelf {
+/** Keep and Later toggle, as on the web and the Mac; Done leaves through Mark unread or Undo. */
+internal fun readerShelf(
+    state: State,
+    onKeep: () -> Unit,
+    onUnkeep: () -> Unit,
+    onLater: () -> Unit,
+    onUnlater: () -> Unit,
+    onDone: () -> Unit,
+): ReaderShelf {
     val kept = state.kept.value == JsonPrimitive(true)
+    val later = state.shelf.value == JsonPrimitive(SyncEngine.VALUE_LATER)
     return ReaderShelf(
         kept = kept,
-        later = state.shelf.value == JsonPrimitive(SyncEngine.VALUE_LATER),
+        later = later,
         done = state.shelf.value == JsonPrimitive(SyncEngine.VALUE_DONE),
         onToggleKept = if (kept) onUnkeep else onKeep,
-        onLater = onLater,
+        onToggleLater = if (later) onUnlater else onLater,
         onDone = onDone,
     )
 }
@@ -404,7 +414,7 @@ private fun ReaderMenu(
         AppMenu(open, { open = false }) {
             shelf?.let {
                 AppMenuItem(it.keepLabel, choose(it.onToggleKept), if (it.kept) EarnestIcons.KeptSelected else EarnestIcons.Kept)
-                AppMenuItem("Later", choose(it.onLater), EarnestIcons.Later, enabled = !it.later)
+                AppMenuItem(it.laterLabel, choose(it.onToggleLater), if (it.later) EarnestIcons.LaterSelected else EarnestIcons.Later)
                 AppMenuItem("Done", choose(it.onDone), EarnestIcons.Done, enabled = !it.done)
                 HorizontalDivider()
             }
@@ -449,9 +459,8 @@ private fun ReaderActionBar(shelf: ReaderShelf, canOpenOriginal: Boolean, onOpen
                     icon = if (shelf.later) EarnestIcons.LaterSelected else EarnestIcons.Later,
                     active = shelf.later,
                     tone = tones.amber,
-                    onClick = shelf.onLater,
+                    onClick = shelf.onToggleLater,
                     modifier = item,
-                    enabled = !shelf.later,
                 )
                 BarAction(
                     label = "Done",

@@ -62,7 +62,7 @@ class ArticleLayoutTest {
                 principalId = 1, subscriptionTitles = emptyMap(), subscriptionIcons = emptyMap(),
                 briefs = emptyList(), principalNames = emptyMap(), entryTitles = emptyMap(), agentChanges = emptyList(),
                 sessionChanges = emptyList(), agentChangesError = null, onRevert = {}, onOpenAgentSelected = {},
-                onOpen = { opened += it }, onLater = {}, onDone = {}, onKeep = { kept += it }, onUnkeep = {}, onMarkUnread = {},
+                onOpen = { opened += it }, onLater = {}, onUnlater = {}, onDone = {}, onKeep = { kept += it }, onUnkeep = {}, onMarkUnread = {},
                 accountKey = account.value,
                 layoutOverride = layoutOverride,
                 onExpand = { expanded += it },
@@ -152,6 +152,20 @@ class ArticleLayoutTest {
         compose.onNodeWithContentDescription("Article actions").performClick()
         compose.onNodeWithText("Keep").performClick()
         assertEquals(listOf(1L), kept)
+        assertTrue("a row action must not also open the article", opened.isEmpty())
+    }
+
+    @Test fun anArticleInLaterCanBeTakenOutOfLater() {
+        val later = SyncEngine.initialState(1, 1).let { it.copy(shelf = it.shelf.copy(value = JsonPrimitive(SyncEngine.VALUE_LATER))) }
+        val removed = mutableListOf<Long>()
+        compose.setContent {
+            EarnestTheme(ThemeSetting.LIGHT) {
+                EntryRow(CachedEntry(1, title = "A headline"), later, "A feed", onClick = { opened += 1L }, onUnlater = { removed += 1L })
+            }
+        }
+        compose.onNodeWithContentDescription("Article actions").performClick()
+        compose.onNodeWithText("Remove from Later").performClick()
+        assertEquals(listOf(1L), removed)
         assertTrue("a row action must not also open the article", opened.isEmpty())
     }
 
