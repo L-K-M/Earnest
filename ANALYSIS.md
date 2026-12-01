@@ -54,6 +54,7 @@ remaining backlog because the implementation and local verification are done.
 | P3 | R15 through R22, R33, R34, R35 |
 | Delight | R23 through R29, R36 through R38 |
 | Design quality | R30 through R32, R39 |
+| 2026-12-01 pass | D1 through D8 |
 
 ## Web accessibility
 
