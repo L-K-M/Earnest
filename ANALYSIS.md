@@ -1,9 +1,11 @@
 # Earnest engineering and product backlog
 
-Consolidated on 2026-12-02 from the full project review in
-[`tmp.md`](tmp.md). Baseline: `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9`.
-The earlier review records under `docs/plans/` remain historical evidence; this
-document is the forward-looking, shovel-ready list.
+Consolidated on 2026-12-02 from two concurrent full project reviews (Codex and
+a second agent) against baseline
+`9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9`. The earlier review records under
+`docs/plans/` remain historical evidence; this document is the forward-looking,
+shovel-ready list. Duplicate findings from the two passes are folded together
+under one entry.
 
 ## Historical review record
 
@@ -35,6 +37,10 @@ remaining backlog because the implementation and local verification are done.
 | Front-page images and refresh status shifted the paper | PR #239 reserves image frames and status space; delayed-image browser measurement reduced total CLS from 0.116 to 0.0044, with the remainder in the sidebar sync label. |
 | URL-less web entries exposed dead original-link actions | Merged in #234 by concurrent work: original URLs are validated and unavailable Open original, Copy link and Share actions are removed across reader, list, menu and palette. This review's duplicate PR #244 was closed without merging. |
 | Android offline article cache grew without bound | PR #245 adds a per-account 200-item LRU, transactional recency updates, a 2-to-3 migration and cache/upgrade regressions. |
+| Single-key web actions fell back to the first row with no selection | PR #232: `e/s/f/m/o/v` now wait for a selected row; `j`/`k` still start from a list end. Red/green regression plus reviewer-requested `j`/`k` coverage. |
+| Today's agent changes were fetched back to the epoch on a first visit | PR #236: the window falls back to one day, the stored visit is monotonic and refreshed on a heartbeat and hide, and future or corrupt values fall back. |
+| Clearing a numeric setting saved NaN as null | PR #238: River retention and Measure keep their previous finite value when cleared; typing a replacement still works. |
+| One entry omitted its cached blurb | PR #242: `GET /v1/entries/{id}` attaches the current content-hash Summaries blurb, matching list responses; a Postgres-backed regression failed before the fix. |
 
 ## Priority map
 
@@ -279,6 +285,104 @@ Useful touches: calmer sync-state transitions, consistent relative timestamps,
 a more informative masthead and clearer selected rows in dark mode. Avoid
 decorative gradients, excess transparency and gratuitous motion in a reader.
 
+## Additional findings from the concurrent Codex pass
+
+These were not already covered above. Entries that duplicate R1-R32 are folded
+there rather than repeated.
+
+### C1: Index pending writes in `SyncClient.state`
+
+`web/src/sync/client.ts` scans the whole outbox on every state read, and
+`River` reads state once per visible row per render plus for its unread count.
+A long offline stretch can leave hundreds of queued operations, making list
+rendering quadratic. Index queued writes by `(principal, entry)` preserving
+order and keep ranges separate; extend the existing sync engine tests.
+
+### C2: Stop re-binding River's keyboard listener every render
+
+`orderEntries` returns a fresh array on every render and `entries` is in the
+window keydown effect's dependency array, so the listener detaches and
+reattaches constantly. Use refs like the command palette does.
+
+### C3: Skip one corrupt cached row on Mac offline restore
+
+`clients/mac/App/Sources/AppModel.swift` maps every cached entry with
+`try cachedEntry(...)`; one undecodable row throws and clears the entire
+cache. Resource rows already use `compactMap`; do the same here and keep the
+restorable rows.
+
+### C4: Sign out on an Android 401 instead of showing stale content
+
+`AppViewModel.openEntry` treats every failure alike and falls back to cached
+HTML, so a revoked token silently serves old articles. Extend the bounded
+round-trip work in R8 to distinguish unauthorized `ApiException`s and route
+them through the existing expiry path.
+
+### C5: Small server hardening
+
+The image proxy omits `Referrer-Policy` (`internal/imageproxy/imageproxy.go`)
+and the outbound host-limiter map (`internal/outbound/outbound.go`) never
+evicts idle hosts. Add the header and evict hosts that are not in use; both
+are small, isolated changes.
+
+### C6: Correct the stale web-frame paragraph
+
+`docs/web.md` still says the article frame runs no keyboard-forwarding script
+and gains no script permissions, contradicting `frameScript`, its hash-admitted
+CSP and the recorded decision. Update the paragraph.
+
+### C7: Hide the notifications release action when it cannot apply
+
+Notifications renders "Release current notifications" unconditionally, even
+with no held items and no withheld generation. Disable or hide it until a
+release is meaningful, and say what generation it releases.
+
+### C8: Fix the mark-rest shortcut hint
+
+The command palette advertises `Ctrl+K, Enter` for "Mark the rest read", but
+`Ctrl+K` only opens the palette. Drop the hint or describe the command without
+a fake direct shortcut.
+
+### C9: Make passive reading legible
+
+Opening an article marks it read with no feedback, and the session-end count
+mixes passive opens with explicit Done/Later/Keep choices. Add a quiet
+"opening marks articles read" hint and report opened articles separately from
+explicit choices.
+
+### C10: Do not offer onboarding again after an import
+
+`firstRun` still ORs `onboardingStarted`, which any click sets, so leaving and
+returning after importing OPML can show step 1 again. Fold this into R13.
+
+### C11: Give Mac a real "while you were out" window
+
+The Mac client fixes agent changes to `now - 24h` and stores no per-identity
+last-seen time. Align it with the web's last-visit window or make the horizon
+visible in the UI.
+
+### C12: Surface enclosures in the reader
+
+Podcast enclosures are parsed and stored but never shown. Even a simple play or
+download link would make podcast feeds usable.
+
+### C13: Highlight verified citations in the article frame
+
+Summaries carry verified passages, and the frame already has a
+nonce-authenticated message channel, but nothing highlights the cited text in
+the article. This belongs with the provenance/marginalia work in R23.
+
+### C14: Multi-select bulk triage
+
+Range marking exists, but there is no way to select many arbitrary rows and
+apply Done/Later/Keep/unread. Add selection mode to river lists and reuse the
+existing batch write path.
+
+### C15: Android gesture hints and Load Images parity
+
+Add first-run hints for swipe-to-turn and long-press actions, and the
+per-article Load Images control the Mac reader already has.
+
 ## Explicit deferrals and non-findings
 
 - Android's HTTPS-only origin check is not a general plain-HTTP support bug:
@@ -289,6 +393,10 @@ decorative gradients, excess transparency and gratuitous motion in a reader.
 - Complete-window front-page ranking and atomic range marks are intentional.
 - Agent-triggered paid summaries remain a policy question. Removing a capability
   or adding a scope needs an owner decision.
+- The web frame keeps `allow-popups-to-escape-sandbox` so publisher links open
+  with their normal origin and storage. Removing it reduces the escape surface
+  but can break sites that expect cookies; changing it needs a compatibility
+  decision.
 - Existing redirect-alias duplicates are not automatically merged. Cleanup
   needs a separate data-safety review.
 - Real-provider LLM calls, production restore/update, physical Android devices,
@@ -309,3 +417,8 @@ decorative gradients, excess transparency and gratuitous motion in a reader.
   390px. Delayed-image layout shift and the Mac sync CPU path were measured.
 - LongCat reviews returned HTTP 429; free DeepSeek fallbacks produced no report
   and were stopped. No independent helper approval is claimed.
+- The concurrent Codex pass ran `make lint`, web typecheck/lint and focused
+  suites on each change, plus Postgres-backed Go regressions against an
+  isolated Postgres 18 + pgvector container. Full `make check`, native
+  Xcode/Gradle builds, real providers and production deployment remain
+  unverified by that pass.
