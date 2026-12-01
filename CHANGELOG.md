@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- `feed.failing` webhooks fire. Fetch failures were recorded without
+  emitting the event, so a webhook subscribed to it never heard anything. It
+  now fires once when a subscribed feed turns failing, not on every retry.
 
 ### Changed
 

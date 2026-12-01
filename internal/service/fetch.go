@@ -610,6 +610,13 @@ func (s *Service) fetchHealth(ctx context.Context, tx pgx.Tx, o FetchOutcome, re
 		errorMessage = message
 		backoff = fetchBackoff(o.ErrorClass, failures, o.RetryAfter)
 		nextInterval, delay = s.fetchPolicy.failureSchedule(o, interval, failures)
+		if failures == 0 {
+			// The feed just turned failing, as feed health shows it: tell
+			// feed.failing webhooks once per failing streak, not per retry.
+			if err := s.emitFeedFailing(ctx, tx, o.FeedID); err != nil {
+				return err
+			}
+		}
 		failures++
 	} else {
 		var seconds float64

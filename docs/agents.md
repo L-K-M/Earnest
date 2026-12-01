@@ -291,6 +291,10 @@ the server unless you explicitly enable agent text for a protected destination.
 Only you can register a webhook destination. Supported events are
 feed.failing, edition.ready and entry.matched. The receiver gets IDs, never
 article content, and fetches the content itself with its own credentials.
+feed.failing fires when a feed you subscribe to fails to fetch after its
+last fetch succeeded, the moment Manage feeds starts showing it as failing.
+Retries within the same failing streak stay quiet; a recovery ends the
+streak.
 
 Earnest signs requests using Standard Webhooks. Save the whsec_ secret
 shown once at creation and verify webhook-id, webhook-timestamp and
