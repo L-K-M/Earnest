@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
 import type {components} from '../api.generated'
 import type {Entry, Subscription} from '../reader'
@@ -15,7 +15,7 @@ export function useSavedSearches(enabled=true) {
   return useQuery({queryKey:['saved-searches'], enabled, queryFn:({signal}) => request<SavedSearch[] | null>('/v1/saved-searches',{signal})})
 }
 
-function Matches({matches, onOpen}: {matches: Match[]; onOpen: (entry: Entry) => void}) {
+function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string}) {
   const [error,setError] = useState('')
   const [opening,setOpening] = useState(false)
   async function open(id: number) {
@@ -31,8 +31,20 @@ function Matches({matches, onOpen}: {matches: Match[]; onOpen: (entry: Entry) =>
   return <>{(['entry','agent_note'] as const).map(kind => <section key={kind} aria-label={kind === 'entry' ? 'Article matches' : 'Agent note matches'}><h3>{kind === 'entry' ? 'Articles' : 'Agent notes'}</h3><ul>{matches.filter(match => match.kind === kind).map(match => <li key={`${kind}:${match.entry_id}:${match.annotation_id ?? 0}`}>
     <button disabled={opening} onClick={() => {void open(match.entry_id)}}>{match.title || 'Untitled'}</button>
     {kind === 'agent_note' && <p>Agent note · {match.agent_name || 'Unknown agent'}</p>}
-    <p className="search-snippet">{match.snippet}</p>
+    <p className="search-snippet">{highlight(match.snippet, query)}</p>
   </li>)}</ul></section>)}{error && <p role="alert">{error}</p>}</>
+}
+
+// Highlight the query terms in a plain-text snippet. The server builds the
+// snippet with empty StartSel/StopSel, so the marks are purely presentational;
+// React still escapes every part, and the text content is unchanged.
+function highlight(snippet: string, query: string): ReactNode {
+  const terms = query.split(/\s+/).map(term => term.replace(/^["+-]+|["+-]+$/g, '')).filter(term => term.length >= 2)
+  if (!terms.length) return snippet
+  const pattern = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  // A single capture group makes split alternate plain text and matched text.
+  const parts = snippet.split(new RegExp(`(${pattern})`, 'gi'))
+  return parts.map((part, index) => index % 2 === 1 ? <mark key={index}>{part}</mark> : part)
 }
 
 // Search takes its query and filters from `route` when one is given, and
@@ -146,7 +158,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     {results.isFetching && <p role="status">Searching…</p>}
     {(status === 'disabled' || status === 'paused') && <p role="status">Hybrid search is {status}. <button onClick={() => {setMode('fulltext');publish({mode:'fulltext'},true)}}>Use full-text search</button></p>}
     {results.isSuccess && !unavailable && !matches.length && <p>No matches.</p>}
-    {results.isSuccess && <Matches matches={matches} onOpen={onOpen}/>}
+    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query}/>}
     {results.hasNextPage && <button disabled={results.isFetchingNextPage} onClick={() => {void results.fetchNextPage()}}>More search results</button>}
     {query && <form onSubmit={event => {void save(event)}}><label>Saved search name<input required value={name} onChange={event => setName(event.target.value)}/></label><button disabled={saving}>Save search as a view</button></form>}
     {savedMessage && <p role="status">{savedMessage}</p>}

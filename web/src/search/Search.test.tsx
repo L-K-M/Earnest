@@ -215,3 +215,19 @@ it('keeps unsubmitted search text when a filter changes',() => {
   rerender(<QueryClientProvider client={client}><Search route={{q:'funding',feed:5}} onRoute={onRoute} onOpen={vi.fn()} subscriptions={subscriptions}/></QueryClientProvider>)
   expect((screen.getByLabelText('Search your feeds') as HTMLInputElement).value).toBe('newer')
 })
+
+it('marks query terms in snippets and keeps their text',async () => {
+  const hit = {kind:'entry',entry_id:5,title:'Funding round',snippet:'A publisher wrote about funding today.'}
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled',classify:'disabled',semantic:'disabled',watch:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[hit]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={vi.fn()}/></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'funding'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const region = await screen.findByRole('region',{name:'Article matches'})
+  const snippet = region.querySelector('.search-snippet')
+  expect(snippet?.textContent).toBe('A publisher wrote about funding today.')
+  expect(snippet?.querySelector('mark')?.textContent).toBe('funding')
+})
