@@ -334,6 +334,13 @@ describe('river interactions', () => {
     fireEvent.keyDown(document.body,{key})
     expect(onSelect).toHaveBeenCalledWith(expected)
   })
+  it('ignores j and k on an empty river', async () => {
+    const {onSelect}=mount(true,'disabled',null,[])
+    await screen.findByText(/Nothing new/)
+    fireEvent.keyDown(document.body,{key:'j'})
+    fireEvent.keyDown(document.body,{key:'k'})
+    expect(onSelect).not.toHaveBeenCalled()
+  })
   it('switches off single-key shortcuts', async () => {
     const {act}=mount(false)
     await screen.findByText('Article 1')
