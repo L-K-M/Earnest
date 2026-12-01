@@ -1,9 +1,9 @@
 # Earnest engineering and product backlog
 
-Consolidated on 2026-12-02 from three concurrent full project reviews against
-baseline `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9` (Codex and two agents,
-including a pass that ran the web client live at several window sizes and
-reviewed the macOS client). The earlier review records under `docs/plans/`
+Consolidated on 2026-12-02 from concurrent full project reviews against
+baseline `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9` (Codex and several
+agents, including passes that ran the web client live at several window sizes
+and reviewed the macOS client). The earlier review records under `docs/plans/`
 remain historical evidence; this document is the forward-looking, shovel-ready
 list. Duplicate findings from the passes are folded together under one entry.
 
@@ -41,6 +41,9 @@ remaining backlog because the implementation and local verification are done.
 | Today's agent changes were fetched back to the epoch on a first visit | PR #236: the window falls back to one day, the stored visit is monotonic and refreshed on a heartbeat and hide, and future or corrupt values fall back. |
 | Clearing a numeric setting saved NaN as null | PR #238: River retention and Measure keep their previous finite value when cleared; typing a replacement still works. |
 | One entry omitted its cached blurb | PR #242: `GET /v1/entries/{id}` attaches the current content-hash Summaries blurb, matching list responses; a Postgres-backed regression failed before the fix. |
+| Opening an article outside a list did not mark it read | PR #235: search, Ask, notifications, citations and "More like this" now write the same passive read mark as the river and front page, with regression tests for the search, notification, already-seen and reader-open paths. |
+| The front page read three queries per story | PR #253: entries, representative excerpts and feature images load in batches, and summary coverage uses one visibility query plus one content query. |
+| The Mac front page image letterboxed | PR #262: the feature image covers and clips its frame, matching the web newspaper crop. |
 
 ## Priority map
 
@@ -87,6 +90,8 @@ The web polls every 30 seconds (`web/src/FrontPage.tsx`). The server loads all
 eligible candidates and content hashes (`internal/store/front_page.go`), ranks
 the complete window, then hydrates selected coverage and summary/image data
 (`internal/service/front_page.go`). Weekly views can cover thousands of items.
+PR #253 batched the per-story hydration; what remains is the complete-window
+candidate scan, ranking and polling cost below.
 
 Capture query plans and timings for realistic 7-day and 30-day datasets first.
 Consider a compact candidate projection, bounded coverage representation,
@@ -448,6 +453,70 @@ existing batch write path.
 Add first-run hints for swipe-to-turn and long-press actions, and the
 per-article Load Images control the Mac reader already has.
 
+## Additional findings from the 2026-12-01 pass
+
+A fourth read of the web client, the Go server and both native clients at the
+same baseline. Entries that duplicate R1-R39 or C1-C15 are folded there rather
+than repeated.
+
+### D1: Clearing a custom feed title does nothing
+
+`SubscriptionRow` saves `{title: title.trim()}` and reports success
+(`web/src/FeedSettings.tsx`), but the service ignores an empty title
+(`internal/service/subscriptions.go`). Clearing the field is the natural way to
+return to the feed's own title, so the UI promises something the server does
+not do. Fixing it needs a deliberate clear signal in the patch contract, a
+service rule, an API schema change and a regression test.
+
+### D2: The reader can show a stale content error while offline
+
+The reader's content query is `enabled: online` with `gcTime: 0`
+(`web/src/ArticleReader.tsx`). If a fetch fails and the browser then goes
+offline, the disabled query keeps its `error`, so the offline article is shown
+under an error banner whose "Try again" cannot work. Clear the error when the
+query is disabled or suppress the banner while offline.
+
+### D3: Activity's Action filter is free text
+
+`web/src/agents/Surfaces.tsx` filters activity by an action name in a text
+input. The API expects an exact action such as `state.updated`; a typo silently
+reports no matches. Use a select of the action names the server writes.
+
+### D4: SendActions refetches integrations for every article
+
+`SendActions` mounts per article and reads `useQuery(['integrations'])` with
+`staleTime: 0` (`web/src/integrations/Integrations.tsx`), so every article open
+issues a fresh `GET /v1/integrations`. A 30 s `staleTime` removes the request.
+
+### D5: The web front page has no j/k navigation
+
+The Mac client moves through front-page stories with `j` and `k`
+(`canBrowse` includes `.frontPage`); the web client supports only Tab and
+Enter. A roving selection with `j`/`k`/arrows and Enter to open would match
+the native apps and the river.
+
+### D6: The reader toolbar can show a scrollbar track
+
+`.reader-toolbar` sets `scrollbar-width: none` but no `::-webkit-scrollbar`
+rule, so Chrome and Safari draw a track over the toolbar on a narrow pane.
+
+### D7: Memoize the web river's derived list
+
+`web/src/River.tsx` re-derives `loaded` with `flatMap` on every render,
+re-sorts it with `orderEntries`, and scans the subscription array once per
+visible row. Memoize `loaded`, the subscription lookup and the ordered entries;
+the list re-renders on every scroll frame and selection change. This
+complements C1 (the outbox index) and C2 (the keyboard listener).
+
+### D8: More quiet delights
+
+- A river "tide line" at the oldest article that arrived since the last visit.
+- A "where I left off" ribbon in the reader at the stored resume position.
+- A typographic drop cap for the first paragraph, optional per feed.
+- A small agent mark on rows an agent changed, so a returned list explains
+  itself.
+- A keyboard-driven speed-read mode with the original one key away.
+
 ## Additional performance candidates
 
 Code-reading claims from the review backlog that are not covered by R1-R39.
@@ -467,6 +536,13 @@ it is redesigned.
   issues one content query per candidate in a loop.
 - **`pipelinePending` sweeps entries per pass.** `internal/store/embed_pipeline.go`
   has no pending-work table or processed-seq watermark.
+- **The front-page candidate mute scan cannot use an index.**
+  `internal/store/front_page.go` matches keyword mutes with
+  `position(lower(m.value) in lower(e.title))` over the whole window; a
+  firehose-heavy account pays for it on every refresh.
+- **The web sync snapshot is one IndexedDB record.** A large account pays a
+  full structured clone and write on every outbox flush
+  (`web/src/sync/store.ts`); measure before splitting it.
 - **Android builds an OkHttpClient per API instance.** Share one client and
   connection pool.
 - **Android re-parses subscription and mute JSON on the UI thread.**
@@ -482,6 +558,9 @@ it is redesigned.
 - Complete-window front-page ranking and atomic range marks are intentional.
 - Agent-triggered paid summaries remain a policy question. Removing a capability
   or adding a scope needs an owner decision.
+- Summary input is not bounded like other pipeline tasks. A fix needs an
+  explicit excerpt policy, accurate user-facing notice and cache-version
+  coverage, not a quick truncation.
 - The web frame keeps `allow-popups-to-escape-sandbox` so publisher links open
   with their normal origin and storage. Removing it reduces the escape surface
   but can break sites that expect cookies; changing it needs a compatibility
