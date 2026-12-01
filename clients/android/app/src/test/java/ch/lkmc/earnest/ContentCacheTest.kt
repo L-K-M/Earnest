@@ -59,12 +59,17 @@ class ContentCacheTest {
         }
         val upgraded = AppDatabase.get(context, key)
         try {
-            assertEquals("HTML", upgraded.content().get(7)?.html)
-            val recency = upgraded.openHelper.readableDatabase.query("SELECT last_used_at FROM contents WHERE entryId = 7").use { cursor ->
+            val seededRecency = upgraded.openHelper.readableDatabase.query("SELECT last_used_at FROM contents WHERE entryId = 7").use { cursor ->
                 cursor.moveToFirst()
                 cursor.getLong(0)
             }
-            assertEquals(124L, recency)
+            assertEquals(123L, seededRecency)
+            assertEquals("HTML", upgraded.content().get(7)?.html)
+            val touchedRecency = upgraded.openHelper.readableDatabase.query("SELECT last_used_at FROM contents WHERE entryId = 7").use { cursor ->
+                cursor.moveToFirst()
+                cursor.getLong(0)
+            }
+            assertEquals(124L, touchedRecency)
         } finally {
             upgraded.close()
             context.deleteDatabase(name)
