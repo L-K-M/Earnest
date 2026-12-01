@@ -108,6 +108,10 @@ the story below moved from y=347.56 to y=320.06 and the page recorded a
 
 Impact: headlines and excerpts jump during ordinary slow-network use. It feels
 less polished than the rest of the reader and can move a link under the pointer.
+Follow-up measurement separated two causes: images initially had no reserved
+box, and the conditional "Updating..." line disappeared when the request
+completed, moving the whole paper by 27.5px. Both need stable space; reserving
+only the image does not remove the masthead shift.
 
 Implementation: reserve a stable aspect-ratio box for lead and secondary
 images, retain `object-fit: contain` so artwork is not cropped, and preserve
@@ -543,3 +547,10 @@ and a merge only after the repository's stopping criteria are met.
   database was subsequently tuned for disposable-test durability and the
   service/store suites were rerun in isolation. These failures are not
   reported as product passes.
+- The isolated service/store rerun passed: `internal/service` in 223 seconds
+  and `internal/store` in 11 seconds with the race detector. The complete
+  Android core/app unit tests, debug assembly and lint also passed in 7m15s.
+- Implementation started after this document: B0 is PR #237, B1 is PR #239,
+  and B2/B3 are in progress. The B1 browser recheck measured zero movement of
+  the story's top coordinate and reduced total page CLS to 0.0044; the small
+  remainder comes from the existing sidebar sync label changing width.
