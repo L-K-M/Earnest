@@ -92,9 +92,11 @@ describe('front page rendering', () => {
   it('keeps the refresh status in the layout after loading finishes', async () => {
     mount()
     await screen.findByText('Lead story')
-    const status = document.querySelector('.front-updating')
-    expect(status).not.toBeNull()
-    expect(status?.textContent).toBe('')
+    await waitFor(() => {
+      const status = document.querySelector('.front-updating')
+      expect(status).not.toBeNull()
+      expect(status?.textContent).toBe('')
+    })
   })
 
   it('shows the attributed excerpt when there is no cached summary', async () => {
