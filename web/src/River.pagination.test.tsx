@@ -22,7 +22,7 @@ function entry(seq: number): Entry {
 }
 
 type Page = {entries: Entry[]; next_cursor?: string}
-function serve(page: (query: URLSearchParams) => Page, position: () => Promise<{seq: number}> = async () => ({seq: 9999})) {
+function serve(page: (query: URLSearchParams) => Page | Promise<Page>, position: () => Promise<{seq: number}> = async () => ({seq: 9999})) {
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/pipeline') return {blurb: 'disabled'}
     if (path.startsWith('/v1/positions/')) return position()
@@ -129,6 +129,26 @@ it.each([
   expect(queries().at(-1)?.get('cursor')).toBe('102')
   if (reading) expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 101}), 'replace')
   else expect(onOpen).not.toHaveBeenCalled()
+})
+
+// Moving elsewhere while the next page loads cancels the pending move, so
+// the selection does not jump when the page arrives.
+it('drops the pending move when the selection moves while the page loads', async () => {
+  let release: (page: Page) => void = () => {}
+  serve(query => query.has('cursor') ? new Promise<Page>(resolve => {release = resolve}) : {entries: [entry(103), entry(102)], next_cursor: '102'})
+  const onSelect = vi.fn()
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const tree = (selected: Entry) => <QueryClientProvider client={client}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state}} selected={selected} onSelect={onSelect} onOpen={vi.fn()} shortcuts counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>
+  const {rerender} = render(tree(entry(102)))
+  await screen.findByText('Article 102')
+  fireEvent.keyDown(document.body, {key: 'j'})
+  await waitFor(() => expect(queries().at(-1)?.get('cursor')).toBe('102'))
+  rerender(tree(entry(103)))
+  release({entries: [entry(101), entry(100)]})
+  await screen.findByText('Article 101')
+  expect(onSelect).not.toHaveBeenCalledWith(expect.objectContaining({id: 101}))
 })
 
 it('stays on the last article when there is no further page', async () => {

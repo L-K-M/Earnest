@@ -292,8 +292,8 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   // Moving down from the last loaded article loads the next page first, so
   // keyboard reading does not stop at the page boundary. The move finishes
   // once the new rows render; it follows the article, not its index, in case
-  // a refresh adds newer rows above meanwhile. No further page, or a failed
-  // load, drops it.
+  // a refresh adds newer rows above meanwhile. No further page, a failed
+  // load, or a selection that moved elsewhere meanwhile drops it.
   const continuation = useRef<{after: number; focus: boolean} | null>(null)
   const {hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage} = list
   const advancePastEnd = useCallback((index: number, focus: boolean): boolean => {
@@ -305,6 +305,10 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   useEffect(() => {
     const pending = continuation.current
     if (!pending) return
+    if (selected?.id !== pending.after) {
+      continuation.current = null
+      return
+    }
     const index = entries.findIndex(entry => entry.id === pending.after)
     if (index >= 0 && index < entries.length - 1) {
       continuation.current = null
@@ -312,7 +316,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     } else if (index < 0 || (!isFetchingNextPage && (!hasNextPage || isFetchNextPageError))) {
       continuation.current = null
     }
-  }, [entries, move, hasNextPage, isFetchingNextPage, isFetchNextPageError])
+  }, [entries, selected, move, hasNextPage, isFetchingNextPage, isFetchNextPageError])
 
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
