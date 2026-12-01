@@ -10,7 +10,7 @@ import {ArticleFrame} from './ArticleFrame'
 import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
-import {hasOriginalURL, isMarkUnreadShortcut, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {hasOriginalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -59,7 +59,7 @@ const READER_HINTS: readonly KeyHint[] = [HELP_HINT]
 // variants, and the palette's reading shortcuts act only on what is loaded.
 function riverEntries(client: QueryClient, key: string): Entry[] {
   const queries = client.getQueriesData<{pages?: {entries?: Entry[]}[]}>({queryKey: ['river', key]})
-  return queries.flatMap(([, data]) => data?.pages?.flatMap(page => page.entries ?? []) ?? [])
+  return newestFirst(queries.flatMap(([, data]) => data?.pages?.flatMap(page => page.entries ?? []) ?? []))
 }
 
 // Rarely visited screens load on demand. A failed chunk download is retried
