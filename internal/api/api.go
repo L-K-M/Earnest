@@ -226,7 +226,14 @@ func (s *server) problem(err error) *problem {
 	}
 	p := problemStatus(status)
 	if status == http.StatusInternalServerError {
-		s.logger.Error("API operation failed", "error", err)
+		// A request whose client went away, or that shutdown ended, fails
+		// with context.Canceled; nobody receives this response, and nothing
+		// on the server is wrong. A deadline is still an error.
+		if errors.Is(err, context.Canceled) {
+			s.logger.Debug("API operation canceled", "error", err)
+		} else {
+			s.logger.Error("API operation failed", "error", err)
+		}
 	} else {
 		p.Detail = err.Error()
 	}
