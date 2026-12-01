@@ -49,6 +49,20 @@ remaining backlog because the implementation and local verification are done.
 | The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
 | Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
 
+## In flight from the 2026-12-01 Codex pass
+
+These branches were cut from the same baseline and passed their local gates;
+CI and GLM review were still running when this section was written. Move each
+row up to "Implemented in this review" only after its PR merges.
+
+| Item | Branch | Local verification |
+| --- | --- | --- |
+| Web materials, segmented front windows, sign-in composition, file inputs, search guidance, palette depth (PR #250) | `codex/web-visual-polish` | 806 web tests, typecheck, lint, build, generated-client check; screenshots at 1440/1280/1024/390 px with no horizontal overflow |
+| Reader progress edge, translucent toolbar, deeper selected row (PR #256) | `codex/web-reader-progress` | focused tests, typecheck, lint, build; scroll transform measured at 0.45 |
+| Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests |
+| Stale signed-content 401 no longer ends the API session (PR #266) | `codex/mac-content-auth` | ContentLoadingTests, 34 tests; app build |
+| Ask in-flight guard and draft preservation (PR #268) | `codex/web-ask-guard` | Pipeline tests, 9 tests; typecheck and lint |
+
 ## Priority map
 
 | Priority | Work |
@@ -59,6 +73,10 @@ remaining backlog because the implementation and local verification are done.
 | Delight | R23 through R29, R36 through R38 |
 | Design quality | R30 through R32, R39 |
 | 2026-12-01 pass | D1 through D15 |
+
+The 2026-12-01 Codex visual and native pass adds C16-C22 and R40-R46:
+P1 also includes C16 and C17; P2 adds R40, R42, R43, R44, R45, C18, C19 and
+C20; P3 adds R41, R46, C21 and C22.
 
 ## Web accessibility
 
@@ -271,6 +289,66 @@ rejects a literal `<!DOCTYPE` or `<!ENTITY` anywhere in a document, including
 article text. Keep the XML attack rejection but narrow the scan to the prolog,
 and answer known paths with 405 when the method is wrong.
 
+### R40: Publish typed Mac connection status
+
+The front-page masthead shows "Offline" whenever `AppModel.connectionNote`
+is non-nil (`FrontPageView.swift`), but that string also means "Live updates
+interrupted; retrying", queued operations expired, and still syncing. In
+unread-count mode, `SyncStatusView` appends `unreadCountsError` only when no
+other status text exists, so stale badges hide behind "Updated just now".
+Publish a typed state (offline, retrying, degraded, ok) plus a counts error,
+and give the counts error priority in the sidebar foot. Test both surfaces
+with a failing counts request and a transient event-stream close.
+
+### R41: Reserve space under the Mac reader capsule
+
+The blocked-images and offline-copy capsule overlays the bottom of the
+article (`Reader.swift`) without inseting the web view's scroll content, so
+the last lines can stay hidden behind it with no way to scroll above. Add a
+safe-area-aware bottom content inset while the capsule is visible, and test
+the deepest visible line with and without the capsule.
+
+### R42: Distinguish Mac library loading from empty
+
+`MainWindow` chooses "No Articles" and the shelf empty states from
+`rows.isEmpty`, and the Feeds screen shows "No Subscriptions" from
+`feeds.isEmpty`, with no loading branch. A cold launch or slow connection
+flashes a definitive empty state before requests settle. Track first-load
+state per surface, show skeletons or progress, then swap to the empty state.
+Test cold launch, offline relaunch and a slow first response.
+
+### R43: Serialise Mac cadence writes and reconcile cancellation
+
+`AppModel.setCadence` mutates the feed immediately and registers undo;
+the named task can be cancelled by sign-out, server change or a competing
+`feeds` task without restoring the optimistic value. Rapid edits can leave
+the list and undo stack describing a value that was never sent. Serialize
+cadence writes (or record pending intent and reconcile on cancel) and make
+undo operate on the confirmed value. Reproduce rapid cadence edits and a
+cancel between them.
+
+### R44: Cancel Mac AI discovery and model checks
+
+Provider discovery and billable model-check requests are untracked Tasks;
+`reset()` cancels only load/save. Closing the catalogue, switching provider
+or signing out leaves them running. Track those tasks and cancel them in
+`reset()` and on disappear, and assert no request continues after dismissal.
+
+### R45: Verify Mac last-window and wake behaviour
+
+Docs promise Earnest stays running for background sync, but no
+`NSApplicationDelegate` overrides
+`applicationShouldTerminateAfterLastWindowClosed`, and no wake/foreground
+observer exists. Verify on a real Mac; if the last window quits the app, keep
+it alive until sync stops, and add an explicit observer for wake catch-up.
+
+### R46: Bound Mac image cache cost and decode size
+
+`MediaStore` uses an `NSCache` with no cost or count limit and retains full
+`NSImage`s; feature images can be 1200 px while the front page shows them at
+about 200 pt. Downsample to display scale, assign cache cost, and set
+count/byte limits. Measure peak memory with a large image-heavy front page.
+
 ## Delightful additions
 
 ### R23: Morning paper colophon
@@ -352,6 +430,9 @@ focus-visible styles, reduced-motion handling and native labels.
 Useful touches: calmer sync-state transitions, consistent relative timestamps,
 a more informative masthead and clearer selected rows in dark mode. Avoid
 decorative gradients, excess transparency and gratuitous motion in a reader.
+The visual pass (PR #250) removed the wide rainbow stripes from the sign-in
+card and sidebar and uses blur-only translucency on floating surfaces behind
+a support check with solid forced-colour fallbacks; keep it at that level.
 
 ### R39: Make the web sidebar sync foot as informative as the Mac one
 
@@ -457,6 +538,66 @@ existing batch write path.
 
 Add first-run hints for swipe-to-turn and long-press actions, and the
 per-article Load Images control the Mac reader already has.
+
+The following web correctness items came from the Codex visual and native
+pass at the same baseline. They are numbered as a continuation of the C list
+so the priority map stays stable.
+
+### C16: Queue front-page passive reads until sync is ready
+
+Opening a cached front-page story during initial restore calls the sync action
+once and reports failure; the sync bridge throws while it is not bootstrapped
+(`web/src/syncBridge.ts`). The river queues passive intents and flushes them,
+but the front page does not, so the article stays unread despite the intended
+parity. Reuse the queue pattern with the entry's register revision, and test
+during restore, after generation rotation and when offline.
+
+### C17: Reset stale front, entry and content queries on generation rotation
+
+Generation rotation clears the local front cache and resets `position` and
+`river`, but not `front`, `entry` or `content`; the front screen immediately
+adopts cached query data and writes it back to local storage. After a restore
+or account change, old coverage can reappear as current. Reset those queries,
+close a front-page reader as the river path already does, and cover the
+rotation path with tests.
+
+### C18: Keep the reader typography popover in step with settings changes
+
+`ArticleReader` initialises its override draft once and is keyed only by
+article id. A settings change from another tab (or a feed override saved
+elsewhere) updates the article surface but leaves the popover showing old
+values, and saving silently reverts the newer choice. Track the settings
+baseline and dirty state as `Settings.tsx` does, or rebuild the draft when the
+popover opens. Test external change, local edit and save precedence.
+
+### C19: Do not navigate from a search result after leaving Search
+
+`Search` fetches the selected entry without cancellation or an unmount check,
+and the app resolves the destination when the response arrives. Clicking a
+result and quickly navigating elsewhere can open an article over the new
+route. Abort on unmount and validate the source route (or request token)
+before calling `onOpen`.
+
+### C20: Ignore key repeat for discrete shortcuts
+
+The river and app keyboard handlers do not check `event.repeat`. Holding
+`e`, `s`, `f`, `u` or `z` repeats mutations before state and UI settle, while
+j/k benefit from repeat. Ignore repeats except for movement keys, and add a
+regression that dispatches repeated keydown events.
+
+### C21: Expose virtualized row positions
+
+River rows render `role="listitem"` without `aria-posinset` or
+`aria-setsize`, so screen-reader users cannot tell where a rendered row sits
+in the full result set. Add both from the paged count (known loaded size plus
+honest unknown total language), and keep the list label meaningful.
+
+### C22: Avoid front-page section id collisions
+
+Section ids and `aria-labelledby` values are built by slugifying the server
+section name alone. Two distinct names that sanitize alike produce duplicate
+ids. Prefix the index as well as the slug; add a unit test with colliding
+names.
 
 ## Additional findings from the 2026-12-01 pass
 
@@ -572,7 +713,8 @@ the other screens already do.
 
 ## Additional performance candidates
 
-Code-reading claims from the review backlog that are not covered by R1-R39.
+Code-reading claims from the review backlog that are not covered by R1-R46 or
+C1-C22.
 Each needs a measurement (query plan, timing or a large-account trace) before
 it is redesigned.
 
@@ -600,6 +742,15 @@ it is redesigned.
   connection pool.
 - **Android re-parses subscription and mute JSON on the UI thread.**
   `River.fields()` parses raw JSON on every membership check.
+- **The river page query orders by global sequence.** `entryPageQuery` ends
+  with `ORDER BY e.seq DESC LIMIT n` after subscription, state and mute
+  filters; migrations provide per-feed `(feed_id, seq DESC)` indexes but no
+  global non-deleted sequence index. Measure at 200k entries before adding an
+  index, including unread-only and decayed Today filters.
+- **Offline warming repeats on refetches.** The service worker fetches up to
+  ten article bodies for every `/v1/entries` response, including filter
+  switches and background refetches. Warm only newly seen ids or use a
+  cache-first strategy; measure duplicate fetch rate first.
 
 ## Explicit deferrals and non-findings
 
@@ -659,3 +810,14 @@ it is redesigned.
   empty-URL fix (#247, superseded by #234), the single-entry blurb (#241,
   superseded by #242), the NaN retention guard (#243, superseded by #238) and
   search highlighting (#257, superseded by #258) were closed without merging.
+- The Codex visual and native pass ran the full Go suite and an 806-test web
+  gate, drove a local stack against isolated Postgres 18/pgvector with four
+  public feeds, screenshotted login, front page, reader, settings, feeds,
+  search, palette and phone widths, and had a vision model review the
+  composition before and after the material pass. Layout was re-measured at
+  1440, 1280, 1024 and 390 px with no horizontal overflow. Native changes
+  passed ReaderTests and the full 243-test app suite (PR #265) and
+  ContentLoadingTests (34 tests, PR #266); Xcode builds used
+  `-skipPackagePluginValidation` because unsigned plugin validation fails on
+  this host. Android and real-Mac runtime behaviour remain unverified by this
+  pass.
