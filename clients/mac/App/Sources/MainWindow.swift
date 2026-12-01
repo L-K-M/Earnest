@@ -12,6 +12,7 @@ import EarnestKit
     @SceneStorage("section") private var storedSection = Section.frontPage.rawValue
     @SceneStorage("article") private var storedArticle = 0
     @SceneStorage("frontPeriod") private var storedFrontPeriod = FrontPagePeriod.daily.rawValue
+    @SceneStorage("listScope") private var storedListScope = ""
 
     init(model: AppModel) {
         self.model = model
@@ -37,12 +38,14 @@ import EarnestKit
                         window.frontPagePeriod = period
                     }
                 }
+                window.restoreScope(ListScope(stored: storedListScope))
                 if storedArticle > 0 { window.pendingRestoredSelection = Int64(storedArticle) }
             }
             .onChange(of: window.section) {
                 if window.section != .search { storedSection = window.section.rawValue }
             }
             .onChange(of: window.frontPagePeriod) { storedFrontPeriod = window.frontPagePeriod.rawValue }
+            .onChange(of: window.listScope) { storedListScope = window.listScope?.stored ?? "" }
             .onChange(of: window.selected) { storedArticle = Int(window.selected ?? 0) }
     }
 }
@@ -403,6 +406,22 @@ struct WindowAccessor: NSViewRepresentable {
         // Not customizable: AppKit can fail to restore a saved layout that
         // includes the split view's separators, which crashes at launch.
         .toolbar { toolbar }
+        // Here rather than in the Feeds table, so a feed's menu can ask from
+        // the sidebar as well.
+        .confirmationDialog(
+            window.unsubscribing.map { "Unsubscribe from “\($0.displayTitle)”?" } ?? "",
+            isPresented: Binding(get: { window.unsubscribing != nil }, set: { if !$0 { window.unsubscribing = nil } }),
+            titleVisibility: .visible, presenting: window.unsubscribing) { feed in
+            Button("Unsubscribe", role: .destructive) {
+                if window.selectedFeedID == feed.id { window.selectedFeedID = nil }
+                if window.listScope == .feed(feed.id) { window.go(to: .allArticles) }
+                model.unsubscribe(feed.id)
+                window.unsubscribing = nil
+            }
+            Button("Cancel", role: .cancel) { window.unsubscribing = nil }
+        } message: { _ in
+            Text("Earnest stops following this feed. You can subscribe to it again later.")
+        }
     }
 
     @ViewBuilder private var navigation: some View {
@@ -458,7 +477,7 @@ struct WindowAccessor: NSViewRepresentable {
         if window.section == .search {
             return window.search.selectedSaved?.name ?? "Search"
         }
-        return window.section.title
+        return window.listTitle
     }
 
     private var subtitle: String {
@@ -496,11 +515,15 @@ struct WindowAccessor: NSViewRepresentable {
                     Label {
                         Text("No Articles")
                     } icon: {
-                        Image(systemName: Section.allArticles.icon)
+                        Image(systemName: window.listScope == nil ? Section.allArticles.icon : "dot.radiowaves.up.forward")
                             .foregroundStyle(Section.allArticles.tone?.color ?? Color.primary)
                     }
                 } description: {
-                    Text("Every article from your feeds, newest first.")
+                    switch window.listScope {
+                    case .feed: Text("Nothing from this feed is left in Earnest. New articles appear here as it publishes.")
+                    case .folder: Text("Nothing from the feeds in this folder is left in Earnest.")
+                    case nil: Text("Every article from your feeds, newest first.")
+                    }
                 }
             } else {
                 EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions, takeFocusRequest: window.takeListFocusRequest, media: model.media)

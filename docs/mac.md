@@ -185,13 +185,18 @@ and article. Agent text remains plain SwiftUI text.
 ## Windows, menus and keyboard
 
 Each window has three columns. The sidebar lists Today and Edition under
-Reading, Later, Kept and Done under Shelves, any saved searches, and Feeds and
-Activity under Library; its foot says what sync is doing, what is waiting and
-when the account last caught up. The middle column lists the section's
-articles, and the right column shows the open article, or the selected
-subscription in Feeds.
-Each window restores its section and open article, and keeps its frame, across
-launches. Closing the last window leaves Earnest running; click its Dock icon or
+Reading, Later, Kept and Done under Shelves, any saved searches, Feeds and
+Activity under Library, and every subscription under Subscriptions: folders,
+nested as on the web, then the feeds in no folder, each with its icon and, in
+unread-count mode, its count. Select a feed to read only its articles, or a
+folder to read the feeds filed directly in it; a feed's context menu has the
+same commands as in Feeds, and the palette (⌘K) opens any feed or folder by
+name. The sidebar's foot says what sync is doing, what is waiting and when
+the account last caught up. The middle column lists the section's articles,
+and the right column shows the open article, or the selected subscription in
+Feeds.
+Each window restores its section, feed or folder and open article, and keeps
+its frame, across launches. Closing the last window leaves Earnest running; click its Dock icon or
 choose File > New Window to open another.
 
 Every command is in the menu bar, most with a key equivalent. File has New

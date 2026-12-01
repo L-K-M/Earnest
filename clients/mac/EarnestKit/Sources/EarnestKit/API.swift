@@ -279,11 +279,15 @@ public final class EarnestAPI: Sendable {
         try tokenStore.save(token.accessToken)
         return token
     }
+    /// One page of a list. `subscriptionID` or `folderID` narrows it to a
+    /// feed, or to the feeds filed directly in a folder.
     public func entries(view: String? = nil, cursor: String? = nil, cadence: String? = nil, direction: String? = nil,
-                        unreadOnly: Bool? = nil) async throws -> EntriesPage {
+                        unreadOnly: Bool? = nil, subscriptionID: Int64? = nil, folderID: Int64? = nil) async throws -> EntriesPage {
         let query = Operations.ListEntries.Input.Query(
             view: view.flatMap { .init(rawValue: $0) },
             cadence: cadence.flatMap { .init(rawValue: $0) },
+            subscriptionId: subscriptionID,
+            folderId: folderID,
             unreadOnly: unreadOnly,
             direction: direction.flatMap { .init(rawValue: $0) },
             cursor: cursor)
