@@ -44,7 +44,7 @@ function highlight(snippet: string, query: string): ReactNode {
   // The query comes from the address bar, so bound the pattern before building it.
   const terms = [...new Set(query.split(/\s+/)
     .map(term => term.replace(/^["+-]+|["+-]+$/g, ''))
-    .filter(term => term.length >= 2 && term.length <= 100))]
+    .filter(term => term.length > 0 && term.length <= 100))]
     .sort((a, b) => b.length - a.length)
     .slice(0, 50)
   if (!terms.length) return snippet

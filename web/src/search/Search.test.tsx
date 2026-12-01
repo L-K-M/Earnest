@@ -255,3 +255,20 @@ it('prefers the longest query term when terms share a prefix',async () => {
   const marks = region.querySelectorAll('.search-snippet mark')
   expect(Array.from(marks).map(mark => mark.textContent)).toEqual(['article','art'])
 })
+
+it('highlights a one-character query term',async () => {
+  const hit = {kind:'entry',entry_id:7,title:'Zebra',snippet:'A zebra zooms.'}
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled',classify:'disabled',semantic:'disabled',watch:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[hit]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={vi.fn()}/></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'z'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const region = await screen.findByRole('region',{name:'Article matches'})
+  const snippet = region.querySelector('.search-snippet')
+  expect(snippet?.textContent).toBe('A zebra zooms.')
+  const marks = region.querySelectorAll('.search-snippet mark')
+  expect(Array.from(marks).map(mark => mark.textContent)).toEqual(['z','z'])
+})
