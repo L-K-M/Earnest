@@ -33,7 +33,7 @@ remaining backlog because the implementation and local verification are done.
 
 | Item | Result |
 | --- | --- |
-| Mac sync repeatedly decoded the full snapshot for each change page | PR #237 carries the applied cursor through the pull loop; a counting-store regression and all 154 EarnestKit tests pass. |
+| Mac sync repeatedly decoded the full snapshot for each change page | Merged in #237: the pull loop carries the applied cursor; a counting-store regression and all 154 EarnestKit tests pass. GLM review completed with zero actionable suggestions. |
 | Front-page images and refresh status shifted the paper | PR #239 reserves image frames and status space; delayed-image browser measurement reduced total CLS from 0.116 to 0.0044, with the remainder in the sidebar sync label. |
 | URL-less web entries exposed dead original-link actions | Merged in #234 by concurrent work: original URLs are validated and unavailable Open original, Copy link and Share actions are removed across reader, list, menu and palette. This review's duplicate PR #244 was closed without merging. |
 | Android offline article cache grew without bound | PR #245 adds a per-account 200-item LRU, transactional recency updates, a 2-to-3 migration and cache/upgrade regressions. |
