@@ -39,7 +39,9 @@ function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entr
 // snippet with empty StartSel/StopSel, so the marks are purely presentational;
 // React still escapes every part, and the text content is unchanged.
 function highlight(snippet: string, query: string): ReactNode {
-  const terms = query.split(/\s+/).map(term => term.replace(/^["+-]+|["+-]+$/g, '')).filter(term => term.length >= 2)
+  // Longest first, so a term that extends another ("article" over "art") wins
+  // at the same position; deduplicated so a repeated term is not matched twice.
+  const terms = [...new Set(query.split(/\s+/).map(term => term.replace(/^["+-]+|["+-]+$/g, '')).filter(term => term.length >= 2))].sort((a, b) => b.length - a.length)
   if (!terms.length) return snippet
   const pattern = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   // A single capture group makes split alternate plain text and matched text.

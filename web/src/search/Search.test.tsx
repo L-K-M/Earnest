@@ -231,3 +231,18 @@ it('marks query terms in snippets and keeps their text',async () => {
   expect(snippet?.textContent).toBe('A publisher wrote about funding today.')
   expect(snippet?.querySelector('mark')?.textContent).toBe('funding')
 })
+
+it('prefers the longest query term when terms share a prefix',async () => {
+  const hit = {kind:'entry',entry_id:6,title:'Article',snippet:'An article about art.'}
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled',classify:'disabled',semantic:'disabled',watch:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[hit]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={vi.fn()}/></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'art article'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const region = await screen.findByRole('region',{name:'Article matches'})
+  const marks = region.querySelectorAll('.search-snippet mark')
+  expect(Array.from(marks).map(mark => mark.textContent)).toEqual(['article','art'])
+})
