@@ -5,6 +5,20 @@ Consolidated on 2026-12-02 from the full project review in
 The earlier review records under `docs/plans/` remain historical evidence; this
 document is the forward-looking, shovel-ready list.
 
+## Historical review record
+
+The 2026-11-06 analysis is historical, not the current implementation backlog.
+Its 134 headings have been checked against baseline `f8adbdb`:
+
+- [Review continuation and remaining coverage](docs/plans/2026-11-11-review/README.md)
+- [First review and improvement plan](docs/plans/2026-11-10-review/README.md)
+- [Verified findings, fixes and coverage gaps](docs/plans/2026-11-10-review/findings.md)
+- [Reconciled assessments of all 134 items](docs/plans/2026-11-10-review/backlog.md)
+- [Original analysis, preserved unchanged](docs/plans/2026-11-10-review/original-analysis.md)
+
+Open assessments include product ideas and unverified claims. They are not
+all confirmed defects or instructions to add features.
+
 Earnest already has a strong foundation: coherent sync semantics, isolated
 article rendering, proxied publisher media, reversible reading actions, a
 distinctive front page and broad automated coverage. The work below improves
