@@ -406,6 +406,44 @@ describe("ReaderSync", () => {
     expect(rs.state(1n, 1n).shelf.value).toBe("done");
     await rs.stop();
   });
+
+  // A re-bootstrap swaps in a new cache; if its first save fails, memory
+  // must return to the old cache that the store still holds.
+  it("rolls back to the old cache when the save after a 410 fails", async () => {
+    const e = env();
+    for (let id = 1n; id <= 3n; id++) e.model.ingest(entry(id), T);
+    class Full extends MemorySyncStore {
+      full = false;
+      saveDelta(delta: SnapshotDelta): Promise<void> {
+        if (this.full) return Promise.reject(new Error("Storage is full"));
+        return super.saveDelta(delta);
+      }
+    }
+    const store = new Full();
+    const rs = sync({ ...e, store });
+    const live = (): ClientSnapshot => {
+      const inner = rs as unknown as { client: SyncClient; rawItems: Map<string, JsonValue>; bootstrapped: boolean };
+      return { ...inner.client.toSnapshot(), rawItems: [...inner.rawItems], bootstrapped: inner.bootstrapped };
+    };
+    await rs.start();
+    await drive(rs);
+    const before = comparable(await store.load());
+    expect(comparable(live())).toEqual(before);
+
+    // A change the client never saw, then its cursor expires.
+    e.model.ingest(entry(4n), T);
+    e.model.retainAfter(e.model.cursor().rev);
+    store.full = true;
+    await expect(drive(rs)).rejects.toThrow("Storage is full");
+    expect(comparable(await store.load())).toEqual(before);
+    expect(comparable(live())).toEqual(before);
+
+    store.full = false;
+    await drive(rs);
+    expect(rs.hasEntry(4n)).toBe(true);
+    expect(comparable(await store.load())).toEqual(comparable(live()));
+    await rs.stop();
+  });
 });
 
 // comparable orders a snapshot's records and drops the save counter, so a

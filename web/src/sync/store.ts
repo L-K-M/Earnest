@@ -149,14 +149,21 @@ export class MemorySyncStore implements SyncStore {
 // idbOpen opens the database, upgrading it if needed. An open connection of
 // an older version in another tab blocks the upgrade until that tab closes
 // it; rather than wait without a word, the open fails with what to do, and a
-// later retry opens again. Connections close themselves when a newer version
-// needs to upgrade, so this version never blocks the next one.
+// later retry opens again. The given-up request stays queued and still
+// succeeds once the older tab closes; nothing uses that connection, so it is
+// closed at once. Connections close themselves when a newer version needs to
+// upgrade, so this version never blocks the next one.
 function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => void, closed: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let abandoned = false;
     const req = indexedDB.open(name, version);
     req.onupgradeneeded = () => upgrade(req.result);
     req.onsuccess = () => {
       const db = req.result;
+      if (abandoned) {
+        db.close();
+        return;
+      }
       db.onversionchange = () => {
         db.close();
         closed();
@@ -164,7 +171,10 @@ function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => vo
       resolve(db);
     };
     req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
-    req.onblocked = () => reject(new Error("Another Earnest tab is still running an older version. Reload or close it to finish updating this browser's copy of your reading state."));
+    req.onblocked = () => {
+      abandoned = true;
+      reject(new Error("Another Earnest tab is still running an older version. Reload or close it to finish updating this browser's copy of your reading state."));
+    };
   });
 }
 

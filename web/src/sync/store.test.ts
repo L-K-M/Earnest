@@ -2,7 +2,7 @@
 // isolation, the move from the single-record layout and atomic failure.
 
 import "fake-indexeddb/auto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ClientSnapshot } from "./client.js";
 import { IdbSyncStore, type SnapshotDelta } from "./store.js";
 import { emptyEntry, initialState, type Entry, type SyncObject } from "./types.js";
@@ -167,6 +167,27 @@ describe("IdbSyncStore", () => {
     expect(await store.load()).toBeNull();
     await store.save(snapshot([1n], 1));
     expect((await store.load())?.entries).toHaveLength(1);
+  });
+
+  it("closes the connection a given-up open gets once the older tab lets go", async () => {
+    const name = freshName();
+    const older = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(name, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("sync");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => resolve(open.result);
+    });
+    const store = new IdbSyncStore(name, "principal:1");
+    await expect(store.load()).rejects.toThrow("Reload or close it");
+    const close = vi.spyOn(Object.getPrototypeOf(older) as IDBDatabase, "close");
+    try {
+      older.close();
+      expect(await store.load()).toBeNull();
+      // The older tab's own close, then the blocked open's late connection.
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      close.mockRestore();
+    }
   });
 
   it("lets a newer version take over its connection", async () => {

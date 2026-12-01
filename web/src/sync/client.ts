@@ -203,7 +203,11 @@ export class SyncClient {
   }
 
   // checkpoint accepts every change so far as durable: the next delta and
-  // the next rollback start from here.
+  // the next rollback start from here. It accepts the whole journal, not
+  // only the records of the delta that was saved, so nothing may change the
+  // client between delta() and checkpoint(). ReaderSync guarantees this by
+  // running every change, the save and the checkpoint inside one hold of its
+  // lock (ReaderSync.mutate).
   checkpoint(): void {
     this.journal = this.freshJournal();
   }
@@ -321,7 +325,9 @@ export class SyncClient {
     const j = this.journal;
     if (j.replaced === null) {
       // Changes since the checkpoint go back into the old maps first, so
-      // they hold exactly what a rollback restores.
+      // they hold exactly what a rollback restores. Keeping them means a
+      // re-bootstrap holds the old and the new cache in memory until the
+      // next checkpoint.
       restore(this.entries, j.entries);
       restore(this.states, j.states);
       restore(this.objects, j.objects);
