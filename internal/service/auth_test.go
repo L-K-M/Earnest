@@ -313,7 +313,9 @@ func TestResolveSessionWriteThrottle(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := expiresAt()
-	if !first.Equal(session.ExpiresAt) {
+	// Postgres stores microseconds; the in-memory session value has
+	// nanoseconds, so compare with a sub-microsecond tolerance.
+	if diff := first.Sub(session.ExpiresAt); diff.Abs() > time.Microsecond {
 		t.Fatalf("first resolve changed expiry: %v -> %v", session.ExpiresAt, first)
 	}
 	now = now.Add(30 * time.Second)
@@ -327,7 +329,7 @@ func TestResolveSessionWriteThrottle(t *testing.T) {
 	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := expiresAt(), now.Add(sessionIdle); !got.Equal(want) {
+	if got, want := expiresAt(), now.Add(sessionIdle); got.Sub(want).Abs() > time.Microsecond {
 		t.Fatalf("extension = %v, want %v", got, want)
 	}
 }
