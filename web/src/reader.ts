@@ -2,6 +2,16 @@ import type {components} from './api.generated'
 export type Entry = components['schemas']['Entry']
 export type EntryState = components['schemas']['State']
 export type Subscription = components['schemas']['Subscription']
+export function originalURL(entry: Pick<Entry, 'url'>): string | undefined {
+  const raw = entry.url?.trim() ?? ''
+  if (!raw) return undefined
+  try {
+    const url = new URL(raw)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
 export type Register = 'seen' | 'shelf' | 'kept'
 export type Value = 'seen' | 'unseen' | 'none' | 'later' | 'done' | boolean
 export type View = {kind: 'today' | 'edition' | 'all' | 'later' | 'kept' | 'done' | 'feed' | 'folder' | 'label'; id?: number; title: string}

@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from 'vitest'
-import {entryQuery, orderEntries, readerURL, retainUnreadEntries, shortcutsAllowed, viewScope, type Entry, type Subscription, type View} from './reader'
+import {entryQuery, orderEntries, originalURL, readerURL, retainUnreadEntries, shortcutsAllowed, viewScope, type Entry, type Subscription, type View} from './reader'
 describe('reader rules', () => {
+  it.each(['', '   ', 'javascript:alert(1)', 'feed:https://example.test/rss', 'https://user:password@example.test/story'])('rejects an unusable original URL %j', url => {
+    expect(originalURL({url})).toBeUndefined()
+  })
+  it('keeps absolute HTTP and HTTPS original URLs', () => {
+    expect(originalURL({url: 'https://example.test/story'})).toBe('https://example.test/story')
+    expect(originalURL({url: ' http://example.test/story '})).toBe('http://example.test/story')
+  })
   it.each(['input', 'textarea', 'select', 'div[contenteditable]', 'div[role=textbox]'])('protects typing in %s', selector => {
     const element = document.createElement(selector.split('[')[0])
     if (selector.includes('contenteditable')) element.setAttribute('contenteditable', 'true')

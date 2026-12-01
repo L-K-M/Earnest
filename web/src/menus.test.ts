@@ -122,6 +122,13 @@ describe('articleMenu', () => {
     await item(items, 'read').run()
     expect(d.act.mock.calls).toEqual([['seen', 'unseen']])
   })
+
+  it('omits original-link actions when the entry has no publisher URL', () => {
+    const d = deps()
+    delete (d as Partial<ReturnType<typeof deps>>).openOriginal
+    const items = articleMenu(state('unseen', 'none', false), d)
+    expect(items.map(value => value === SEPARATOR ? '-' : value.label)).toEqual(['Open', 'Open in new tab', '-', 'Done', 'Later', 'Keep', 'Mark read'])
+  })
 })
 
 describe('markUpToHere', () => {
