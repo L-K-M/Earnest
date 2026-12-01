@@ -39,6 +39,20 @@ it('explains the saved default and the temporary reader override',()=>{
 it('preserves feed overrides while replacing account preferences',()=>{
   expect(settingsInput({...defaultSettings,rev:12,feed_overrides:{'9':{measure:72}}},'save')).toEqual({...defaultSettings,feed_overrides:{'9':{measure:72}},op_id:'save'})
 })
+
+it('keeps a finite number when a numeric field is cleared',()=>{
+  vi.mocked(request).mockResolvedValue(defaultSettings)
+  render(<Settings settings={defaultSettings} onSaved={vi.fn()} />)
+  const decay = screen.getByLabelText('River retention in days') as HTMLInputElement
+  fireEvent.change(decay,{target:{value:''}})
+  expect(decay.value).toBe(String(defaultSettings.today_decay_days))
+  const measure = screen.getByLabelText('Measure (characters)') as HTMLInputElement
+  fireEvent.change(measure,{target:{value:''}})
+  expect(measure.value).toBe(String(defaultSettings.measure))
+  // The draft never became dirty, so the saved document is not sent at all.
+  fireEvent.click(screen.getByRole('button',{name:'Save settings'}))
+  expect(request).not.toHaveBeenCalled()
+})
 it('withoutFeedOverride removes only the given feed and leaves the rest',()=>{
   const settings={...defaultSettings,feed_overrides:{'9':{measure:72},'4':{theme:'dark' as const}}}
   const next=withoutFeedOverride(settings,'9')
