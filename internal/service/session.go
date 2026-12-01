@@ -47,7 +47,10 @@ func sessionLimitSQL(standard, remembered time.Duration) string {
 }
 
 // sessionLimits returns the idle and absolute lifetimes for a session's
-// remembered flag.
+// remembered flag. The values must exactly match the intervals embedded in
+// sessionIdleSQL and sessionAbsoluteSQL, because ResolveSession's throttle
+// compares against the Go values while the database enforces the SQL ones;
+// any drift silently breaks the throttle or the sliding expiry.
 func sessionLimits(remembered bool) (idle, absolute time.Duration) {
 	if remembered {
 		return rememberedSessionIdle, rememberedSessionMaxAge
@@ -126,7 +129,8 @@ func (a *Auth) ResolveSession(ctx context.Context, id string) (Actor, error) {
 	// A session already at its absolute limit cannot be extended again, and a
 	// session extended within the write window is still fresh. Otherwise the
 	// expiry is refreshed, which also re-checks both limits.
-	if !expiresAt.Before(createdAt.Add(absolute)) || expiresAt.Add(-idle).After(now.Add(-sessionWriteWindow)) {
+	lastExtended := expiresAt.Add(-idle)
+	if !expiresAt.Before(createdAt.Add(absolute)) || lastExtended.After(now.Add(-sessionWriteWindow)) {
 		return humanSession(actor), nil
 	}
 	err = a.db.Pool().QueryRow(ctx, "UPDATE sessions s SET expires_at=LEAST($2::timestamptz + "+sessionIdleSQL+",s.created_at + "+sessionAbsoluteSQL+") FROM principals p WHERE s.id_hash=$1 AND s.principal_id=p.id AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2 RETURNING p.user_id,p.id", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID)
@@ -136,6 +140,11 @@ func (a *Auth) ResolveSession(ctx context.Context, id string) (Actor, error) {
 	if err != nil {
 		return Actor{}, fmt.Errorf("resolve session: %w", err)
 	}
+	// The SELECT/UPDATE pair is intentionally not transactional; the UPDATE
+	// re-checks every validity predicate so a session expiring or being
+	// removed between the two statements still fails closed. Concurrent
+	// resolves just past the window may duplicate the write, and the
+	// extension path costs two round trips where the old code cost one.
 	return humanSession(actor), nil
 }
 
