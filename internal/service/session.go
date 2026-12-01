@@ -60,10 +60,7 @@ func sessionLimits(remembered bool) (idle, absolute time.Duration) {
 
 // limits returns the idle and absolute lifetimes of a new session.
 func (p SessionPersistence) limits() (idle, absolute time.Duration) {
-	if p == SessionRemembered {
-		return rememberedSessionIdle, rememberedSessionMaxAge
-	}
-	return sessionIdle, sessionAbsolute
+	return sessionLimits(p == SessionRemembered)
 }
 
 // SessionCredentials contains the cookie and its associated CSRF secret.
