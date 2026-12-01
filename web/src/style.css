@@ -577,6 +577,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-tools {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2)}
 .front-updated {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-updating, .front-available {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
+.front-updating {min-height: calc(var(--step--1) * 1.5)}
 .front-available {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2)}
 .front-offline {font-weight: 600}
 .front-tabs {display: inline-flex; gap: 2px; width: max-content; max-width: 100%; margin-top: var(--s3); padding: 2px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface-2)}

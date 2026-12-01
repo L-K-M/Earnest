@@ -3,6 +3,16 @@ import {expect, it} from 'vitest'
 
 // Comments may name light-dark(); only declarations matter here.
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const frontCSS = readFileSync(new URL('./front-layout.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+it('reserves front-page picture space before slow images arrive', () => {
+  const picture = frontCSS.match(/\.front-image, \.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(picture).toMatch(/aspect-ratio:\s*4 \/ 3/)
+  expect(picture).toContain('object-fit: contain')
+  const lead = frontCSS.match(/\n\.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(lead).toMatch(/aspect-ratio:\s*16 \/ 10/)
+  expect(css).toMatch(/\.front-updating\s*\{[^}]*min-height:/)
+})
 
 // Custom properties accept any value, so a light-dark() declaration in the same
 // rule as a plain one would win and then fail at every var() in browsers
