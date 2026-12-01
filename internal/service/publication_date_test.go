@@ -68,6 +68,32 @@ func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("an_edit_is_not_a_new_post", func(t *testing.T) {
+		// The posting cadence learns from the stored date as well, so an edit
+		// that moves <updated> does not look like a fresh publication.
+		f := newCoreFixture(t, template)
+		item := coreItem("edited")
+		item.UpdatedAt = &written
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		edited := written.Add(48 * time.Hour)
+		item.UpdatedAt = &edited
+		item.ContentHash = coreHash("edited body")
+		item.ContentHTML = "<p>edited</p>"
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		var sample *time.Time
+		var interval float64
+		if err := f.db.Pool().QueryRow(ctx, "SELECT posting_sample_at,coalesce(extract(epoch FROM posting_interval),0)::double precision FROM feeds WHERE id=$1", f.feed).Scan(&sample, &interval); err != nil {
+			t.Fatal(err)
+		}
+		if sample == nil || !sample.Equal(written) || interval != 0 {
+			t.Fatalf("after an edit the cadence sampled %v with a %vs interval, want %v and no interval", sample, interval, written)
+		}
+	})
+
 	t.Run("old_backlog_is_not_todays_volume", func(t *testing.T) {
 		f := newCoreFixture(t, template)
 		var items []IngestItem

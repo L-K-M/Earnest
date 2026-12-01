@@ -199,7 +199,8 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 	prepared := make([]ingestChange, 0, len(outcome.Items))
 	identities := map[string]bool{}
 	// dated replaces outcome.Items, so the posting cadence below learns from
-	// the same publication dates that are stored.
+	// the same publication dates that are stored. It holds the same items in
+	// the same order as prepared.
 	dated := make([]IngestItem, 0, len(outcome.Items))
 	for _, item := range outcome.Items {
 		// Atom requires <updated> but not <published>, and many feeds send
@@ -281,7 +282,7 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 		}
 		adopted := []int64{}
 		changes := make([]ingestChange, 0, len(prepared))
-		for _, p := range prepared {
+		for i, p := range prepared {
 			var oldHash []byte
 			var guid, rawURL, title, author, language string
 			var pub, updated *time.Time
@@ -348,8 +349,10 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 			}
 			if p.datedByUpdate && pub != nil {
 				// The date first stored stays: an edit moves <updated>, not
-				// the article's publication, so it never returns to Today.
+				// the article's publication, so it never returns to Today,
+				// and the posting cadence does not count it as a new post.
 				p.item.PublishedAt = pub
+				outcome.Items[i].PublishedAt = pub
 			}
 			var oldEnclosures []Enclosure
 			if err := json.Unmarshal(enclosures, &oldEnclosures); err != nil {
