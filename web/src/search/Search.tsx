@@ -139,6 +139,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
       <label>Results per page<select value={limit} onChange={event => {setLimit(Number(event.target.value));publish({limit:Number(event.target.value)},true)}}><option value={0}>Server default</option>{limitChoices.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
       </div>
     </form>
+    {!query && <p className="search-empty">Search titles, full text, authors and agent notes. Narrow by feed or folder, then save the view for later.</p>}
     {pipeline.status.embed === 'paused' && <p role="status">Hybrid search is paused. Full-text search is available.</p>}
     {pipeline.error && <p role="alert">Could not check whether AI search features are available.</p>}
     {effectiveMode === 'hybrid' && <p>Hybrid search can make an embedding call and searches a bounded retrieval window. Use Full text to page further.</p>}

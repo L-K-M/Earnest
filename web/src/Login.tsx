@@ -33,5 +33,6 @@ export function Login({onSignIn}: {onSignIn: (credentials: SignIn) => Promise<st
       <button className="primary" disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
       {error && <p id={`${ids}-error`} role="alert" className="form-error">{error}</p>}
     </form>
+    <p className="login-foot">Self-hosted RSS, on your own server.</p>
   </main>
 }
