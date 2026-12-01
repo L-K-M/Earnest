@@ -515,3 +515,7 @@ it is redesigned.
   (session expiry throttle, R3) and #258 (search snippet highlighting, R10).
   All three passed the local Go and web suites; CI and GLM review were still
   pending when this document was written.
+- The third pass's read-only LongCat review of the macOS client completed. It
+  confirmed the unbounded all-articles fetch and per-window refetch (R5) and
+  found no defect beyond the recorded backlog; it specifically cleared the
+  reader sandbox, settings models, API transport, sync merge and login paths.
