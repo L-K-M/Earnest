@@ -8,8 +8,9 @@ import (
 	"mime"
 	"net/http"
 	"path"
-	"strconv"
 	"strings"
+
+	"github.com/L-K-M/Earnest/internal/httpgzip"
 )
 
 //go:embed dist
@@ -70,7 +71,7 @@ func serveEncoded(w http.ResponseWriter, r *http.Request, root fs.FS, name strin
 	w.Header().Add("Vary", "Accept-Encoding")
 	accept := r.Header.Get("Accept-Encoding")
 	for _, encoding := range encodings {
-		if !acceptsEncoding(accept, encoding.name) {
+		if !httpgzip.AcceptsEncoding(accept, encoding.name) {
 			continue
 		}
 		file, err := root.Open(name + encoding.suffix)
@@ -88,26 +89,6 @@ func serveEncoded(w http.ResponseWriter, r *http.Request, root fs.FS, name strin
 		}
 		w.Header().Set("Content-Encoding", encoding.name)
 		http.ServeContent(w, r, name, info.ModTime(), content)
-		return true
-	}
-	return false
-}
-
-// acceptsEncoding reports whether an Accept-Encoding header allows encoding,
-// honouring an explicit q=0 refusal.
-func acceptsEncoding(header, encoding string) bool {
-	for _, part := range strings.Split(header, ",") {
-		token, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if !strings.EqualFold(strings.TrimSpace(token), encoding) {
-			continue
-		}
-		for _, param := range strings.Split(params, ";") {
-			if value, ok := strings.CutPrefix(strings.TrimSpace(param), "q="); ok {
-				if q, err := strconv.ParseFloat(value, 64); err == nil && q == 0 {
-					return false
-				}
-			}
-		}
 		return true
 	}
 	return false
