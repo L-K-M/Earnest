@@ -46,6 +46,62 @@ class ContentCacheTest {
         assertNull(db.content().get(2))
     }
 
+    @Test fun upgradePrunesLegacyCacheToTheTwoHundredMostRecentlyUsedArticles() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val key = "d".repeat(64)
+        val name = "earnest-$key.db"
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+            old.execSQL("CREATE TABLE sync_snapshot (id INTEGER PRIMARY KEY NOT NULL, json TEXT NOT NULL, version INTEGER NOT NULL)")
+            old.execSQL("CREATE TABLE contents (entryId INTEGER PRIMARY KEY NOT NULL, html TEXT NOT NULL, text TEXT NOT NULL, sanitizer_version INTEGER NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+            old.execSQL("CREATE TABLE briefs (principalId INTEGER PRIMARY KEY NOT NULL, value TEXT NOT NULL, rev INTEGER NOT NULL)")
+            for (id in 1L..195L) {
+                old.execSQL(
+                    "INSERT INTO contents VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(id, "HTML $id", "Text $id", 1, "stored", id + 1),
+                )
+            }
+            for (id in 196L..205L) {
+                old.execSQL(
+                    "INSERT INTO contents VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any>(id, "HTML $id", "Text $id", 1, "stored", 1),
+                )
+            }
+            old.version = 2
+        }
+        val upgraded = AppDatabase.get(context, key)
+        try {
+            val expectedIds = (1L..195L) + (201L..205L)
+            val expected = expectedIds.map { id ->
+                val updatedAt = if (id <= 195L) id + 1 else 1L
+                listOf(id, "HTML $id", "Text $id", 1L, "stored", updatedAt, updatedAt)
+            }
+            val rows = upgraded.openHelper.readableDatabase.query(
+                "SELECT entryId, html, text, sanitizer_version, source, updated_at, last_used_at FROM contents ORDER BY entryId",
+            ).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add(
+                            listOf(
+                                cursor.getLong(0),
+                                cursor.getString(1),
+                                cursor.getString(2),
+                                cursor.getLong(3),
+                                cursor.getString(4),
+                                cursor.getLong(5),
+                                cursor.getLong(6),
+                            ),
+                        )
+                    }
+                }
+            }
+            assertEquals(200, rows.size)
+            assertEquals(expected, rows)
+        } finally {
+            upgraded.close()
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun upgradeSeedsCacheRecencyFromTheLastContentUpdate() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val key = "c".repeat(64)

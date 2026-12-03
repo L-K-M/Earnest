@@ -32,6 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE contents ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE contents SET last_used_at = updated_at")
+                db.execSQL("DELETE FROM contents WHERE entryId NOT IN (SELECT entryId FROM contents ORDER BY last_used_at DESC, updated_at DESC, entryId DESC LIMIT ${ContentDao.CACHE_LIMIT})")
             }
         }
 
