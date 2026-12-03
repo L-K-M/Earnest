@@ -133,6 +133,18 @@ import EarnestKit
         XCTAssertNil(window.reader.findMatched)
     }
 
+    func testReloadingAnArticleKeepsItsFindSession() {
+        let window = WindowModel(app: AppModel())
+        window.open(42)
+        window.reader.showFind()
+        window.reader.findQuery = "same article"
+
+        window.open(42)
+
+        XCTAssertTrue(window.reader.findVisible)
+        XCTAssertEqual(window.reader.findQuery, "same article")
+    }
+
     func testSigningOutDropsTheFindSession() {
         let window = WindowModel(app: AppModel())
         window.reader.showFind()

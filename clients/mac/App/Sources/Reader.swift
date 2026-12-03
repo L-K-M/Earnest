@@ -98,6 +98,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     /// Incremented to put keyboard focus in the find field.
     @Published var findFocusRequest = 0
 
+    private var findRequest = 0
+
     static let zoomKey = "readerZoom"
     static let zoomSteps: [Double] = [0.75, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2]
 
@@ -117,7 +119,10 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     static var canZoomOut: Bool { zoom > (zoomSteps.first ?? 0.75) + 0.001 }
 
     /// A changed query has not been searched yet.
-    func queryEdited() { findMatched = nil }
+    func queryEdited() {
+        findRequest &+= 1
+        findMatched = nil
+    }
 
     func showFind() {
         findVisible = true
@@ -126,7 +131,7 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
 
     func hideFind() {
         findVisible = false
-        findMatched = nil
+        queryEdited()
         clearFindHighlight()
         // Return focus to the article so the keyboard keeps scrolling it.
         webView?.window?.makeFirstResponder(webView)
@@ -138,7 +143,7 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     func resetFind() {
         findVisible = false
         findQuery = ""
-        findMatched = nil
+        queryEdited()
         clearFindHighlight()
     }
 
@@ -155,6 +160,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     }
 
     func find(backwards: Bool = false) {
+        findRequest &+= 1
+        let request = findRequest
         guard let webView, !findQuery.isEmpty else {
             findMatched = nil
             return
@@ -164,7 +171,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
         configuration.caseSensitive = false
         configuration.wraps = true
         webView.find(findQuery, configuration: configuration) { [weak self] result in
-            self?.findMatched = result.matchFound
+            guard let self, self.findRequest == request else { return }
+            self.findMatched = result.matchFound
             if !result.matchFound { NSSound.beep() }
         }
     }
