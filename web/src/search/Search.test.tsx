@@ -272,3 +272,19 @@ it('highlights a one-character query term',async () => {
   const marks = region.querySelectorAll('.search-snippet mark')
   expect(Array.from(marks).map(mark => mark.textContent)).toEqual(['z','z'])
 })
+
+it('marks the query terms in a snippet without interpreting its HTML',async () => {
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[{kind:'entry',entry_id:4,title:'Funding news',snippet:'Funding <img src="cover.png" alt="Cover"> news'}]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={vi.fn()}/></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'funding'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const region = await screen.findByRole('region',{name:'Article matches'})
+  const snippet = region.querySelector('.search-snippet')!
+  expect(snippet.textContent).toBe('Funding <img src="cover.png" alt="Cover"> news')
+  expect(snippet.querySelectorAll('img')).toHaveLength(0)
+  expect([...snippet.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['Funding'])
+})
