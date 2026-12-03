@@ -16,13 +16,13 @@ export function lastVisitSince(stored: string | null | undefined, now: Date = ne
   return new Date(time).toISOString()
 }
 
-// Record the newest visit only. Another tab may have written a newer time,
-// and a suspended tab waking after a clock change must not move it backwards.
+// Capture the window before the authenticated visit writes its first heartbeat.
+export function visitWindow(now: Date = new Date()): {since: string; sessionStart: string} {
+  let stored: string | null = null
+  try { stored = localStorage.getItem(LAST_VISIT_KEY) } catch { /* Storage can be disabled. */ }
+  return {since: lastVisitSince(stored, now), sessionStart: now.toISOString()}
+}
+
 export function recordVisit(now: Date = new Date()): void {
-  try {
-    const stored = localStorage.getItem(LAST_VISIT_KEY)
-    const parsed = stored ? Date.parse(stored) : Number.NaN
-    if (!Number.isNaN(parsed) && parsed >= now.getTime()) return
-    localStorage.setItem(LAST_VISIT_KEY, now.toISOString())
-  } catch { /* Storage can be disabled; reading the last visit still works. */ }
+  try { localStorage.setItem(LAST_VISIT_KEY, now.toISOString()) } catch { /* Storage can be disabled. */ }
 }

@@ -20,10 +20,10 @@ describe('lastVisitSince', () => {
   })
 
   describe('recordVisit', () => {
-    it('never replaces a newer stored visit with an older clock time', () => {
+    it('repairs a future timestamp so the next visit has a usable starting point', () => {
       localStorage.setItem(LAST_VISIT_KEY, '2026-12-01T13:00:00Z')
       recordVisit(new Date('2026-12-01T12:00:00Z'))
-      expect(localStorage.getItem(LAST_VISIT_KEY)).toBe('2026-12-01T13:00:00Z')
+      expect(localStorage.getItem(LAST_VISIT_KEY)).toBe('2026-12-01T12:00:00.000Z')
       recordVisit(new Date('2026-12-01T14:00:00Z'))
       expect(localStorage.getItem(LAST_VISIT_KEY)).toBe('2026-12-01T14:00:00.000Z')
     })

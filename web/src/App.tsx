@@ -30,7 +30,7 @@ import {usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
-import {LAST_VISIT_HEARTBEAT_MS, LAST_VISIT_KEY, lastVisitSince, recordVisit} from './lastVisit'
+import {LAST_VISIT_HEARTBEAT_MS, recordVisit, visitWindow} from './lastVisit'
 
 type Identity = {user_id: number; principal_id: number}
 type Toast = {id: number; message: string; undo?: () => Promise<void>}
@@ -136,8 +136,11 @@ function Session({onLogout}: {onLogout: () => void}) {
   const [onboarded, setOnboarded] = useState(false)
   const [onboardingStarted, setOnboardingStarted] = useState(false)
   const [summary, setSummary] = useState<SessionSummary>({seen:0,done:0,later:0,kept:0})
-  const [sessionStart] = useState(() => new Date().toISOString())
-  const [since] = useState(() => lastVisitSince(localStorage.getItem(LAST_VISIT_KEY)))
+  const [{since, sessionStart}, setVisit] = useState(visitWindow)
+  const startVisit = useCallback((value: Identity) => {
+    setVisit(visitWindow())
+    setIdentity(value)
+  }, [])
   const [toast, setToast] = useState<Toast | null>(null)
   const palette = useRef<PaletteHandle>(null)
   const drawer = useRef<HTMLDialogElement>(null)
@@ -152,9 +155,11 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => { routeRef.current = route })
   useEffect(() => { initializeHistory() }, [])
   useEffect(() => {
+    if (!identity) return
     // Record the visit on a heartbeat and when the tab hides or closes, so a
     // killed tab still leaves a recent timestamp for the next visit.
     const save = () => recordVisit()
+    save()
     const timer = window.setInterval(save, LAST_VISIT_HEARTBEAT_MS)
     document.addEventListener('visibilitychange', save)
     window.addEventListener('pagehide', save)
@@ -163,7 +168,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       document.removeEventListener('visibilitychange', save)
       window.removeEventListener('pagehide', save)
     }
-  }, [])
+  }, [identity])
 
   const userID = identity?.user_id ?? 0
   // The list's copy renders the article at once; marking it as old makes the
@@ -229,9 +234,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => {
     let active = true
     if (!localStorage.getItem('earnest.csrf')) return
-    void request<Identity>('/v1/me').then(value => { if (active) setIdentity(value) }).catch(() => { /* Sign in again when the saved session expires. */ }).finally(() => { if (active) setChecking(false) })
+    void request<Identity>('/v1/me').then(value => { if (active) startVisit(value) }).catch(() => { /* Sign in again when the saved session expires. */ }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
-  }, [])
+  }, [startVisit])
   const subscriptions = useQuery({queryKey: ['subscriptions'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Subscription'][]>('/v1/subscriptions',{signal})})
   const folders = useQuery({queryKey: ['folders'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Folder'][]>('/v1/folders',{signal})})
   const labels = useQuery({queryKey: ['labels'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Label'][]>('/v1/labels',{signal})})
@@ -604,7 +609,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     try {
       const result = await request<{csrf_token: string}>('/v1/session/login', {method:'POST', body:JSON.stringify(credentials)})
       setCSRF(result.csrf_token)
-      setIdentity(await request<Identity>('/v1/me')); setError('')
+      startVisit(await request<Identity>('/v1/me')); setError('')
       return null
     } catch (error) {
       // The server's problem titles are terse; say what to do instead.
