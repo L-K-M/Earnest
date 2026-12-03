@@ -101,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   multi-stage `Dockerfile`, `compose.yaml` (Postgres 18 + pgvector),
   `update.sh`, `Makefile`, `scripts/build.sh`, `scripts/release.sh`
   (tag-only), CI, image verification and automated PR review.
+- The Mac sidebar lists your subscriptions in their folders, with icons
+  and, in unread-count mode, counts. Select a feed or a folder to read only
+  its articles, as on the web and Android; the palette opens them by name.
 
 ### Changed
 

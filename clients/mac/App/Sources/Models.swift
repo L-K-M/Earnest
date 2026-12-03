@@ -160,6 +160,8 @@ struct FeedInfo: Identifiable, Equatable {
     let issue: String?
     /// Server path of the icon stored at ingest, when there is one.
     let iconURL: String?
+    /// The folder the feed is filed in, or 0 when it is unfiled.
+    let folderID: Int64
 
     init?(_ value: APIValue) {
         guard let id = value["id"]?.int64Value, id > 0 else { return nil }
@@ -172,6 +174,7 @@ struct FeedInfo: Identifiable, Equatable {
         iconURL = value["icon_url"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         isPrivate = value["private"]?.boolValue ?? false
         deleted = value["deleted"]?.boolValue ?? false
+        folderID = value["folder_id"]?.int64Value ?? 0
         let health = value["health"]
         let failures = health?["consecutive_failures"]?.int64Value ?? 0
         issue = failures > 0 ? (health?["error_message"]?.stringValue ?? health?["error_class"]?.stringValue) : nil
@@ -306,11 +309,84 @@ struct SessionCounts: Equatable {
 }
 
 struct PaletteCommand: Identifiable {
-    var id: String { title }
+    let id: String
     let title: String
     let key: String
     let enabled: Bool
     let action: () -> Void
+
+    /// `id` defaults to the title; commands whose titles can repeat, such as
+    /// two feeds with one name, pass their own.
+    init(title: String, key: String, enabled: Bool, id: String? = nil, action: @escaping () -> Void) {
+        self.id = id ?? title
+        self.title = title
+        self.key = key
+        self.enabled = enabled
+        self.action = action
+    }
+}
+
+/// A folder from the synced folder objects. `parentID` is 0 at the top level.
+struct FolderInfo: Identifiable, Equatable {
+    let id: Int64
+    let name: String
+    let parentID: Int64
+
+    init(id: Int64, name: String, parentID: Int64 = 0) {
+        self.id = id
+        self.name = name
+        self.parentID = parentID
+    }
+
+    init?(_ object: SyncObject) {
+        guard object.kind == .folder, !object.deleted, object.id > 0 else { return nil }
+        self.init(id: object.id, name: object.name, parentID: object.fields["parent_id"]?.int64Value ?? 0)
+    }
+}
+
+/// The sidebar's library, as on the web: folders nested by parent, each with
+/// the feeds filed directly in it, followed by the unfiled feeds. A folder
+/// whose parent is missing, or that would be its own ancestor, shows at the
+/// top level, and a feed in a missing folder shows unfiled, so nothing you
+/// subscribe to is ever hidden. Names sort as Finder sorts them.
+struct FeedTree: Equatable {
+    struct Folder: Identifiable, Equatable {
+        let info: FolderInfo
+        var folders: [Folder]
+        var feeds: [FeedInfo]
+        var id: Int64 { info.id }
+    }
+
+    var folders: [Folder]
+    var feeds: [FeedInfo]
+    var isEmpty: Bool { folders.isEmpty && feeds.isEmpty }
+
+    static func build(feeds: [FeedInfo], folders: [FolderInfo]) -> FeedTree {
+        let byID = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // A folder's effective parent: its parent if that exists and does not
+        // lead back to it, otherwise none.
+        func parent(of folder: FolderInfo) -> Int64 {
+            var seen: Set<Int64> = [folder.id]
+            var current = folder.parentID
+            while current != 0 {
+                guard let next = byID[current], seen.insert(current).inserted else { return 0 }
+                current = next.parentID
+            }
+            return folder.parentID
+        }
+        let children = Dictionary(grouping: folders, by: parent(of:))
+        let filed = Dictionary(grouping: feeds.filter { !$0.deleted }, by: { byID[$0.folderID] == nil ? 0 : $0.folderID })
+        func sortedFeeds(_ list: [FeedInfo]) -> [FeedInfo] {
+            list.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        }
+        func node(_ info: FolderInfo) -> Folder {
+            Folder(info: info, folders: nodes(children[info.id] ?? []), feeds: sortedFeeds(filed[info.id] ?? []))
+        }
+        func nodes(_ list: [FolderInfo]) -> [Folder] {
+            list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(node)
+        }
+        return FeedTree(folders: nodes(children[0] ?? []), feeds: sortedFeeds(filed[0] ?? []))
+    }
 }
 
 /// Server addresses as people type them. A bare host name gets a scheme:

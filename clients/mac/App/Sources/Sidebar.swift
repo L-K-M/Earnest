@@ -2,9 +2,10 @@ import SwiftUI
 import EarnestKit
 
 /// The window's places, in the order a reading session runs: the river and
-/// edition, the shelves, saved searches like Mail's smart mailboxes, and the
-/// library of feeds and agent activity. Counts appear only in the unread-count
-/// reading mode.
+/// edition, the shelves, saved searches like Mail's smart mailboxes, the
+/// library of feeds and agent activity, then every subscription in its
+/// folders, which opens that feed's or folder's articles. Counts appear only
+/// in the unread-count reading mode.
 @MainActor struct SidebarView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var window: WindowModel
@@ -14,17 +15,25 @@ import EarnestKit
     enum Item: Hashable {
         case place(Section)
         case saved(Int64)
+        case feed(Int64)
+        case folder(Int64)
     }
 
     private var selection: Binding<Item?> {
         Binding(get: {
             if window.section == .search { return window.search.selectedSavedID.map(Item.saved) }
-            return .place(window.section)
+            switch window.listScope {
+            case .feed(let id) where window.section == .allArticles: return .feed(id)
+            case .folder(let id) where window.section == .allArticles: return .folder(id)
+            default: return .place(window.section)
+            }
         }, set: { item in
             switch item {
             case .place(let section): window.go(to: section)
             case .saved(let id):
                 if let saved = window.search.savedSearches.first(where: { $0.id == id }) { window.openSavedSearch(saved) }
+            case .feed(let id): window.go(to: .feed(id))
+            case .folder(let id): window.go(to: .folder(id))
             case nil: break
             }
         })
@@ -65,6 +74,20 @@ import EarnestKit
                 place(.feeds)
                 place(.activity)
             }
+            let tree = FeedTree.build(feeds: model.feeds, folders: model.folders)
+            if !tree.isEmpty {
+                SwiftUI.Section("Subscriptions") {
+                    // The outline view owns which folders are open; a
+                    // DisclosureGroup's own state was overwritten as rows
+                    // loaded, closing folders at random.
+                    OutlineGroup(SubscriptionNode.nodes(tree), children: \.children) { node in
+                        switch node.kind {
+                        case .folder(let folder): FolderLabel(folder: folder, counts: counts)
+                        case .feed(let feed): FeedNode(feed: feed, count: counts?.bySubscription[String(feed.id)])
+                        }
+                    }
+                }
+            }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { SyncStatusView() }
@@ -101,6 +124,76 @@ import EarnestKit
             // one, and shows Earnest's tone under the default multicolour
             // accent. Saved searches keep the default tint.
             .listItemTint(section.tone.map { .preferred($0.color) })
+    }
+}
+
+/// One row of the sidebar's subscriptions: a folder, with its subfolders and
+/// the feeds filed directly in it as children, or a feed.
+struct SubscriptionNode: Identifiable {
+    enum Kind {
+        case folder(FeedTree.Folder)
+        case feed(FeedInfo)
+    }
+
+    let kind: Kind
+    let children: [SubscriptionNode]?
+
+    var id: String {
+        switch kind {
+        case .folder(let folder): return "folder:\(folder.id)"
+        case .feed(let feed): return "feed:\(feed.id)"
+        }
+    }
+
+    static func nodes(_ tree: FeedTree) -> [SubscriptionNode] {
+        tree.folders.map(folder) + tree.feeds.map { SubscriptionNode(kind: .feed($0), children: nil) }
+    }
+
+    private static func folder(_ folder: FeedTree.Folder) -> SubscriptionNode {
+        SubscriptionNode(kind: .folder(folder),
+                         children: folder.folders.map(Self.folder) + folder.feeds.map { SubscriptionNode(kind: .feed($0), children: nil) })
+    }
+}
+
+/// A folder's row. Its count, in unread-count mode, adds up the feeds filed
+/// directly in it, as the folder's list does.
+@MainActor private struct FolderLabel: View {
+    let folder: FeedTree.Folder
+    let counts: APIUnreadCounts?
+
+    private var count: Int {
+        guard let counts else { return 0 }
+        return Int(folder.feeds.reduce(Int64(0)) { $0 + (counts.bySubscription[String($1.id)] ?? 0) })
+    }
+
+    var body: some View {
+        Label(folder.info.name, systemImage: "folder")
+            .badge(count)
+            .tag(SidebarView.Item.folder(folder.id))
+    }
+}
+
+/// A subscription in the sidebar, with its stored icon and, in unread-count
+/// mode, its unread count. Its context menu is the feed's own.
+@MainActor private struct FeedNode: View {
+    let feed: FeedInfo
+    let count: Int64?
+
+    var body: some View {
+        Label {
+            Text(verbatim: feed.displayTitle)
+                .lineLimit(1)
+        } icon: {
+            if let path = feed.iconURL {
+                FeedIcon(path: path)
+            } else {
+                Image(systemName: "dot.radiowaves.up.forward")
+            }
+        }
+        .badge(Int(count ?? 0))
+        .help(feed.issue.map { "Failing: \($0)" } ?? feed.displayTitle)
+        .tag(SidebarView.Item.feed(feed.id))
+        .contextMenu { FeedMenu(feed: feed) }
     }
 }
 

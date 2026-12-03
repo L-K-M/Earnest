@@ -89,19 +89,6 @@ extension FeedInfo {
                 table
             }
         }
-        .confirmationDialog(
-            window.unsubscribing.map { "Unsubscribe from “\($0.displayTitle)”?" } ?? "",
-            isPresented: Binding(get: { window.unsubscribing != nil }, set: { if !$0 { window.unsubscribing = nil } }),
-            titleVisibility: .visible, presenting: window.unsubscribing) { feed in
-            Button("Unsubscribe", role: .destructive) {
-                if window.selectedFeedID == feed.id { window.selectedFeedID = nil }
-                model.unsubscribe(feed.id)
-                window.unsubscribing = nil
-            }
-            Button("Cancel", role: .cancel) { window.unsubscribing = nil }
-        } message: { _ in
-            Text("Earnest stops following this feed. You can subscribe to it again later.")
-        }
     }
 
     private var table: some View {
@@ -159,9 +146,10 @@ extension FeedInfo {
     }
 }
 
-/// A subscription's stored icon in the Feeds table. Nothing draws until the
-/// image loads, and nothing at all when the feed has none; decorative only.
-@MainActor private struct FeedIcon: View {
+/// A subscription's stored icon, in the Feeds table and the sidebar. Nothing
+/// draws until the image loads, and nothing at all when the feed has none;
+/// decorative only.
+@MainActor struct FeedIcon: View {
     let path: String
     @EnvironmentObject private var model: AppModel
     @SwiftUI.State private var image: NSImage?

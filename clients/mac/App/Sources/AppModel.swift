@@ -18,7 +18,13 @@ struct ReaderPreferencesScope: Equatable {
 /// presentation from the same engine snapshot.
 @MainActor final class AppModel: ObservableObject {
     @Published var server = UserDefaults.standard.string(forKey: "server") ?? ""
-    @Published var feeds: [FeedInfo] = []
+    @Published var feeds: [FeedInfo] = [] {
+        // The lookup always matches the list, whoever changes it.
+        didSet { feedMap = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }) }
+    }
+    /// The account's folders, from the synced folder objects, so renames and
+    /// moves arrive with sync and the sidebar works offline.
+    @Published private(set) var folders: [FolderInfo] = []
     @Published private(set) var activityActionPending = false
     @Published var activityGroups: [ActivityGroup] = []
     @Published var briefs: [BriefItem] = []
@@ -178,6 +184,7 @@ struct ReaderPreferencesScope: Equatable {
         principalID = 0
         feeds = []
         feedMap = [:]
+        folders = []
         activityGroups = []
         activityActionPending = false
         briefs = []
@@ -375,6 +382,7 @@ struct ReaderPreferencesScope: Equatable {
                 var fields = object.fields
                 fields["id"] = .integer(object.id)
                 fields["title"] = .string(object.name)
+                fields["folder_id"] = .integer(object.folderID)
                 return FeedInfo(.object(fields))
             }
         }
@@ -725,7 +733,10 @@ struct ReaderPreferencesScope: Equatable {
     /// Shared inputs changed: every window re-derives its list from the same
     /// engine snapshot, so a write in one window shows up in the others.
     func rebuildPresentation() {
-        pendingOps = (try? engine?.snapshot().outbox.count) ?? 0
+        let snapshot = try? engine?.snapshot()
+        pendingOps = snapshot?.outbox.count ?? 0
+        let synced = (snapshot?.objects ?? []).compactMap(FolderInfo.init)
+        if synced != folders { folders = synced }
         for window in windows { window.rebuildPresentation() }
         for preferences in preferenceModels { preferences.update(from: readerSettings) }
     }

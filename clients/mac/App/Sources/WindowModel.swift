@@ -12,10 +12,37 @@ import AppKit
 /// shows. Identity, sync and account data live in the shared AppModel,
 /// which calls rebuildPresentation() on every window when they change, so
 /// a write issued in one window appears in the others after the rebuild.
+/// A feed or folder chosen in the sidebar, which narrows All articles to its
+/// articles: a folder's are those of the feeds filed directly in it, as on
+/// the web. Stored per window as "feed:12" or "folder:3".
+enum ListScope: Hashable {
+    case feed(Int64)
+    case folder(Int64)
+
+    init?(stored: String) {
+        let parts = stored.split(separator: ":")
+        guard parts.count == 2, let id = Int64(parts[1]), id > 0 else { return nil }
+        switch parts[0] {
+        case "feed": self = .feed(id)
+        case "folder": self = .folder(id)
+        default: return nil
+        }
+    }
+
+    var stored: String {
+        switch self {
+        case .feed(let id): return "feed:\(id)"
+        case .folder(let id): return "folder:\(id)"
+        }
+    }
+}
+
 @MainActor final class WindowModel: ObservableObject {
     @Published var section: Section = .frontPage {
         didSet { if oldValue != section { beginListVisit() } }
     }
+    /// The feed or folder narrowing All articles; nil lists every article.
+    @Published private(set) var listScope: ListScope?
     /// The front page's window. Changing it starts a new visit for that
     /// period's cached page.
     @Published var frontPagePeriod: FrontPagePeriod = .daily {
@@ -439,9 +466,17 @@ import AppKit
         guard let api = app.api, let engine = app.engine, let view = section.entryView,
               let generation = try? engine.snapshot().cursor?.generation else { return }
         let expected = section
+        let expectedScope = section == .allArticles ? listScope : nil
         let expectedSession = app.session
         let expectedVisit = listVisit
         let reload = pendingListReload
+        var subscriptionID: Int64?
+        var folderID: Int64?
+        switch expectedScope {
+        case .feed(let id): subscriptionID = id
+        case .folder(let id): folderID = id
+        case nil: break
+        }
         do {
             var all: [APIEntry] = []
             var cursor: String?
@@ -449,14 +484,15 @@ import AppKit
             let unreadOnly = app.readerSettings.showOnlyUnread && section.supportsUnreadFilter
             repeat {
                 let page = try await api.entries(view: view, cursor: cursor, direction: section.entryViewDirection,
-                                                 unreadOnly: unreadOnly)
+                                                 unreadOnly: unreadOnly, subscriptionID: subscriptionID, folderID: folderID)
                 guard app.session == expectedSession, (try? engine.snapshot().cursor?.generation) == generation,
                       !Task.isCancelled else { return }
                 all.append(contentsOf: page.entries ?? [])
                 cursor = page.nextCursor
                 if let cursor, !seenCursors.insert(cursor).inserted { throw APIError.invalidResponse }
             } while cursor != nil && !Task.isCancelled
-            guard self.section == expected, listVisit == expectedVisit, app.loggedIn, app.session == expectedSession, !Task.isCancelled else { return }
+            guard self.section == expected, listVisit == expectedVisit, app.loggedIn, app.session == expectedSession, !Task.isCancelled,
+                  (section == .allArticles ? listScope : nil) == expectedScope else { return }
             try engine.mergeEntries(all, generation: generation)
             if let reload, pendingListReload == reload {
                 admittedUnread.removeAll()
@@ -559,6 +595,8 @@ import AppKit
         singleKeyShortcuts = app.readerSettings.singleKeyShortcuts
         readerStyle = app.readerStyle(for: readingEntry)
         let snapshot = try? app.engine?.snapshot()
+        let subscriptionFolders = Dictionary((snapshot?.objects ?? []).filter { $0.kind == .subscription && !$0.deleted }.map { ($0.id, $0.folderID) },
+                                             uniquingKeysWith: { _, last in last })
         let knownIDs = Set(entries.map(\.id))
         let pendingIDs = Set(snapshot?.outbox.filter { $0.principal == app.principalID }.map(\.entryID) ?? [])
         let isUnreadList = section.supportsUnreadFilter
@@ -582,6 +620,7 @@ import AppKit
                     let belongs: Bool
                     switch section {
                     case .allArticles: belongs = !isMuted(entry, resources: resources)
+                        && inListScope(entry.subscriptionID, folders: subscriptionFolders, keepUnknown: false)
                     case .later: belongs = state.shelf.value == .text("later")
                     case .kept: belongs = state.kept.value == .flag(true)
                     case .done: belongs = state.shelf.value == .text("done")
@@ -608,7 +647,9 @@ import AppKit
         case .allArticles:
             // An unread-only visit retains every article it admitted until the
             // list is reloaded; otherwise the fetched order is the list.
-            rows = (unreadOnly ? presented.filter { admittedUnread.contains($0.0.id) } : presented).map { row($0.0, $0.1) }
+            rows = (unreadOnly ? presented.filter { admittedUnread.contains($0.0.id) } : presented)
+                .filter { inListScope($0.0.subscriptionID, folders: subscriptionFolders, keepUnknown: true) }
+                .map { row($0.0, $0.1) }
             editionGroups = []
         case .later:
             rows = presented.filter { $0.1.shelf.value == .text("later") }.map { row($0.0, $0.1) }
@@ -889,6 +930,12 @@ import AppKit
     /// the section changes, as switching mailboxes does in Mail, so a command
     /// never acts on an article the list no longer shows.
     func go(to target: Section) {
+        // All articles from the sidebar leaves a feed or folder.
+        if target == .allArticles, section == .allArticles, listScope != nil {
+            selectFromList(nil)
+            changeScope(to: nil)
+            return
+        }
         guard target != section else {
             if app.readerSettings.showOnlyUnread {
                 requestListReload()
@@ -899,7 +946,65 @@ import AppKit
         }
         if target != .search { search.clearQuery() }
         selectFromList(nil)
+        listScope = nil
         section = target
+    }
+
+    /// Open a feed's or a folder's articles from the sidebar or the palette.
+    /// Choosing the open one again reloads it, as choosing a place does.
+    func go(to scope: ListScope) {
+        if section == .allArticles, listScope == scope {
+            if app.readerSettings.showOnlyUnread {
+                requestListReload()
+                selectFromList(nil)
+                app.scheduleSync()
+            }
+            return
+        }
+        search.clearQuery()
+        selectFromList(nil)
+        if section == .allArticles {
+            changeScope(to: scope)
+        } else {
+            listScope = scope
+            section = .allArticles
+        }
+    }
+
+    /// The window's saved place, restored before its first load.
+    func restoreScope(_ scope: ListScope?) {
+        guard section == .allArticles else { return }
+        listScope = scope
+    }
+
+    private func changeScope(to scope: ListScope?) {
+        listScope = scope
+        beginListVisit()
+        rebuildPresentation()
+        refreshSection()
+    }
+
+    /// Whether an article belongs to the open feed or folder. A folder holds
+    /// the feeds filed directly in it, per the synced subscriptions, then the
+    /// loaded feed list. For a feed neither knows yet, `keepUnknown` decides:
+    /// the server's own folder list keeps it, cached additions leave it out.
+    private func inListScope(_ subscriptionID: Int64, folders: [Int64: Int64], keepUnknown: Bool) -> Bool {
+        switch listScope {
+        case nil: return true
+        case .feed(let id): return subscriptionID == id
+        case .folder(let id):
+            guard let folder = folders[subscriptionID] ?? app.feedMap[subscriptionID]?.folderID else { return keepUnknown }
+            return folder == id
+        }
+    }
+
+    /// The list's name: the feed's or folder's when one is open.
+    var listTitle: String {
+        guard section == .allArticles, let listScope else { return section.title }
+        switch listScope {
+        case .feed(let id): return app.feedMap[id]?.displayTitle ?? "Feed"
+        case .folder(let id): return app.folders.first { $0.id == id }?.name ?? "Folder"
+        }
     }
 
     /// The toolbar search field submitted a query: show results in place of
@@ -1180,6 +1285,12 @@ import AppKit
         ]
         commands.append(contentsOf: Section.places.map { target in
             PaletteCommand(title: "Go to \(target.title)", key: target.keyEquivalent.map { "⌘\($0)" } ?? "", enabled: app.loggedIn) { self.go(to: target) }
+        })
+        commands.append(contentsOf: app.folders.map { folder in
+            PaletteCommand(title: "Folder: \(folder.name)", key: "", enabled: app.loggedIn, id: "folder:\(folder.id)") { self.go(to: .folder(folder.id)) }
+        })
+        commands.append(contentsOf: app.feeds.filter { !$0.deleted }.map { feed in
+            PaletteCommand(title: "Feed: \(feed.displayTitle)", key: "", enabled: app.loggedIn, id: "feed:\(feed.id)") { self.go(to: .feed(feed.id)) }
         })
         commands.append(PaletteCommand(title: "Search Articles", key: "⌥⌘F", enabled: app.loggedIn) { self.searchFocusRequest &+= 1 })
         commands.append(PaletteCommand(title: "Settings…", key: "⌘,", enabled: true) { self.app.openSettingsRequest &+= 1 })
