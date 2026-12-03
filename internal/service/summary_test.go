@@ -162,6 +162,14 @@ func TestLazySummariesCacheVersionAndProvenance(t *testing.T) {
 	if err != nil || blurb.GeneratedAt.IsZero() || blurb.Model != "generated-test" || blurb.PromptVersion != pipeline.BlurbPromptVersion {
 		t.Fatalf("blurb %+v %v", blurb, err)
 	}
+	// GET /v1/entries/{id} must carry the same current blurb as the list.
+	single, err := f.s.Entry(ctx, f.a, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.Blurb == nil || *single.Blurb != "Beacon launched." {
+		t.Fatalf("single entry blurb %+v", single)
+	}
 	entries, err := f.s.Entries(ctx, f.a, EntryFilter{View: ViewAll})
 	if err != nil {
 		t.Fatal(err)
@@ -409,6 +417,33 @@ func TestSummaryInvalidTextDoesNotPoisonCache(t *testing.T) {
 	out, err := f.s.SummarizeEntry(ctx, f.a, id, AnnotationSummary)
 	if err != nil || len(out.Claims) != 3 || len(p.payloads()) != 2 {
 		t.Fatalf("invalid output poisoned cache: %+v %v", out, err)
+	}
+}
+
+func TestSummaryContentMapMatchesSingleLoads(t *testing.T) {
+	f := newCoreFixture(t, storetest.NewTemplate(t))
+	first := f.ingest(t, "First beacon.")
+	second := f.ingest(t, "Second beacon.")
+	missing := second + 1_000_000
+	mapSources, err := f.db.SummaryContentMap(context.Background(), f.a.UserID, []int64{first, second, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mapSources) != 2 {
+		t.Fatalf("map size %d, want 2", len(mapSources))
+	}
+	for _, id := range []int64{first, second} {
+		single, err := f.db.SummaryContent(context.Background(), f.a.UserID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapped := mapSources[id]
+		if mapped.EntryID != single.EntryID || mapped.Text != single.Text || mapped.Source != single.Source || mapped.Allowed != single.Allowed || mapped.ExcerptOnly != single.ExcerptOnly {
+			t.Fatalf("map entry %d = %+v, single = %+v", id, mapped, single)
+		}
+	}
+	if _, err := f.db.SummaryContent(context.Background(), f.a.UserID, missing); err == nil {
+		t.Fatal("a missing entry was found")
 	}
 }
 

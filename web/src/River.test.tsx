@@ -118,6 +118,7 @@ describe('river interactions', () => {
     fireEvent.contextMenu(row)
     expect(onMenu).toHaveBeenCalledWith(expect.anything(), read, expect.any(Array))
     const items = onMenu.mock.calls[0][2] as {id: string; label: string; run: () => Promise<void>}[]
+    expect(items.find(item => item.id === 'open-original')).toBeUndefined()
     const unread = items.find(item => item.id === 'read')!
     expect(unread.label).toBe('Mark unread')
     await unread.run()
@@ -307,6 +308,13 @@ describe('river interactions', () => {
     fireEvent.keyDown(document.body,{key:'j'})
     expect(onSelect).toHaveBeenCalledWith(entries[1])
     expect(screen.getByText('Article 1')).toBeTruthy()
+  })
+  it('does not open a blank tab for an article without a publisher URL', async () => {
+    mount(true,'disabled',entries[0])
+    const open = vi.spyOn(window,'open').mockReturnValue(null)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body,{key:'v'})
+    expect(open).not.toHaveBeenCalled()
   })
   it('switches off single-key shortcuts', async () => {
     const {act}=mount(false)
