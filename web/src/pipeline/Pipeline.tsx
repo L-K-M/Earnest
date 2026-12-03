@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import type {components} from '../api.generated'
 import type {Entry} from '../reader'
@@ -49,11 +49,24 @@ export function Ask({onOpen}: {onOpen: (entry: Entry) => void}) {
   const [result, setResult] = useState<components['schemas']['AskResult']>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // State updates are asynchronous; a ref catches a second Cmd+Enter or a
+  // form submission that slips past the disabled button before the re-render.
+  const inFlight = useRef(false)
   async function submit() {
+    if (inFlight.current) return
+    inFlight.current = true
+    const asked = question
     setBusy(true);setError('')
-    try {setResult(await request('/v1/ask',{method:'POST',body:JSON.stringify({question})}));try {sessionStorage.removeItem(ASK_DRAFT)} catch { /* Nothing to clear. */ }}
+    try {
+      setResult(await request('/v1/ask',{method:'POST',body:JSON.stringify({question:asked})}))
+      // Only clear the draft if it still holds the submitted question; an
+      // edit made while the answer was in flight is the user's newer work.
+      let draft = ''
+      try { draft = sessionStorage.getItem(ASK_DRAFT) ?? '' } catch { draft = asked }
+      if (draft === asked) { try { sessionStorage.removeItem(ASK_DRAFT) } catch { /* Nothing to clear. */ } }
+    }
     catch (error) {setError(message(error))}
-    finally {setBusy(false)}
+    finally {inFlight.current = false;setBusy(false)}
   }
   async function open(id: number) {
     try {onOpen(await request<Entry>(`/v1/entries/${id}`))} catch (error) {setError(message(error))}

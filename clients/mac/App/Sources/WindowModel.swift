@@ -1061,7 +1061,11 @@ import AppKit
                 } catch is CancellationError {
                     return
                 } catch {
-                    if ErrorPresentation.isUnauthorized(error) { throw error }
+                    // The signed content response has its own origin and
+                    // signature lifetime. A 401 there is a stale or invalid
+                    // content URL, not proof that the API session ended; fall
+                    // back to authenticated content first. Only a failure of
+                    // that fallback reaches the unauthorized sign-out path.
                     do {
                         article = try await api.content(entryID: id).html
                     } catch {

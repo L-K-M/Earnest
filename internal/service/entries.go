@@ -231,6 +231,9 @@ func (s *Service) Entry(ctx context.Context, a Actor, id int64) (Entry, error) {
 	}
 	e.State = states[id]
 	one := []Entry{e}
+	if err := s.attachBlurbs(ctx, a.UserID, one); err != nil {
+		return Entry{}, err
+	}
 	if err := s.attachThumbnails(ctx, one); err != nil {
 		return Entry{}, err
 	}

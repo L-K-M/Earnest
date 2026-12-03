@@ -51,6 +51,37 @@ it('uses answer wording for the excerpt notice', async () => {
   expect(await screen.findByText('Some sources gave excerpts only.')).toBeTruthy()
   expect(screen.queryByText(/The feed gave an excerpt only/)).toBeNull()
 })
+
+it('ignores repeated submissions while a question is in flight',async () => {
+  let resolveAnswer: (value: {remaining_today:number,daily_limit:number,claims:[]}) => void = () => {}
+  vi.mocked(request).mockImplementation(async path => path === '/v1/ask'
+    ? new Promise(resolve => { resolveAnswer = resolve })
+    : {})
+  mount(<Ask onOpen={vi.fn()}/>)
+  fireEvent.change(screen.getByLabelText('Question'),{target:{value:'What happened?'}})
+  fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+  // A second Cmd+Enter reaches the form even while the button is disabled.
+  fireEvent.keyDown(screen.getByLabelText('Question'),{key:'Enter',metaKey:true})
+  fireEvent.keyDown(screen.getByLabelText('Question'),{key:'Enter',ctrlKey:true})
+  expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/ask')).toHaveLength(1)
+  resolveAnswer({remaining_today:19,daily_limit:20,claims:[]})
+  await waitFor(() => expect(screen.getByText('19 of 20 questions remaining today.')).toBeTruthy())
+})
+
+it('keeps a question edited while the answer was in flight',async () => {
+  let resolveAnswer: (value: {remaining_today:number,daily_limit:number,claims:[]}) => void = () => {}
+  vi.mocked(request).mockImplementation(async path => path === '/v1/ask'
+    ? new Promise(resolve => { resolveAnswer = resolve })
+    : {})
+  mount(<Ask onOpen={vi.fn()}/>)
+  const field = screen.getByLabelText('Question')
+  fireEvent.change(field,{target:{value:'First question'}})
+  fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+  fireEvent.change(field,{target:{value:'Second question, typed during the wait'}})
+  resolveAnswer({remaining_today:19,daily_limit:20,claims:[]})
+  await waitFor(() => expect(screen.getByText('19 of 20 questions remaining today.')).toBeTruthy())
+  expect(sessionStorage.getItem('earnest.ask.draft')).toBe('Second question, typed during the wait')
+})
 it('shows edition prose and triggers a weekly edition', async () => {
   vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? status : path === '/v1/editions/latest' ? {sections:[{name:'News',claims:[{text:'A story.',verified:true,citations:[{entry_id:4,verified:true,passages:['Evidence']}]}]}]} : {})
   mount(<Edition onOpen={vi.fn()}/>)
