@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from 'vitest'
-import {entryQuery, orderEntries, readerURL, retainUnreadEntries, shortcutsAllowed, viewScope, type Entry, type Subscription, type View} from './reader'
+import {entryQuery, newestFirst, orderEntries, paletteUnread, readerURL, retainUnreadEntries, shortcutsAllowed, viewScope, type Entry, type Subscription, type View} from './reader'
 describe('reader rules', () => {
   it.each(['input', 'textarea', 'select', 'div[contenteditable]', 'div[role=textbox]'])('protects typing in %s', selector => {
     const element = document.createElement(selector.split('[')[0])
@@ -57,6 +57,20 @@ describe('reader rules', () => {
     expect(previous).toEqual([entry])
     expect(retainUnreadEntries(updated, [{...read, deleted: true}], value => value.state)).toEqual([])
     expect(retainUnreadEntries(updated, [], value => value.state, () => true)).toEqual([])
+  })
+  it('selects the palette reading shortcuts from loaded rows like the unread dot', () => {
+    const entries = [
+      {id: 1, state: {seen: {value: 'unseen'}, shelf: {value: 'none'}}},
+      {id: 2, state: {seen: {value: 'seen'}, shelf: {value: 'none'}}},
+      {id: 3, state: {seen: {value: 'unseen'}, shelf: {value: 'done'}}},
+      {id: 4, deleted: true, state: {seen: {value: 'unseen'}, shelf: {value: 'none'}}},
+      {id: 5, state: {seen: {value: 'unseen'}, shelf: {value: 'later'}}},
+    ] as Entry[]
+    expect(paletteUnread(entries, value => value.state).map(entry => entry.id)).toEqual([1, 5])
+  })
+  it('deduplicates cached river variants newest-first for the palette', () => {
+    const entries = [{id: 1, seq: 5}, {id: 2, seq: 9}, {id: 1, seq: 5}, {id: 3, seq: 7}] as Entry[]
+    expect(newestFirst(entries).map(entry => entry.id)).toEqual([2, 3, 1])
   })
   it('keeps signed content capabilities while applying preferences', () => {
     const url = new URL(readerURL('https://content.example/content/1?sig=secret', {theme:'system',measure:64,font:'sans'}, true))

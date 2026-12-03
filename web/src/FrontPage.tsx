@@ -245,7 +245,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
           </Link>
         })}
       </nav>
-      {query.isFetching && <p role="status" className="front-updating">Updating…</p>}
+      <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : ''}</p>
       {available && <p role="status" className="front-available"><span>New coverage available</span> <button type="button" className="quiet small" onClick={applyAvailable}>Refresh</button></p>}
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>

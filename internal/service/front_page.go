@@ -136,6 +136,13 @@ func (s *Service) FrontPage(ctx context.Context, a Actor, period EditionPeriod) 
 		return out, err
 	}
 	shared, singles := selectFrontPage(candidates)
+	allGroups := make([]*frontPageGroup, 0, len(shared)+len(singles))
+	allGroups = append(allGroups, shared...)
+	allGroups = append(allGroups, singles...)
+	bundle, err := s.loadFrontPageBundle(ctx, a, allGroups)
+	if err != nil {
+		return out, err
+	}
 	for i, groups := range [][]*frontPageGroup{shared, singles} {
 		name := "Across your feeds"
 		if i == 1 {
@@ -143,7 +150,7 @@ func (s *Service) FrontPage(ctx context.Context, a Actor, period EditionPeriod) 
 		}
 		section := FrontPageSection{Name: name, Stories: []FrontPageStory{}}
 		for _, g := range groups {
-			story, err := s.frontPageStory(ctx, a, g)
+			story, err := s.frontPageStory(ctx, a, g, bundle)
 			if err != nil {
 				return out, err
 			}
@@ -179,27 +186,58 @@ func (s *Service) FrontPage(ctx context.Context, a Actor, period EditionPeriod) 
 	return out, nil
 }
 
-func (s *Service) frontPageStory(ctx context.Context, a Actor, g *frontPageGroup) (FrontPageStory, error) {
-	out := FrontPageStory{ID: g.id, Coverage: []FrontPageCoverage{}}
-	ids := make([]int64, 0, len(g.members))
-	for _, m := range g.members {
-		ids = append(ids, m.EntryID)
+// frontPageBundle is the shared read behind one front page: every candidate
+// entry, each representative's stored source and its feature image. Loading
+// them story by story cost three queries per story on every refresh.
+type frontPageBundle struct {
+	entries map[int64]Entry
+	sources map[int64]store.SummarySource
+	images  map[int64]string
+}
+
+func (s *Service) loadFrontPageBundle(ctx context.Context, a Actor, groups []*frontPageGroup) (frontPageBundle, error) {
+	bundle := frontPageBundle{entries: map[int64]Entry{}, sources: map[int64]store.SummarySource{}, images: map[int64]string{}}
+	var ids []int64
+	for _, g := range groups {
+		for _, m := range g.members {
+			ids = append(ids, m.EntryID)
+		}
 	}
-	entries := map[int64]Entry{}
 	for start := 0; start < len(ids); start += maxEntryIDs {
 		batch, err := s.getByIDs(ctx, a, ids[start:min(start+maxEntryIDs, len(ids))], false)
 		if err != nil {
-			return out, err
+			return bundle, err
 		}
 		for _, e := range batch {
 			if !e.Deleted {
-				entries[e.ID] = e
+				bundle.entries[e.ID] = e
 			}
 		}
 	}
+	representatives := make([]int64, 0, len(groups))
+	for _, g := range groups {
+		if len(g.members) > 0 {
+			representatives = append(representatives, g.members[0].EntryID)
+		}
+	}
+	sources, err := s.store.SummaryContentMap(ctx, a.UserID, representatives)
+	if err != nil {
+		return bundle, err
+	}
+	bundle.sources = sources
+	images, err := s.frontPageImageURLs(ctx, representatives)
+	if err != nil {
+		return bundle, err
+	}
+	bundle.images = images
+	return bundle, nil
+}
+
+func (s *Service) frontPageStory(ctx context.Context, a Actor, g *frontPageGroup, bundle frontPageBundle) (FrontPageStory, error) {
+	out := FrontPageStory{ID: g.id, Coverage: []FrontPageCoverage{}}
 	feeds := map[int64]bool{}
 	for _, m := range g.members {
-		e, ok := entries[m.EntryID]
+		e, ok := bundle.entries[m.EntryID]
 		if !ok {
 			continue
 		}
@@ -215,18 +253,12 @@ func (s *Service) frontPageStory(ctx context.Context, a Actor, g *frontPageGroup
 	if len(out.Coverage) == 0 {
 		return out, nil
 	}
-	source, err := s.store.SummaryContent(ctx, a.UserID, out.Entry.ID)
-	if err != nil && !isMissingFrontSource(err) {
-		return out, err
-	}
-	if err == nil {
+	if source, ok := bundle.sources[out.Entry.ID]; ok {
 		out.Excerpt = frontPageExcerpt(source.Text)
 	}
-	out.ImageURL, err = s.frontPageImageURL(ctx, out.Entry.ID)
-	if err != nil {
-		return out, err
-	}
-	out.Summary, err = s.frontPageSummary(ctx, a, out.Coverage)
+	out.ImageURL = bundle.images[out.Entry.ID]
+	summary, err := s.frontPageSummary(ctx, a, out.Coverage)
+	out.Summary = summary
 	return out, err
 }
 

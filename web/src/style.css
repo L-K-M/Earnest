@@ -30,7 +30,7 @@
   --plum: #8e3b68;
   --purple: #916e9d;
   --blue: #3e8aab;
-  --green: #428e87;
+  --green: #2f7a74;
   --glow: rgb(254 223 193 / .6);
   --shadow: 0 1px 2px rgb(40 36 30 / .08), 0 10px 32px rgb(40 36 30 / .14);
 }
@@ -57,7 +57,7 @@
     --plum: light-dark(#8e3b68, #da7fad);
     --purple: light-dark(#916e9d, #b38fc0);
     --blue: light-dark(#3e8aab, #5aa5c7);
-    --green: light-dark(#428e87, #5ea9a2);
+    --green: light-dark(#2f7a74, #5ea9a2);
     --glow: light-dark(rgb(254 223 193 / .6), rgb(234 95 18 / .12));
     --shadow: 0 1px 2px light-dark(rgb(40 36 30 / .08), rgb(0 0 0 / .4)), 0 10px 32px light-dark(rgb(40 36 30 / .14), rgb(0 0 0 / .45));
   }
@@ -278,7 +278,7 @@ dd {margin: 0}
    shows while it loads. */
 .entry-thumb {width: 4rem; height: 4rem; border-radius: var(--r1); object-fit: cover; background: var(--hover)}
 .entry:hover {background: var(--hover)}
-.entry[data-selected] {background: var(--selected)}
+.entry[data-selected] {background: color-mix(in oklab, var(--selected) 82%, var(--brand))}
 .entry[aria-current=page] {box-shadow: inset 3px 0 0 var(--brand)}
 .entry:focus-visible {outline: 2px solid var(--brand); outline-offset: -2px}
 /* A title keeps its place in every state. Reading an article narrows the
@@ -318,6 +318,8 @@ dd {margin: 0}
 
 /* Reader */
 .reader {display: flex; flex-direction: column; flex: 1; min-height: 0; background: var(--surface); color: var(--ink)}
+.reader-progress {flex: none; height: 3px; background: var(--surface-2); overflow: hidden}
+.reader-progress > span {display: block; width: 100%; height: 100%; background: var(--brand); transform: scaleX(0); transform-origin: 0 50%}
 .reader-toolbar {display: flex; align-items: center; gap: 2px; padding: var(--s1) var(--s2); border-bottom: 1px solid var(--line); background: var(--surface); overflow-x: auto; scrollbar-width: none}
 .tool {display: inline-flex; align-items: center; gap: .35rem; flex: none; min-height: var(--control); padding: 0 .6rem; border: 0; border-radius: var(--r2); background: transparent; color: var(--ink); font-size: var(--step--1); font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer}
 .tool:hover {background: var(--hover)}
@@ -364,6 +366,7 @@ dd {margin: 0}
 .offline-article {max-width: 70ch; margin: var(--s4) auto; padding: 0 var(--s5); font: 1.1rem/1.65 var(--font-read); white-space: pre-wrap; overflow-wrap: anywhere}
 .article-body [aria-label="Offline article"] > p:first-child {max-width: 42rem; margin: 0 auto; padding: var(--s2) var(--s5); font-size: var(--step--1); color: var(--ink-muted)}
 .search-snippet {white-space: pre-wrap; overflow-wrap: anywhere}
+.search-snippet mark {padding: 0 .12em; border-radius: var(--r1); background: color-mix(in oklab, var(--brand) 22%, transparent); color: inherit}
 .reader-placeholder {flex: 1; display: grid; place-content: center; gap: var(--s2); padding: var(--s6); text-align: center; color: var(--ink-muted)}
 .reader-placeholder .problem {max-width: 30rem; text-align: left; color: var(--ink)}
 .placeholder-line {margin: 0; font-family: var(--font-read); font-size: var(--step-1); color: var(--ink)}
@@ -458,7 +461,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .app {grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr)}
   .navigation-pane {display: none}
   .topbar {display: flex; align-items: center; gap: var(--s1); min-height: 3rem; padding: max(var(--s1), env(safe-area-inset-top)) max(var(--s2), env(safe-area-inset-right)) var(--s1) max(var(--s2), env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--paper)}
-  .topbar-title {flex: 1; min-width: 0; margin: 0 var(--s1); overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap}
+  .topbar-title {flex: 1; min-width: 0; margin: 0 var(--s1); overflow: hidden; font-size: var(--step-0); font-weight: 600; text-overflow: ellipsis; white-space: nowrap}
   .sync-dot {display: inline-flex; color: var(--ink-muted)}
   .sync-dot.problem {color: var(--danger)}
   dialog.drawer {width: min(20rem, 88vw); max-width: none; height: 100dvh; max-height: none; margin: 0; inset: 0 auto 0 0; padding: 0 0 0 env(safe-area-inset-left); border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--paper); overflow: hidden}
@@ -577,6 +580,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-tools {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2)}
 .front-updated {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-updating, .front-available {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
+.front-updating {min-height: calc(var(--step--1) * 1.5)}
 .front-available {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2)}
 .front-offline {font-weight: 600}
 .front-tabs {display: inline-flex; gap: 2px; width: max-content; max-width: 100%; margin-top: var(--s3); padding: 2px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface-2)}
@@ -648,4 +652,12 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 @media (forced-colors: active) {
   .sidebar, .topbar, dialog.drawer, .popover, .context-menu, dialog.palette, dialog.shortcuts, .toast {background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none}
   dialog::backdrop {background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none}
+}
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .reader-toolbar {background: color-mix(in oklab, var(--surface) 84%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2)}
+}
+@media (forced-colors: active) {
+  .reader-toolbar {background: Canvas; -webkit-backdrop-filter: none; backdrop-filter: none}
+  .reader-progress {background: CanvasText}
+  .reader-progress > span {background: Highlight}
 }
