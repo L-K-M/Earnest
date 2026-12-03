@@ -8,7 +8,7 @@ import {clearOffline} from './offline/Offline'
 import {defaultSettings} from './Settings'
 import type {Entry} from './reader'
 
-const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), initiallyReady: true, ready: (_ready: boolean) => {}}))
+const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), initiallyReady: true, setReady: null as null | ((ready: boolean) => void)}))
 let app: ReactElement<{client: QueryClient}>
 vi.mock('react-dom/client',() => ({createRoot:() => ({render:(node:ReactNode) => {app=node as typeof app}})}))
 vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,request:vi.fn(),setCSRF:vi.fn()}))
@@ -16,7 +16,7 @@ vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => tru
 vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {
   const [ready, setReady] = useState(sync.initiallyReady)
   sync.refresh = refresh
-  sync.ready = setReady
+  sync.setReady = setReady
   return {state:(entry:Entry) => entry.state,act:sync.act,retry:vi.fn(),ready,status:'Synced',error:''}
 }}))
 vi.mock('./River',() => ({River:() => <main>Today articles</main>}))
@@ -63,7 +63,7 @@ it('opens a notification immediately and marks it read after sync restores', asy
   render(app)
   await screen.findByText('Notification article')
   expect(sync.act).not.toHaveBeenCalled()
-  act(() => sync.ready(true))
+  act(() => sync.setReady!(true))
   await waitFor(() => expect(sync.act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:7}),'seen','seen','passive'))
 })
 
