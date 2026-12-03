@@ -21,7 +21,7 @@ func TestSearchPrefilterCoversEveryLanguage(t *testing.T) {
 	rows, err := db.pool.Query(ctx, `WITH letters AS (SELECT chr(c) AS l FROM generate_series(97,122) c),
  probes AS (SELECT cfgname::text AS probe FROM pg_ts_config UNION SELECT a.l||b.l FROM letters a,letters b
   UNION SELECT a.l||b.l||c.l FROM letters a,letters b,letters c)
- SELECT 'literal',m[1] FROM pg_proc,regexp_matches(prosrc,'''([a-z_.]+)''::regconfig','g') AS m WHERE proname='entry_search_config'
+ SELECT 'literal',m[1] FROM pg_proc,regexp_matches(prosrc,'''([^'']+)''::regconfig','g') AS m WHERE proname='entry_search_config'
  UNION SELECT 'probe',entry_search_config(probe)::text FROM probes`)
 	if err != nil {
 		t.Fatal(err)
