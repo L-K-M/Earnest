@@ -25,8 +25,6 @@ type frontSummaryJob struct {
 	Model  string  `json:"model"`
 }
 
-func isMissingFrontSource(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
-
 func frontSummaryKey(model string, sources []pipeline.Source) string {
 	raw, _ := json.Marshal(struct {
 		Model, Version string
@@ -39,23 +37,39 @@ func frontSummaryKey(model string, sources []pipeline.Source) string {
 // from retaining a source the reader has removed since its generation.
 func (s *Service) frontSummarySources(ctx context.Context, user int64, ids []int64) ([]pipeline.Source, error) {
 	out := []pipeline.Source{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	// One visibility query and one content query for the whole coverage set,
+	// instead of two per entry. Order follows the caller's ids.
+	rows, err := s.store.Pool().Query(ctx, `SELECT e.id FROM entries e JOIN subscriptions sub ON sub.feed_id=e.feed_id AND sub.user_id=$1 AND sub.deleted_at IS NULL WHERE e.id = ANY($2) AND e.deleted_at IS NULL AND NOT sub.muted AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id=$1 AND m.deleted_at IS NULL AND ((m.kind='author' AND lower(m.value)=lower(e.author)) OR (m.kind='keyword' AND position(lower(m.value) in lower(e.title))>0)))`, user, ids)
+	if err != nil {
+		return nil, err
+	}
+	visible := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		visible[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	sources, err := s.store.SummaryContentMap(ctx, user, ids)
+	if err != nil {
+		return nil, err
+	}
 	for _, id := range ids {
-		var visible bool
-		err := s.store.Pool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries e JOIN subscriptions sub ON sub.feed_id=e.feed_id AND sub.user_id=$1 AND sub.deleted_at IS NULL WHERE e.id=$2 AND e.deleted_at IS NULL AND NOT sub.muted AND NOT EXISTS (SELECT 1 FROM mutes m WHERE m.user_id=$1 AND m.deleted_at IS NULL AND ((m.kind='author' AND lower(m.value)=lower(e.author)) OR (m.kind='keyword' AND position(lower(m.value) in lower(e.title))>0))))`, user, id).Scan(&visible)
-		if err != nil {
-			return nil, err
-		}
-		if !visible {
+		if !visible[id] {
 			continue
 		}
-		source, err := s.store.SummaryContent(ctx, user, id)
-		if isMissingFrontSource(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !source.Allowed {
+		source, ok := sources[id]
+		if !ok || !source.Allowed {
 			continue
 		}
 		out = append(out, pipeline.Source{EntryID: id, ContentHash: hex.EncodeToString(source.ContentHash), Text: askPassage(source.Text, ""), ExcerptOnly: source.ExcerptOnly})
