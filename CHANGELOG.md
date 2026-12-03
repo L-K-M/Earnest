@@ -198,14 +198,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments feed, no longer stops `earnest serve`: comments on one post
   keep distinct identities, a repeated item is stored once, and data the
   server refuses is recorded as that feed's failure.
+- A Front page that shows no stories, as on first run before the first
+  fetches finish, takes new coverage as it arrives on the web, Mac and
+  Android instead of waiting behind "New coverage available".
 - The Android front page no longer flashes "Agent changes could not be
   refreshed" for a few seconds when the app starts or a background sync
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
-- A Front page that shows no stories, as on first run before the first
-  fetches finish, takes new coverage as it arrives on the web, Mac and
-  Android instead of waiting behind "New coverage available".
 - RSS authors written as `staff@example.com (Jane Doe)` or
   `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
