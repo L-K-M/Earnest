@@ -17,9 +17,22 @@ func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
 	ctx := context.Background()
 	written := time.Date(2026, 9, 27, 0, 0, 0, 0, time.UTC)
 
+	t.Run("updates_without_publication_semantics_stay_undated", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		item := coreItem("modified-only")
+		item.UpdatedAt = &written
+		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedPublication(t, f, item); got != nil {
+			t.Fatalf("published_at = %v, want no publication date", got)
+		}
+	})
+
 	t.Run("stored_date_and_stability", func(t *testing.T) {
 		f := newCoreFixture(t, template)
 		item := coreItem("updated-only")
+		item.PublicationFromUpdate = true
 		item.UpdatedAt = &written
 		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
 			t.Fatal(err)
@@ -55,6 +68,7 @@ func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
 	t.Run("rows_stored_without_a_date_heal", func(t *testing.T) {
 		f := newCoreFixture(t, template)
 		item := coreItem("legacy")
+		item.PublicationFromUpdate = true
 		item.UpdatedAt = &written
 		id := f.ingest(t, "legacy")
 		if _, err := f.db.Pool().Exec(ctx, "UPDATE entries SET published_at=NULL,updated_at=NULL WHERE id=$1", id); err != nil {
@@ -73,6 +87,7 @@ func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
 		// that moves <updated> does not look like a fresh publication.
 		f := newCoreFixture(t, template)
 		item := coreItem("edited")
+		item.PublicationFromUpdate = true
 		item.UpdatedAt = &written
 		if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
 			t.Fatal(err)
@@ -100,6 +115,7 @@ func TestIngestDatesUnpublishedItemsByTheirUpdate(t *testing.T) {
 		for i, name := range []string{"first", "second", "third"} {
 			at := written.Add(time.Duration(i) * 7 * 24 * time.Hour)
 			item := coreItem(name)
+			item.PublicationFromUpdate = true
 			item.UpdatedAt = &at
 			items = append(items, item)
 		}

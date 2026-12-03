@@ -42,6 +42,9 @@ type Item struct {
 	Language    string      `json:"language"`
 	Image       string      `json:"image,omitempty"`
 
+	// PublicationFromUpdate permits an update-only Atom entry to be dated.
+	PublicationFromUpdate bool `json:"-"`
+
 	// guidPermalink records an explicit RSS isPermaLink attribute. nil means
 	// unspecified, which RSS treats as true. It is unexported because it only
 	// informs IdentityHash; callers that construct Items by hand get the

@@ -206,7 +206,7 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 		// Atom requires <updated> but not <published>, and many feeds send
 		// only the former. Such an item was published no later than its
 		// update, not when this fetch happened to find it.
-		datedByUpdate := item.PublishedAt == nil && item.UpdatedAt != nil
+		datedByUpdate := item.PublicationFromUpdate && item.PublishedAt == nil && item.UpdatedAt != nil
 		if datedByUpdate {
 			at := *item.UpdatedAt
 			item.PublishedAt = &at
