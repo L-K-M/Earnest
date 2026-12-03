@@ -124,6 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spellings of one domain now need their own credentials.
 - Feed discovery on an international domain, such as `wİki.test`, finds
   that site's feeds instead of those of a look-alike such as `wiki.test`.
+- A request the client abandons, for example by navigating away, no longer
+  logs "API operation failed" as an error; it logs at debug.
 - Credentials work over plain HTTP again for loopback and for exact hosts
   in `EARNEST_OUTBOUND_ALLOW_PRIVATE`, such as `hister:8080`. Other HTTP
   destinations still need HTTPS, and an LLM provider with a blocked key
@@ -197,8 +199,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
-- A request the client abandons, for example by navigating away, no longer
-  logs "API operation failed" as an error; it logs at debug.
 - RSS authors written as `staff@example.com (Jane Doe)` or
   `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
