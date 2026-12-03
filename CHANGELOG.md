@@ -167,6 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   posting interval, with a configurable 48-hour ceiling and a one-hour
   fallback. Error backoff and explicit retry delays remain separate.
 
+- Full-text search and Ask my feeds look up matches in the search index
+  instead of testing every article in the account: a selective search of
+  210,000 articles drops from about a second to a few milliseconds.
 - A feed's malformed icon or thumbnail metadata no longer drops the
   entries it arrives with. The Android media loader shares one HTTP
   client across a list's image loads, refuses oversized bodies before
@@ -203,9 +206,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
-- Full-text search and Ask my feeds look up matches in the search index
-  instead of testing every article in the account: a selective search of
-  210,000 articles drops from about a second to a few milliseconds.
 - RSS authors written as `staff@example.com (Jane Doe)` or
   `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
