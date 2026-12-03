@@ -650,7 +650,8 @@ func (s *Service) fetchHealth(ctx context.Context, tx pgx.Tx, o FetchOutcome, re
 	// This is the only scheduling deadline calculation. A fetcher must not
 	// supply a later deadline that can bypass the healthy-feed policy.
 	next := receipt.Add(delay)
-	if _, err := tx.Exec(ctx, `UPDATE feeds SET last_attempt_at=$2,last_http_status=$3,error_class=$4,error_message=$5,consecutive_failures=$6,
+	var turnedFailing bool
+	if err := tx.QueryRow(ctx, `UPDATE feeds SET last_attempt_at=$2,last_http_status=$3,error_class=$4,error_message=$5,consecutive_failures=$6,
  backoff=$7*interval '1 second',fetch_interval=$8*interval '1 second',next_fetch_at=$9,lease_until=NULL,
  last_success_at=CASE WHEN $10 THEN last_success_at ELSE $11 END,
  etag=CASE WHEN $10 OR ($12='' AND $13) THEN etag ELSE nullif($12,'') END,
@@ -658,8 +659,13 @@ func (s *Service) fetchHealth(ctx context.Context, tx pgx.Tx, o FetchOutcome, re
  permanent_redirect_url=coalesce(nullif($15,''),permanent_redirect_url),item_count=item_count+$16,last_item_count=$17,
  posting_interval=CASE WHEN $10 THEN posting_interval ELSE nullif($18::double precision,0)*interval '1 second' END,
  posting_sample_at=CASE WHEN $10 THEN posting_sample_at ELSE $19 END
- WHERE id=$1`, o.FeedID, o.AttemptedAt.UTC(), status, errorClass, errorMessage, failures, backoff.Seconds(), nextInterval.Seconds(), next, o.Status == FetchFailed, receipt, o.ETag, o.Status == FetchNotModified, o.LastModified, o.PermanentRedirectURL, summary.Created, len(o.Items), cadence.interval.Seconds(), cadence.latest); err != nil {
+ WHERE id=$1 RETURNING consecutive_failures=1 AND $10`, o.FeedID, o.AttemptedAt.UTC(), status, errorClass, errorMessage, failures, backoff.Seconds(), nextInterval.Seconds(), next, o.Status == FetchFailed, receipt, o.ETag, o.Status == FetchNotModified, o.LastModified, o.PermanentRedirectURL, summary.Created, len(o.Items), cadence.interval.Seconds(), cadence.latest).Scan(&turnedFailing); err != nil {
 		return fmt.Errorf("record feed health: %w", err)
+	}
+	if turnedFailing {
+		if err := s.emitFeedFailing(ctx, tx, o.FeedID); err != nil {
+			return err
+		}
 	}
 	if o.Status != FetchFailed && o.Feed != nil {
 		language := o.Feed.Language

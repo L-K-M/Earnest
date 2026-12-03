@@ -90,18 +90,16 @@ func (s *Service) emitFeedFailing(ctx context.Context, tx pgx.Tx, feedID int64) 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO jobs (kind,payload,unique_key,run_at)
+	_, err = tx.Exec(ctx, `INSERT INTO jobs (kind,payload,run_at)
   SELECT $1, jsonb_build_object(
     'generation',(SELECT generation::text FROM system WHERE singleton),
     'webhook_id',w.id,
     'message_id','msg_'||replace(gen_random_uuid()::text,'-',''),
     'event',$2::text,
-    'body',$3::text),
-    'wh:'||w.id||':'||$4, $6
+    'body',$3::text), $5
   FROM webhooks w WHERE w.active AND $2=ANY(w.events)
-  AND EXISTS(SELECT 1 FROM subscriptions s WHERE s.feed_id=$5 AND s.user_id=w.user_id AND s.deleted_at IS NULL)
-  ON CONFLICT (unique_key) DO NOTHING`,
-		webhookJobKind, string(ev.Type), body, ev.dedupeKey(), feedID, s.now().UTC())
+  AND EXISTS(SELECT 1 FROM subscriptions s WHERE s.feed_id=$4 AND s.user_id=w.user_id AND s.deleted_at IS NULL)`,
+		webhookJobKind, string(ev.Type), body, feedID, s.now().UTC())
 	if err != nil {
 		return fmt.Errorf("enqueue webhook jobs: %w", err)
 	}
