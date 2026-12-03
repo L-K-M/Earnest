@@ -162,6 +162,14 @@ func TestLazySummariesCacheVersionAndProvenance(t *testing.T) {
 	if err != nil || blurb.GeneratedAt.IsZero() || blurb.Model != "generated-test" || blurb.PromptVersion != pipeline.BlurbPromptVersion {
 		t.Fatalf("blurb %+v %v", blurb, err)
 	}
+	// GET /v1/entries/{id} must carry the same current blurb as the list.
+	single, err := f.s.Entry(ctx, f.a, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single.Blurb == nil || *single.Blurb != "Beacon launched." {
+		t.Fatalf("single entry blurb %+v", single)
+	}
 	entries, err := f.s.Entries(ctx, f.a, EntryFilter{View: ViewAll})
 	if err != nil {
 		t.Fatal(err)
