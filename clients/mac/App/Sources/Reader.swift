@@ -58,6 +58,9 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     var header: ArticleHeader?
     var imageOrigin: URL?
     var style = ReaderStyle.default
+    /// Identity of the entry the scheme's page belongs to, so two entries
+    /// with identical rendered content still reload as a new article.
+    var entryID: Int64?
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, url.scheme == "earnest-content", url.host == "article" else {
@@ -95,6 +98,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     /// Incremented to put keyboard focus in the find field.
     @Published var findFocusRequest = 0
 
+    private var findRequest = 0
+
     static let zoomKey = "readerZoom"
     static let zoomSteps: [Double] = [0.75, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2]
 
@@ -114,7 +119,10 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     static var canZoomOut: Bool { zoom > (zoomSteps.first ?? 0.75) + 0.001 }
 
     /// A changed query has not been searched yet.
-    func queryEdited() { findMatched = nil }
+    func queryEdited() {
+        findRequest &+= 1
+        findMatched = nil
+    }
 
     func showFind() {
         findVisible = true
@@ -123,10 +131,20 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
 
     func hideFind() {
         findVisible = false
-        findMatched = nil
+        queryEdited()
         clearFindHighlight()
         // Return focus to the article so the keyboard keeps scrolling it.
         webView?.window?.makeFirstResponder(webView)
+    }
+
+    /// Drop every trace of a previous document's find session: closing an
+    /// article or account must not leave its query, match banner or WebKit
+    /// highlight alive for the next one.
+    func resetFind() {
+        findVisible = false
+        findQuery = ""
+        queryEdited()
+        clearFindHighlight()
     }
 
     /// Two private-use characters in a row, which article text is very
@@ -142,6 +160,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
     }
 
     func find(backwards: Bool = false) {
+        findRequest &+= 1
+        let request = findRequest
         guard let webView, !findQuery.isEmpty else {
             findMatched = nil
             return
@@ -151,7 +171,8 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
         configuration.caseSensitive = false
         configuration.wraps = true
         webView.find(findQuery, configuration: configuration) { [weak self] result in
-            self?.findMatched = result.matchFound
+            guard let self, self.findRequest == request else { return }
+            self.findMatched = result.matchFound
             if !result.matchFound { NSSound.beep() }
         }
     }
@@ -169,6 +190,7 @@ final class ArticleScheme: NSObject, WKURLSchemeHandler {
 
 struct Reader: NSViewRepresentable {
     let html: String
+    var entryID: Int64? = nil
     var header: ArticleHeader? = nil
     var imageOrigin: URL? = nil
     var style: ReaderStyle = .default
@@ -195,8 +217,9 @@ struct Reader: NSViewRepresentable {
         if abs(web.pageZoom - zoom) > 0.001 { web.pageZoom = zoom }
         let scheme = context.coordinator.scheme
         guard scheme.html != html || scheme.header != header || scheme.imageOrigin != imageOrigin
-                || scheme.style != style || web.url == nil else { return }
+                || scheme.style != style || scheme.entryID != entryID || web.url == nil else { return }
         scheme.html = html
+        scheme.entryID = entryID
         scheme.header = header
         scheme.imageOrigin = imageOrigin
         scheme.style = style
@@ -263,7 +286,7 @@ struct Reader: NSViewRepresentable {
     private var article: some View {
         VStack(spacing: 0) {
             if reader.findVisible { findBar; Divider() }
-            Reader(html: window.html, header: header, imageOrigin: window.imageOrigin,
+            Reader(html: window.html, entryID: window.readingEntry?.id, header: header, imageOrigin: window.imageOrigin,
                    style: window.readerStyle, zoom: zoom, controller: reader)
                 .opacity(loading ? 0 : 1)
                 .overlay {

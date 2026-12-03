@@ -126,6 +126,7 @@ import AppKit
     }
 
     let app: AppModel
+    private var openedArticleID: Int64?
     private var tasks: [String: Task<Void, Never>] = [:]
     private var searchChanges: AnyCancellable?
     // Whether this window's candidates came from the cache or the server's
@@ -245,6 +246,8 @@ import AppKit
     func endSession() {
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
+        openedArticleID = nil
+        reader.resetFind()
         search.reset()
         singleKeyShortcuts = true
         readerStyle = .default
@@ -1024,6 +1027,10 @@ import AppKit
     /// Loads the open article; a repeated load is not a new request to read it.
     func open(_ id: Int64?) {
         tasks["open"]?.cancel()
+        if openedArticleID != id {
+            openedArticleID = id
+            reader.resetFind()
+        }
         html = ""
         imageOrigin = nil
         readingEntry = nil
