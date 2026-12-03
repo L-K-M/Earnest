@@ -1,17 +1,17 @@
-dialog.palette {width: min(40rem, calc(100vw - 2rem)); max-width: none; max-height: min(34rem, 78dvh); margin: 12vh auto auto; padding: 0; overflow: hidden}
+dialog.palette {width: min(40rem, calc(100vw - 2rem)); max-width: none; max-height: min(34rem, 78dvh); margin: 12vh auto auto; padding: 0; overflow: hidden; border-radius: var(--r3); border: 1px solid color-mix(in oklab, var(--line) 70%, transparent); box-shadow: 0 24px 70px rgb(20 18 14 / .28), 0 2px 8px rgb(20 18 14 / .12)}
 dialog.palette[open] {display: flex; flex-direction: column}
 .palette-search {display: flex; align-items: center; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line)}
 .palette-search:focus-within {box-shadow: inset 0 -2px 0 var(--brand)}
 .palette-search input {flex: 1; min-width: 0; border: 0; padding: var(--s1) 0; background: transparent; font-size: var(--step-1); outline: none}
 .palette-results {flex: 1; min-height: 0; overflow: auto; margin: 0; padding: var(--s1); list-style: none}
-.palette-results li {display: flex; align-items: center; gap: var(--s3); padding: .5rem var(--s3); border-radius: var(--r2); cursor: pointer}
+.palette-results li {display: flex; align-items: center; gap: var(--s3); margin: 1px; padding: .6rem var(--s3); border-radius: var(--r2); cursor: pointer}
 .palette-results li[aria-selected=true] {background: var(--selected); box-shadow: inset 3px 0 0 var(--brand)}
 .palette-results li[aria-disabled=true] {opacity: .5; cursor: default}
 .palette-title {flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
-.palette-group {font-size: var(--step--2); color: var(--ink-muted)}
+.palette-group {margin-left: auto; font-size: var(--step--2); color: var(--ink-muted)}
 .palette-empty, .palette-error {margin: 0; padding: var(--s4); color: var(--ink-muted)}
 .palette-error {color: var(--danger)}
-.palette-hint {margin: 0; padding: var(--s2) var(--s4); border-top: 1px solid var(--line); font-size: var(--step--2); color: var(--ink-muted)}
+.palette-hint {margin: 0; padding: var(--s3) var(--s4); border-top: 1px solid var(--line); font-size: var(--step--2); color: var(--ink-muted)}
 .palette-hint kbd + kbd {margin-left: 2px}
 .palette-esc {flex: none}
 dialog.shortcuts {width: min(46rem, calc(100vw - 2rem))}
