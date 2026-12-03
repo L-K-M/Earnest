@@ -206,6 +206,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   asked for them with a per-load token, ignores keys typed into a form
   control inside an article, and starts every article unsized instead
   of keeping the previous one's height.
+- Android article rows show when the article was published, falling back to
+  when Earnest first saw it, like the reader and the other clients. Rows of
+  an imported backlog no longer all say "now".
 - The Android app remembers its section and open Settings screen across
   rotation and process death, like the open article already did, so the
   reader no longer reopens on Today after a configuration change.
