@@ -43,7 +43,7 @@ it('preserves feed overrides while replacing account preferences',()=>{
 it('restores the last value when a numeric field is left empty',()=>{
   vi.mocked(request).mockResolvedValue(defaultSettings)
   render(<Settings settings={defaultSettings} onSaved={vi.fn()} />)
-  const decay = screen.getByLabelText('River retention in days') as HTMLInputElement
+  const decay = screen.getByLabelText('Days Today feeds stay in the river') as HTMLInputElement
   fireEvent.change(decay,{target:{value:''}})
   expect(decay.value).toBe('')
   fireEvent.blur(decay)
@@ -61,7 +61,7 @@ it('restores the last value when a numeric field is left empty',()=>{
 it('adopts an external numeric setting change while focused without editing',()=>{
   const onSaved=vi.fn()
   const {rerender}=render(<Settings settings={defaultSettings} onSaved={onSaved}/>)
-  const decay = screen.getByLabelText('River retention in days') as HTMLInputElement
+  const decay = screen.getByLabelText('Days Today feeds stay in the river') as HTMLInputElement
   fireEvent.focus(decay)
   rerender(<Settings settings={{...defaultSettings,today_decay_days:7}} onSaved={onSaved}/>)
   expect(decay.value).toBe('7')
@@ -70,7 +70,7 @@ it('adopts an external numeric setting change while focused without editing',()=
 it('lets a cleared field be replaced with a new number and clamps it on blur',async()=>{
   vi.mocked(request).mockResolvedValue({...defaultSettings,today_decay_days:7,measure:70})
   render(<Settings settings={defaultSettings} onSaved={vi.fn()} />)
-  const decay = screen.getByLabelText('River retention in days') as HTMLInputElement
+  const decay = screen.getByLabelText('Days Today feeds stay in the river') as HTMLInputElement
   fireEvent.change(decay,{target:{value:''}})
   fireEvent.change(decay,{target:{value:'7'}})
   fireEvent.blur(decay)
@@ -88,7 +88,7 @@ it('lets a cleared field be replaced with a new number and clamps it on blur',as
 it('clamps an out-of-range number before saving',async()=>{
   vi.mocked(request).mockResolvedValue({...defaultSettings,today_decay_days:365})
   render(<Settings settings={defaultSettings} onSaved={vi.fn()} />)
-  const decay = screen.getByLabelText('River retention in days') as HTMLInputElement
+  const decay = screen.getByLabelText('Days Today feeds stay in the river') as HTMLInputElement
   fireEvent.change(decay,{target:{value:'500'}})
   fireEvent.blur(decay)
   expect(decay.value).toBe('365')

@@ -5,7 +5,7 @@ import {request} from './request'
 import {Feeds} from './FeedSettings'
 import {
   createSubfolder, defaultReadingSettings, explainHealth, groupByFolder, healthPending, isFirehose,
-  normalizeFeedURLInput, parseCredentialHeaders, renameFolder, settingsBody, summarizeImport, summarizeKeptImport,
+  normalizeFeedURLInput, parseCredentialHeaders, postsPerDay, renameFolder, settingsBody, summarizeImport, summarizeKeptImport,
   type Folder, type KeptImportReport, type OPMLResult, type Subscription,
 } from './feeds'
 
@@ -65,6 +65,14 @@ describe('feed rules', () => {
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'denied_address'})).toContain('refused')
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'mystery'})).toBe('Fetch failed (mystery).')
     expect(explainHealth({...baseHealth, consecutive_failures: 1})).toBe('Fetch failed.')
+  })
+
+  it('counts posts a day in words that agree with the number', () => {
+    expect(postsPerDay(1)).toBe('1 post a day')
+    expect(postsPerDay(1.04)).toBe('1 post a day')
+    expect(postsPerDay(0.5)).toBe('0.5 posts a day')
+    expect(postsPerDay(20)).toBe('20 posts a day')
+    expect(postsPerDay(2.25)).toBe('2.3 posts a day')
   })
 
   it('summarizes an OPML import honestly', () => {

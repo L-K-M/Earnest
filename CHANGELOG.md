@@ -210,6 +210,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the article's height instead of the pane's, so Space, Page Down
   and the arrow keys move through the whole article, also after a click
   inside it.
+- Manage feeds says "about 1 post a day" rather than "1 posts a day", and
+  web Settings and onboarding call the Today decay "Days Today feeds stay in
+  the river" instead of "River retention in days", which read like deleting
+  articles.
 - Titles that a feed escaped twice, such as The Verge's
   "Pomera&#8217;s", now show the character instead of the reference.
   Earnest's identity for items without a GUID or link is unchanged, so

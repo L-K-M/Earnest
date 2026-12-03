@@ -136,7 +136,7 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
         <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'river'} onChange={() => setSettings({...settings, reading_mode: 'river'})} /> A river that ends: resume where you left off; what you skip stays searchable.</label>
         <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'unread_counts'} onChange={() => setSettings({...settings, reading_mode: 'unread_counts'})} /> Unread counts: every feed keeps a count until you clear it.</label>
       </fieldset>
-      {settings.reading_mode === 'river' && <label>River retention in days<input type="number" min={1} max={365} value={settings.today_decay_days} onChange={e => {
+      {settings.reading_mode === 'river' && <label>Days Today feeds stay in the river<input type="number" min={1} max={365} value={settings.today_decay_days} onChange={e => {
         const today_decay_days = e.target.valueAsNumber
         setSettings({...settings, today_decay_days: Number.isFinite(today_decay_days) ? today_decay_days : defaultReadingSettings().today_decay_days})
       }} required /></label>}
