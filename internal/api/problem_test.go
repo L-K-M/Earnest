@@ -108,7 +108,11 @@ func TestCanceledRequestsAreNotLoggedAsErrors(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Fatalf("a canceled request logged at info or above: %s", logs.String())
 	}
-	for _, err := range []error{context.DeadlineExceeded, errors.New("database unreachable")} {
+	for _, err := range []error{
+		context.DeadlineExceeded,
+		errors.New("database unreachable"),
+		errors.Join(context.Canceled, errors.New("budget reconciliation failed")),
+	} {
 		logs.Reset()
 		s.problem(fmt.Errorf("transaction: %w", err))
 		if !strings.Contains(logs.String(), "level=ERROR") {
