@@ -17,15 +17,12 @@ func TestRecordFetchAnnouncesAFeedTurningFailing(t *testing.T) {
 	if _, err := f.s.CreateWebhook(ctx, f.a, WebhookInput{URL: "https://hooks.example.test/", Events: []string{"feed.failing"}}, "failing-hook"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.CreateWebhook(ctx, f.a, WebhookInput{URL: "https://quiet.example.test/", Events: []string{"edition.ready"}}, "quiet-hook"); err != nil {
+		t.Fatal(err)
+	}
 	record := func(outcome FetchOutcome) {
 		t.Helper()
 		if _, err := f.s.RecordFetch(ctx, outcome); err != nil {
-			t.Fatal(err)
-		}
-	}
-	delivered := func() {
-		t.Helper()
-		if _, err := f.db.Pool().Exec(ctx, "DELETE FROM jobs WHERE kind='webhook'"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -35,14 +32,17 @@ func TestRecordFetchAnnouncesAFeedTurningFailing(t *testing.T) {
 	if n := jobCount(t, f); n != 1 {
 		t.Fatalf("the first failure queued %d feed.failing deliveries, want 1", n)
 	}
-	delivered()
 	record(failure)
-	if n := jobCount(t, f); n != 0 {
-		t.Fatalf("a retry within the failing streak queued %d deliveries, want 0", n)
+	if n := jobCount(t, f); n != 1 {
+		t.Fatalf("a retry within the first failing streak queued another delivery: %d total, want 1", n)
 	}
 	record(FetchOutcome{FeedID: f.feed, Status: FetchNotModified})
 	record(failure)
-	if n := jobCount(t, f); n != 1 {
-		t.Fatalf("failing again after a recovery queued %d deliveries, want 1", n)
+	if n := jobCount(t, f); n != 2 {
+		t.Fatalf("failing again after a recovery queued %d feed.failing deliveries, want 2 total", n)
+	}
+	record(failure)
+	if n := jobCount(t, f); n != 2 {
+		t.Fatalf("a retry within the second failing streak queued another delivery: %d total, want 2", n)
 	}
 }
