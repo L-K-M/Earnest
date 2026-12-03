@@ -128,6 +128,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `EARNEST_OUTBOUND_ALLOW_PRIVATE`, such as `hister:8080`. Other HTTP
   destinations still need HTTPS, and an LLM provider with a blocked key
   disables its features instead of stopping the server.
+- Android can take an article out of Later. Later now toggles in the
+  reader bar, and the reader and row menus offer "Remove from Later", with
+  Undo. Before, once the undo notice expired the only way out was Done.
 - Android's Read in feed shows expanded articles in full, without pages,
   returns to about your place in them after folding and rotation, and offers
   Reload article if the renderer stops.
@@ -197,9 +200,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
-- Android can take an article out of Later. Later now toggles in the
-  reader bar, and the reader and row menus offer "Remove from Later", with
-  Undo. Before, once the undo notice expired the only way out was Done.
 - RSS authors written as `staff@example.com (Jane Doe)` or
   `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
