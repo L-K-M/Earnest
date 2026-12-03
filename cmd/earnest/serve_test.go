@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -201,5 +202,41 @@ func TestBuildMux(t *testing.T) {
 		if rec.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("GET %s: no Content-Security-Policy header", tc.path)
 		}
+	}
+	// The native API sits behind the gzip wrapper too.
+	request := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, request)
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+		t.Errorf("GET /v1/me: status %d, Vary %q", rec.Code, rec.Header().Get("Vary"))
+	}
+}
+
+// API JSON is compressed for clients that accept gzip: the OpenAPI document,
+// the native API and Google Reader share the wrapper.
+func TestBuildMuxCompressesJSON(t *testing.T) {
+	mux := buildMux("http://localhost:8080", nil, nil, slog.Default(), metrics.New())
+	request := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, request)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("GET /openapi.json: status %d, encoding %q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	reader, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.NewDecoder(reader).Decode(&document); err != nil || document["openapi"] == nil {
+		t.Fatalf("compressed OpenAPI document did not decode: %v", err)
+	}
+	greaderRequest := httptest.NewRequest(http.MethodGet, "/api/greader/reader/api/0/token", nil)
+	greaderRequest.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, greaderRequest)
+	if !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+		t.Error("Google Reader responses do not vary by Accept-Encoding")
 	}
 }

@@ -44,6 +44,7 @@ Each layer talks only to the layer below it. HTTP handlers, the Google Reader ad
 | `internal/push` | Notification transports behind one interface |
 | `internal/llm` | Provider layer and the internal pipeline |
 | `internal/web` | Serves the embedded web client and the sandboxed content origin |
+| `internal/httpgzip` | Gzip for JSON reads from the native API, OpenAPI and Google Reader; Accept-Encoding parsing shared with the web bundle |
 | `web/` | React client |
 | `clients/mac`, `clients/android` | Native clients |
 | `testdata/vectors` | Language-neutral sync test vectors, run by the server and every client |

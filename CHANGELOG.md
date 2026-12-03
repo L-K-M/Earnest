@@ -222,6 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- JSON reads from the API, the OpenAPI document and Google Reader are
+  gzip-compressed for clients that accept it. Sync pages, article lists and
+  subscription lists shrink about 8 to 30 times.
 - The Android app is redesigned in Material 3 Expressive: collapsing serif
   titles, a Saved destination for Kept, Later and Done, reader actions in
   thumb reach, pull to refresh, grouped Feeds with a pace menu, and rebuilt
