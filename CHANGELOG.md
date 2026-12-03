@@ -181,6 +181,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Mark all as read" and "Mark the rest read" on Today in the web client
   leave muted feeds alone, as the Today list already does. Subscriptions
   in the API now carry `muted`, which the sync feed already reported.
+- In a web list, `j` or the down arrow on the last loaded article loads the
+  next page and moves into it, also from an open article, instead of
+  stopping until you click "More articles".
 - The web article list keeps its place while it is open. When the offline
   worker first takes over the tab, or the tab regains focus, every query
   is read again; the list no longer blanks and restarts from a saved
