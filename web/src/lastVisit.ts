@@ -24,5 +24,11 @@ export function visitWindow(now: Date = new Date()): {since: string; sessionStar
 }
 
 export function recordVisit(now: Date = new Date()): void {
-  try { localStorage.setItem(LAST_VISIT_KEY, now.toISOString()) } catch { /* Storage can be disabled. */ }
+  try {
+    const stored = Date.parse(localStorage.getItem(LAST_VISIT_KEY) ?? '')
+    // A near-future value can be a more recent write from another tab.
+    // A larger clock correction must recover without waiting for it.
+    if (stored >= now.getTime() && stored - now.getTime() <= LAST_VISIT_HEARTBEAT_MS) return
+    localStorage.setItem(LAST_VISIT_KEY, now.toISOString())
+  } catch { /* Storage can be disabled. */ }
 }

@@ -20,6 +20,12 @@ describe('lastVisitSince', () => {
   })
 
   describe('recordVisit', () => {
+    it('keeps a nearby timestamp written by another tab', () => {
+      localStorage.setItem(LAST_VISIT_KEY, '2026-12-01T12:00:01.000Z')
+      recordVisit(now)
+      expect(localStorage.getItem(LAST_VISIT_KEY)).toBe('2026-12-01T12:00:01.000Z')
+    })
+
     it('repairs a future timestamp so the next visit has a usable starting point', () => {
       localStorage.setItem(LAST_VISIT_KEY, '2026-12-01T13:00:00Z')
       recordVisit(new Date('2026-12-01T12:00:00Z'))
