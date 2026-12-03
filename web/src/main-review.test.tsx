@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type {ReactElement,ReactNode} from 'react'
+import {useState, type ReactElement, type ReactNode} from 'react'
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import type {QueryClient} from '@tanstack/react-query'
@@ -8,18 +8,25 @@ import {clearOffline} from './offline/Offline'
 import {defaultSettings} from './Settings'
 import type {Entry} from './reader'
 
-const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn()}))
+const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), initiallyReady: true, ready: (_ready: boolean) => {}}))
 let app: ReactElement<{client: QueryClient}>
 vi.mock('react-dom/client',() => ({createRoot:() => ({render:(node:ReactNode) => {app=node as typeof app}})}))
 vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,request:vi.fn(),setCSRF:vi.fn()}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn()}))
-vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {sync.refresh=refresh;return {state:(entry:Entry) => entry.state,act:sync.act,retry:vi.fn(),status:'Synced',error:''}}}))
+vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {
+  const [ready, setReady] = useState(sync.initiallyReady)
+  sync.refresh = refresh
+  sync.ready = setReady
+  return {state:(entry:Entry) => entry.state,act:sync.act,retry:vi.fn(),ready,status:'Synced',error:''}
+}}))
 vi.mock('./River',() => ({River:() => <main>Today articles</main>}))
 vi.mock('./ArticleReader',() => ({Reader:({entry}:{entry:Entry}) => <article>{entry.title}</article>}))
 
 beforeAll(async () => {await import('./main')})
 beforeEach(() => {
   app.props.client.clear()
+  sync.initiallyReady = true
+  sync.act.mockResolvedValue(undefined)
   localStorage.setItem('earnest.csrf','test-session')
   vi.mocked(clearOffline).mockResolvedValue(undefined)
   vi.mocked(request).mockImplementation(async path => {
@@ -48,6 +55,16 @@ it('consumes only the notification parameter and does not reopen it after signin
   await screen.findByRole('button',{name:'Sign out'})
   expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/notifications/42')).toHaveLength(1)
   expect(screen.queryByText('Notification article')).toBeNull()
+})
+
+it('opens a notification immediately and marks it read after sync restores', async () => {
+  sync.initiallyReady = false
+  history.replaceState(null,'','/?notification=42')
+  render(app)
+  await screen.findByText('Notification article')
+  expect(sync.act).not.toHaveBeenCalled()
+  act(() => sync.ready(true))
+  await waitFor(() => expect(sync.act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:7}),'seen','seen','passive'))
 })
 
 it('does not mark a notification article read when it is already seen',async () => {

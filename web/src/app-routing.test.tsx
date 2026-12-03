@@ -15,7 +15,7 @@ const {act, entries, listMounted, listSeenChoices, seenChoices} = vi.hoisted(() 
 })
 vi.mock('react-dom/client',() => ({createRoot:vi.fn()}))
 vi.mock('./request',async original => ({...await original<typeof import('./request')>(), request:vi.fn(), setCSRF:vi.fn()}))
-vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act,seenChoices,actRange:vi.fn(),retry:vi.fn(),status:'Reading actions synced.',error:''})}))
+vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act,seenChoices,actRange:vi.fn(),retry:vi.fn(),ready:true,status:'Reading actions synced.',error:''})}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn().mockResolvedValue(undefined)}))
 vi.mock('./River',() => ({River: function River({view,actions,onOpen,unreadOnly,onUnreadOnlyChange}: {view: View; actions: ReaderActions; onOpen: (entry: Entry) => void; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void}) {
   useState(() => {listMounted(view); listSeenChoices(actions.seenChoices); return null})

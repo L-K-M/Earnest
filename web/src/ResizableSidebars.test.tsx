@@ -9,7 +9,7 @@ import {resetLocation} from './router'
 import type {Entry, View} from './reader'
 
 vi.mock('./request', async original => ({...await original<typeof import('./request')>(), request: vi.fn(), setCSRF: vi.fn()}))
-vi.mock('./syncBridge', () => ({useReaderSync: () => ({state: (entry: Entry) => entry.state, retry: vi.fn(), status: 'Synced', error: ''})}))
+vi.mock('./syncBridge', () => ({useReaderSync: () => ({state: (entry: Entry) => entry.state, retry: vi.fn(), ready:true,status: 'Synced', error: ''})}))
 vi.mock('./offline/Offline', () => ({OfflineStatus: () => null, useOnline: () => true, clearOffline: vi.fn()}))
 vi.mock('./River', () => ({River: ({view}: {view: View}) => <h2>{view.title} articles</h2>}))
 vi.mock('./FrontPage', () => ({FrontPage: () => <h2>Front page articles</h2>}))
