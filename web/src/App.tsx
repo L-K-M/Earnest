@@ -354,9 +354,17 @@ function Session({onLogout}: {onLogout: () => void}) {
   // sync has restored its outbox. Keep the open until the current reading
   // state is available and give newer deliberate unread choices priority.
   const pendingOpened = useRef(new Map<number, {entry: Entry; revision: number; choice: number}>())
+  const stateAtOpen = (entry: Entry) => {
+    const local = actions.state(entry)
+    const source = entry.state
+    return {
+      seen: source.seen.rev > local.seen.rev ? source.seen : local.seen,
+      shelf: source.shelf.rev > local.shelf.rev ? source.shelf : local.shelf,
+    }
+  }
   const markOpened = (entry: Entry) => {
     if (!alive.current || actions.deleted?.(entry)) return
-    const state = actions.state(entry)
+    const state = stateAtOpen(entry)
     if (state.seen.value !== 'unseen' || state.shelf.value === 'done') return
     if (!sync.ready) {
       pendingOpened.current.set(entry.id, {entry, revision: state.seen.rev, choice: actions.seenChoices?.(entry) ?? 0})
@@ -368,7 +376,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     const pending = [...pendingOpened.current.values()]
     pendingOpened.current.clear()
     for (const {entry, revision, choice} of pending) {
-      if (actions.state(entry).seen.rev === revision && (actions.seenChoices?.(entry) ?? 0) === choice) markOpened(entry)
+      if (stateAtOpen(entry).seen.rev === revision && (actions.seenChoices?.(entry) ?? 0) === choice) markOpened(entry)
     }
   })
   useEffect(() => { if (sync.ready) flushOpened() }, [sync.ready])
@@ -610,11 +618,11 @@ function Session({onLogout}: {onLogout: () => void}) {
     ...(route.name === 'river' ? [
       {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const oldest = paletteEntries[paletteEntries.length - 1]
-        if (oldest) go(viewHref(view, oldest.id))
+        if (oldest) { markOpened(oldest); go(viewHref(view, oldest.id)) }
       }},
       {id:'random-unread', title:'Open a random unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const pick = paletteEntries[Math.floor(Math.random() * paletteEntries.length)]
-        if (pick) go(viewHref(view, pick.id))
+        if (pick) { markOpened(pick); go(viewHref(view, pick.id)) }
       }},
     ] : []),
     {id:'subscribe', title:'Subscribe to a feed', group:'Feeds', run:() => {go('/feeds#subscribe')}},
