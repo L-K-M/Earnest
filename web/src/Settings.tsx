@@ -42,7 +42,6 @@ export function NumberField({value, onChange, min, max, required}: {value: numbe
     setText(String(clamped))
   }
   return <input type="number" value={text} min={min} max={max} required={required}
-    onFocus={() => setEditing(true)}
     onBlur={() => { setEditing(false); commit() }}
     onChange={event => change(event.target.value)} />
 }
