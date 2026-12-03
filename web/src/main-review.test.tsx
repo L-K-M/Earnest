@@ -199,3 +199,16 @@ it('retries cache clearing after sign-out without repeating session revocation',
   await waitFor(() => expect(screen.getByRole('button',{name:'Sign in'})).toBeTruthy())
   expect(vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/session/logout')).toHaveLength(1)
 })
+
+it('keeps the mobile top bar free of an empty heading on a river list',async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({matches: query.includes('1099'), addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  try {
+    history.replaceState(null,'','/articles')
+    render(app)
+    await waitFor(() => expect(document.querySelector('.topbar')).toBeTruthy())
+    expect(document.querySelector('h1.topbar-title')).toBeNull()
+    expect(document.querySelector('.topbar-title')?.tagName).toBe('SPAN')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
