@@ -42,18 +42,13 @@ import java.time.format.DateTimeFormatter
 private const val ASSET_HOST = "appassets.androidplatform.net"
 private const val ASSET_URL = "https://$ASSET_HOST/article/index.html"
 
-/** Published date, falling back to when Earnest first saw the entry. */
-internal fun entryDateLabel(entry: CachedEntry, zone: ZoneId = ZoneId.systemDefault()): String {
-    val instant = entry.publishedAt?.let(::parseInstant)
-        ?: entry.firstSeenAt.takeIf { it.isNotBlank() }?.let(::parseInstant)
-    return instant?.atZone(zone)?.format(DateTimeFormatter.ofPattern("MMM d, yyyy")) ?: ""
-}
+// Use the same date in the reader and list rows, including for legacy entries
+// whose publication timestamp is blank or malformed.
+internal fun entryDisplayDate(entry: CachedEntry): Instant? =
+    entry.publishedAt?.let(::parseInstant) ?: parseInstant(entry.firstSeenAt)
 
-/**
- * The timestamp a list row shows: the publication date, falling back to when
- * Earnest first saw the entry, as [entryDateLabel] does for the reader.
- */
-internal fun entryRowDate(entry: CachedEntry): String = entry.publishedAt?.takeIf { it.isNotBlank() } ?: entry.firstSeenAt
+internal fun entryDateLabel(entry: CachedEntry, zone: ZoneId = ZoneId.systemDefault()): String =
+    entryDisplayDate(entry)?.atZone(zone)?.format(DateTimeFormatter.ofPattern("MMM d, yyyy")) ?: ""
 
 /** The publisher's page, when the entry carries a browsable URL. */
 internal fun originalUrl(entry: CachedEntry): String? =
