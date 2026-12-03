@@ -7,6 +7,7 @@ import {request, RequestError} from './request'
 import {clearOffline} from './offline/Offline'
 import {defaultSettings} from './Settings'
 import type {Entry} from './reader'
+import type {FrontPage} from './front'
 
 const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), state:vi.fn<(entry: Entry) => Entry["state"]>(), initiallyReady: true, setReady: null as null | ((ready: boolean) => void)}))
 let app: ReactElement<{client: QueryClient}>
@@ -22,6 +23,12 @@ vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNulla
 vi.mock('./River',() => ({River:() => <main>Today articles</main>}))
 vi.mock('./ArticleReader',() => ({Reader:({entry}:{entry:Entry}) => <article>{entry.title}</article>}))
 
+const emptyFrontPage: FrontPage = {
+  period: 'daily', revision: 'empty', sections: [],
+  window_start: '2026-12-01T12:00:00Z', window_end: '2026-12-02T12:00:00Z',
+  selected_at: '2026-12-02T12:00:00Z',
+}
+
 beforeAll(async () => {await import('./main')})
 beforeEach(() => {
   app.props.client.clear()
@@ -34,6 +41,7 @@ beforeEach(() => {
     if (path === '/v1/me') return {user_id:1,principal_id:1}
     if (path === '/v1/session/login') return {csrf_token:'new-test-session'}
     if (path === '/v1/settings') return {...defaultSettings,rev:1}
+    if (path === '/v1/front-page?period=daily') return emptyFrontPage
     if (path === '/v1/notifications/42') return {entry_ids:[7]}
     if (path === '/v1/entries/7') return {id:7,title:'Notification article',state:{seen:{value:'unseen',rev:2},shelf:{value:'none'},kept:{value:false}}}
     return []
@@ -69,12 +77,10 @@ it('opens a notification immediately and marks it read after sync restores', asy
 })
 
 it('does not mark a notification article read when it is already seen',async () => {
-  vi.mocked(request).mockImplementation(async path => {
-    if (path === '/v1/me') return {user_id:1,principal_id:1}
-    if (path === '/v1/settings') return {...defaultSettings,rev:1}
-    if (path === '/v1/notifications/42') return {entry_ids:[7]}
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/entries/7') return {id:7,title:'Notification article',state:{seen:{value:'seen'},shelf:{value:'none'},kept:{value:false}}}
-    return []
+    return fallback(path, options)
   })
   history.replaceState(null,'','/?notification=42')
   render(app)
@@ -132,21 +138,22 @@ it('cancels the pending window when the generation rotates', async () => {
 
 it('clears a generation reset error after a successful retry',async () => {
   render(app)
-  await screen.findByRole('button',{name:'Sign out'})
+  await screen.findByRole('heading',{name:'No stories in this window'})
   vi.mocked(clearOffline).mockRejectedValueOnce(new Error('Cache temporarily unavailable'))
   act(() => sync.refresh!('generation'))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent','Cache temporarily unavailable Retry')
+  const failedAttempts = vi.mocked(clearOffline).mock.calls.length
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
-  await screen.findByRole('button',{name:'Sign out'})
-  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(clearOffline).toHaveBeenCalledTimes(failedAttempts + 1)
+  await screen.findByRole('heading',{name:'No stories in this window'})
 })
 
 it('signs out locally when the server already ended the session',async () => {
-  vi.mocked(request).mockImplementation(async path => {
-    if (path === '/v1/me') return {user_id:1,principal_id:1}
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/session/logout') throw new RequestError(401,'Unauthorized')
-    if (path === '/v1/settings') return {...defaultSettings,rev:1}
-    return []
+    return fallback(path, options)
   })
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
@@ -156,11 +163,10 @@ it('signs out locally when the server already ended the session',async () => {
 })
 
 it('stays signed in and says so when the session cannot be ended',async () => {
-  vi.mocked(request).mockImplementation(async path => {
-    if (path === '/v1/me') return {user_id:1,principal_id:1}
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/session/logout') throw new Error('Earnest could not be reached.')
-    if (path === '/v1/settings') return {...defaultSettings,rev:1}
-    return []
+    return fallback(path, options)
   })
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
@@ -171,12 +177,11 @@ it('stays signed in and says so when the session cannot be ended',async () => {
 
 it('does not hijack navigation made while a notification was loading',async () => {
   let resolveNotification: (value: {entry_ids: number[]}) => void = () => {}
-  vi.mocked(request).mockImplementation(async path => {
-    if (path === '/v1/me') return {user_id:1,principal_id:1}
-    if (path === '/v1/settings') return {...defaultSettings,rev:1}
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/notifications/42') return new Promise(resolve => {resolveNotification = resolve})
     if (path === '/v1/entries/7') return {id:7,title:'Notification article'}
-    return []
+    return fallback(path, options)
   })
   history.replaceState(null,'','/?notification=42')
   render(app)
@@ -195,9 +200,10 @@ it('retries cache clearing after sign-out without repeating session revocation',
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
   let revocations = 0
-  vi.mocked(request).mockImplementation(async path => {
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/session/logout' && ++revocations > 1) throw new Error('Session already revoked')
-    return []
+    return fallback(path, options)
   })
   vi.mocked(clearOffline).mockRejectedValueOnce(new Error('Could not clear offline copies'))
   fireEvent.click(screen.getByRole('button',{name:'Sign out'}))

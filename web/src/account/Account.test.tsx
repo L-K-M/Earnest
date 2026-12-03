@@ -307,6 +307,8 @@ it('keeps push edits guarded after a failed save and permits leaving after a suc
   fail = false
   fireEvent.click(screen.getByText('Save push settings'))
   await screen.findByText('Push settings saved.')
+  // The status can render before the async action clears the pending guard.
+  await waitFor(() => expect((screen.getByRole('button',{name:'Save push settings'}) as HTMLButtonElement).disabled).toBe(false))
   confirm.mockClear()
   leave()
   expect(confirm).not.toHaveBeenCalled()
