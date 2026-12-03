@@ -13,11 +13,17 @@ export type ReaderActions = {
   act: (entry: Entry, register: Register, value: Value, kind?: 'explicit' | 'passive') => Promise<void>
 }
 export function viewKey(view: View): string { return `${view.kind}${view.id === undefined ? '' : `:${view.id}`}` }
-// A publisher link is the article's own URL. Some feeds carry none, and every
-// "open original" affordance checks this before offering a destination, so an
-// empty href cannot open a blank tab or reload the reader.
-export function hasOriginalURL(entry: Pick<Entry, 'url'>): boolean {
-  return typeof entry.url === 'string' && entry.url.trim() !== ''
+// Use one validated address for the reader, menus and keyboard actions.
+// Some publishers omit a link or supply an address the browser cannot use.
+export function originalURL(entry: Pick<Entry, 'url'>): string | undefined {
+  const raw = typeof entry.url === 'string' ? entry.url.trim() : ''
+  if (!/^https?:\/\//i.test(raw)) return undefined
+  try {
+    const url = new URL(raw)
+    return url.username || url.password ? undefined : url.href
+  } catch {
+    return undefined
+  }
 }
 export type RangeScope = {kind: 'subscriptions' | 'folder'; ids: number[]}
 

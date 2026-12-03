@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {hasOriginalURL, type Entry, type ReaderActions, type Subscription} from './reader'
+import {originalURL, type Entry, type ReaderActions, type Subscription} from './reader'
 import {readerURL} from './reader'
 import {request} from './request'
 import {Typography, settingsInput, withoutFeedOverride, type ReadingSettings} from './Settings'
@@ -70,7 +70,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   // Some feeds carry no publisher link. Copying or sharing then uses the
   // reader's own address, and the original is not offered at all.
-  const original = hasOriginalURL(entry) ? entry.url : undefined
+  const original = originalURL(entry)
   const shareURL = original ?? window.location.href
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => { title.current?.focus({preventScroll: true}) }, [entry.id])
@@ -143,12 +143,12 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
       <SendActions key={entry.id} entryID={entry.id} onNotify={onNotify} />
       <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title={original ? 'Copy link to the original' : 'Copy link to this article'}><Icon name="link" /><span className="label">Copy link</span></button>
       {canShare && <button type="button" className="tool secondary" onClick={() => {void share()}} title="Share"><Icon name="share" /><span className="label">Share</span></button>}
-      {original && <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
+      {original && <a className="tool secondary" href={original} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
       <button type="button" className="tool secondary" popoverTarget={`${ids}-typography`} title="Typography for this feed"><Icon name="type" /><span className="label">Typography</span></button>
     </div>
     <div className="reader-scroll" ref={scroller}>
       <header className="article-header">
-        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
+        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={original} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>
       </header>
       <Summary entryID={entry.id}/>

@@ -10,7 +10,7 @@ import {ArticleFrame} from './ArticleFrame'
 import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
-import {hasOriginalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -599,13 +599,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     }))
   }
   function showArticleMenu(event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) {
+    const original = originalURL(entry)
     showMenu(event, `${entry.title || 'Untitled'} actions`, tidy([
       ...items,
       SEPARATOR,
       markUpToHere(entry, view, subs, {markRange, confirm: confirmAction, notify}),
-      ...(hasOriginalURL(entry) ? [{id: 'copy-original', label: 'Copy link to the original', icon: 'link' as const, run: async () => {
+      ...(original ? [{id: 'copy-original', label: 'Copy link to the original', icon: 'link' as const, run: async () => {
         if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost.')
-        await navigator.clipboard.writeText(entry.url)
+        await navigator.clipboard.writeText(original)
         notify('Link to the original copied.')
       }}] : []),
     ]))
@@ -622,7 +623,10 @@ function Session({onLogout}: {onLogout: () => void}) {
     articleCommand('later', 'Toggle Later', 's', entry => actions.act(entry,'shelf',actions.state(entry).shelf.value === 'later' ? 'none' : 'later')),
     articleCommand('keep', 'Toggle Keep', 'f', entry => actions.act(entry,'kept',actions.state(entry).kept.value !== true)),
     articleCommand('unread', 'Mark unread', 'u', entry => actions.act(entry,'seen','unseen')),
-    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}, current ? hasOriginalURL(current) : false),
+    articleCommand('original', 'Open original', 'v', entry => {
+      const original = originalURL(entry)
+      if (original) window.open(original, '_blank', 'noopener,noreferrer')
+    }, Boolean(current && originalURL(current))),
     articleCommand('copy-link', 'Copy Earnest link to the article', '', async entry => {
       // The clipboard API exists only in secure contexts (HTTPS or localhost).
       if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost. Copy the address bar instead.')
