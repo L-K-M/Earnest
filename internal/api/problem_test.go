@@ -1,12 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/L-K-M/Earnest/internal/service"
@@ -90,6 +93,30 @@ func TestOrigins(t *testing.T) {
 	} {
 		if got := sameOrigin(tc.provided, tc.base); got != tc.want {
 			t.Errorf("sameOrigin(%q,%q)=%v", tc.provided, tc.base, got)
+		}
+	}
+}
+
+// A client that closes its connection cancels the request context, and the
+// failing operation reports context.Canceled. That is the client leaving,
+// not a server fault: it must not log as an error, which onboarding alone
+// produced three times. A deadline or any other failure still does.
+func TestCanceledRequestsAreNotLoggedAsErrors(t *testing.T) {
+	var logs bytes.Buffer
+	s := &server{logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	s.problem(fmt.Errorf("transaction: %w", context.Canceled))
+	if logs.Len() != 0 {
+		t.Fatalf("a canceled request logged at info or above: %s", logs.String())
+	}
+	for _, err := range []error{
+		context.DeadlineExceeded,
+		errors.New("database unreachable"),
+		errors.Join(context.Canceled, errors.New("budget reconciliation failed")),
+	} {
+		logs.Reset()
+		s.problem(fmt.Errorf("transaction: %w", err))
+		if !strings.Contains(logs.String(), "level=ERROR") {
+			t.Fatalf("%v was not logged as an error: %q", err, logs.String())
 		}
 	}
 }
