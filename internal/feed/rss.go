@@ -95,7 +95,7 @@ func parseRSSItem(n *node, feedLang string, rdf bool, feedLink, feedURL string) 
 		}
 	}
 
-	it.Author = plainTitle(firstNonEmpty(
+	it.Author = rssAuthor(firstNonEmpty(
 		cleanText(childText(n, "creator")),
 		cleanText(childText(n, "author")),
 	))
@@ -240,4 +240,35 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// rssAuthor returns the person an RSS author element names. RSS 2.0 defines
+// <author> as an email address, which publishers write as
+// "staff@example.com (Jane Doe)" or "Jane Doe <jane@example.com>"; a reader
+// shows the person. A bare address, or text that is not one of those two
+// shapes, stays as given. The address is split off before plainTitle, which
+// would otherwise read "<jane@example.com>" as markup.
+func rssAuthor(raw string) string {
+	s := strings.TrimSpace(raw)
+	if open := strings.LastIndex(s, "("); open > 0 && strings.HasSuffix(s, ")") {
+		if address := strings.TrimSpace(s[:open]); isEmailAddress(address) {
+			if name := plainTitle(s[open+1 : len(s)-1]); name != "" {
+				return name
+			}
+			return address
+		}
+	}
+	if open := strings.LastIndex(s, "<"); open > 0 && strings.HasSuffix(s, ">") && isEmailAddress(s[open+1:len(s)-1]) {
+		if name := plainTitle(strings.Trim(strings.TrimSpace(s[:open]), `"'`)); name != "" {
+			return name
+		}
+	}
+	return plainTitle(s)
+}
+
+// isEmailAddress reports whether s has the shape of one mailbox: a single @
+// with text on both sides and no whitespace or brackets.
+func isEmailAddress(s string) bool {
+	at := strings.IndexByte(s, '@')
+	return at > 0 && at < len(s)-1 && strings.Count(s, "@") == 1 && !strings.ContainsAny(s, " \t\r\n<>()\"")
 }

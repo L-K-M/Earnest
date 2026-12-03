@@ -176,6 +176,28 @@ describe('Feeds', () => {
     expect(screen.getByText('Feed One')).toBeTruthy()
   })
 
+  it('filters subscriptions by name and folder', async () => {
+    api({
+      '/v1/subscriptions': [sub(), sub({id: 2, title: 'Broken Feed', folder_id: 3})],
+      '/v1/folders': [folder()],
+      '/v1/mutes': [],
+    })
+    render(<Feeds onChanged={() => {}} />)
+    await screen.findByText('Broken Feed')
+    const input = screen.getByLabelText('Filter subscriptions')
+    fireEvent.change(input, {target: {value: 'broken'}})
+    expect(screen.queryByText('Feed One')).toBeNull()
+    expect(screen.getByText('Broken Feed')).toBeTruthy()
+    fireEvent.change(input, {target: {value: 'tech'}})
+    expect(screen.queryByText('Feed One')).toBeNull()
+    expect(screen.getByText('Broken Feed')).toBeTruthy()
+    fireEvent.change(input, {target: {value: 'nothing'}})
+    expect(screen.getByText(/No subscriptions match/).getAttribute('role')).toBe('status')
+    fireEvent.change(input, {target: {value: ''}})
+    expect(screen.getByText('Feed One')).toBeTruthy()
+    expect(screen.getByText('Broken Feed')).toBeTruthy()
+  })
+
   it('opens the edit details of a failing feed by default', async () => {
     api({
       '/v1/subscriptions': [sub(), sub({id: 2, title: 'Broken Feed', health: {...baseHealth, consecutive_failures: 2, error_class: 'gone'}})],
