@@ -195,6 +195,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- In a web list, `j` or the down arrow on the last loaded article loads the
+  next page and moves into it, also from an open article, instead of
+  stopping until you click "More articles".
 
 ### Changed
 

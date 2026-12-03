@@ -289,6 +289,35 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     if (reading && from !== index) open(target, 'replace')
   }, [entries, onSelect, virtual, reading, open])
 
+  // Moving down from the last loaded article loads the next page first, so
+  // keyboard reading does not stop at the page boundary. The move finishes
+  // once the new rows render; it follows the article, not its index, in case
+  // a refresh adds newer rows above meanwhile. No further page, a failed
+  // load, or a selection that moved elsewhere meanwhile drops it.
+  const continuation = useRef<{after: number; focus: boolean} | null>(null)
+  const {hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage} = list
+  const advancePastEnd = useCallback((index: number, focus: boolean): boolean => {
+    if (index < 0 || index !== entries.length - 1 || !hasNextPage) return false
+    continuation.current = {after: entries[index].id, focus}
+    if (!isFetchingNextPage) void fetchNextPage()
+    return true
+  }, [entries, hasNextPage, isFetchingNextPage, fetchNextPage])
+  useEffect(() => {
+    const pending = continuation.current
+    if (!pending) return
+    if (selected?.id !== pending.after) {
+      continuation.current = null
+      return
+    }
+    const index = entries.findIndex(entry => entry.id === pending.after)
+    if (index >= 0 && index < entries.length - 1) {
+      continuation.current = null
+      move(index + 1, index, pending.focus)
+    } else if (index < 0 || (!isFetchingNextPage && (!hasNextPage || isFetchNextPageError))) {
+      continuation.current = null
+    }
+  }, [entries, selected, move, hasNextPage, isFetchingNextPage, isFetchNextPageError])
+
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
@@ -303,8 +332,9 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       if (!entry && index >= 0) return
       if (event.key === 'j' || event.key === 'k') {
         event.preventDefault()
-        const next = index < 0 ? (event.key === 'j' ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'j' ? 1 : -1)))
         const inList = event.target instanceof Node && Boolean(scroller.current?.contains(event.target))
+        if (event.key === 'j' && advancePastEnd(index, inList)) return
+        const next = index < 0 ? (event.key === 'j' ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'j' ? 1 : -1)))
         move(next, index, inList)
         return
       }
@@ -321,12 +351,16 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions, reading])
+  }, [entries, selected, shortcuts, open, move, actions, reading, advancePastEnd])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.metaKey || event.altKey || !entries.length) return
     const index = entries.findIndex(entry => entry.id === selected?.id)
+    if (event.key === 'ArrowDown' && advancePastEnd(index, true)) {
+      event.preventDefault()
+      return
+    }
     const next = event.key === 'ArrowDown' ? Math.min(entries.length - 1, index + 1)
       : event.key === 'ArrowUp' ? Math.max(0, index < 0 ? 0 : index - 1)
       : event.key === 'Home' ? 0
