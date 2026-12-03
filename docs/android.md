@@ -138,7 +138,7 @@ to the next one scrolls the feed on and loses focus. To read that way, choose
 
 Article rows share consistent gutters and keep their source, time, headline
 and read indicator together. Use the article's overflow menu for Keep, Unkeep,
-Later, Done and Mark unread. The front page emphasizes its lead story and uses
+Later, Remove from Later, Done and Mark unread. The front page emphasizes its lead story and uses
 quieter secondary stories, with a date/window header that scrolls away with
 the stories. See [Android design](android-design.md) for the visual system.
 
@@ -210,7 +210,8 @@ failed refresh leaves a visible warning on the next offline launch.
 
 The reader shows the feed title and the published date (falling back to
 first seen) under the article title. Its bottom bar has Keep, Later, Done and
-Open original; in a short window these move into Reader options, and the
+Open original; Keep and Later toggle, so tapping Later again takes the
+article out of Later; in a short window these move into Reader options, and the
 feed and date share one line under the title.
 Open original opens the URL in the browser.
 Reader options contains Share, Copy link, Open original, Mark unread for a

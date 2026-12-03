@@ -121,4 +121,20 @@ class EntryActionsTest {
         assertFalse(canMarkUnread(stateOf(seen = "unseen", shelf = "none")))
         assertFalse(canMarkUnread(stateOf(seen = "none", shelf = "none")))
     }
+
+    @Test fun theReaderShelfTogglesLater() {
+        val calls = mutableListOf<String>()
+        fun shelf(value: String) = readerShelf(
+            stateOf(seen = "seen", shelf = value),
+            onKeep = { calls += "keep" }, onUnkeep = { calls += "unkeep" },
+            onLater = { calls += "later" }, onUnlater = { calls += "unlater" }, onDone = { calls += "done" },
+        )
+        val inLater = shelf("later")
+        assertEquals("Remove from Later", inLater.laterLabel)
+        inLater.onToggleLater()
+        val notInLater = shelf("none")
+        assertEquals("Later", notInLater.laterLabel)
+        notInLater.onToggleLater()
+        assertEquals(listOf("unlater", "later"), calls)
+    }
 }

@@ -1895,6 +1895,11 @@ class AppViewModel internal constructor(
         act(entryId, EntryActionName.LATER, SyncEngine.REGISTER_SHELF, JsonPrimitive(SyncEngine.VALUE_LATER), onSaved)
     }
 
+    /** Takes the entry out of Later without moving it to Done. */
+    internal fun unlater(entryId: Long, onSaved: (ReversibleAction) -> Unit = {}) {
+        act(entryId, EntryActionName.UNLATER, SyncEngine.REGISTER_SHELF, JsonPrimitive(SyncEngine.VALUE_NONE), onSaved)
+    }
+
     internal fun done(entryId: Long, onSaved: (ReversibleAction) -> Unit = {}) {
         act(entryId, EntryActionName.DONE, SyncEngine.REGISTER_SHELF, JsonPrimitive(SyncEngine.VALUE_DONE), onSaved)
     }

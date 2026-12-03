@@ -276,6 +276,25 @@ class AppViewModelTest {
         assertEquals(kotlinx.serialization.json.JsonPrimitive(false), SessionCache(app, identity).withEngine { it.state(1, 2) }.kept.value)
     }
 
+    /** Later is a toggle, as on the web and the Mac: an article can leave Later without Done. */
+    @Test fun removeFromLaterClearsTheShelfAndUndoRestoresIt() = runBlocking(Dispatchers.IO) {
+        val model = model()
+        model.loadEntry(2)
+        val shelved = java.util.concurrent.atomic.AtomicReference<ReversibleAction>()
+        model.later(2) { shelved.set(it) }
+        withTimeout(15000) { while (shelved.get() == null) delay(10) }
+        val removed = java.util.concurrent.atomic.AtomicReference<ReversibleAction>()
+        model.unlater(2) { removed.set(it) }
+        withTimeout(15000) { while (removed.get() == null) delay(10) }
+        assertEquals("Removed from Later", removed.get().message)
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(SyncEngine.VALUE_NONE), SessionCache(app, identity).withEngine { it.state(1, 2) }.shelf.value)
+
+        val undone = java.util.concurrent.atomic.AtomicInteger()
+        model.undo(removed.get(), onSaved = { undone.incrementAndGet() })
+        withTimeout(15000) { while (undone.get() == 0) delay(10) }
+        assertEquals(kotlinx.serialization.json.JsonPrimitive(SyncEngine.VALUE_LATER), SessionCache(app, identity).withEngine { it.state(1, 2) }.shelf.value)
+    }
+
     @Test fun undoLeavesAnActionAnotherWriteChanged() = runBlocking(Dispatchers.IO) {
         val model = model()
         model.loadEntry(2)
