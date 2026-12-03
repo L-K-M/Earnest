@@ -14,7 +14,7 @@ const {act, actRange, entries} = vi.hoisted(() => ({
 }))
 vi.mock('react-dom/client', () => ({createRoot: vi.fn()}))
 vi.mock('./request', async original => ({...await original<typeof import('./request')>(), request: vi.fn(), setCSRF: vi.fn()}))
-vi.mock('./syncBridge', () => ({useReaderSync: () => ({state: (value: Entry) => value.state, act, actRange, newestSeq: () => 120, retry: vi.fn(), status: 'Reading actions synced.', error: ''})}))
+vi.mock('./syncBridge', () => ({useReaderSync: () => ({state: (value: Entry) => value.state, act, actRange, newestSeq: () => 120, retry: vi.fn(), ready:true,status: 'Reading actions synced.', error: ''})}))
 vi.mock('./offline/Offline', () => ({OfflineStatus: () => null, useOnline: () => true, registerOffline: vi.fn().mockResolvedValue(undefined), clearOffline: vi.fn().mockResolvedValue(undefined)}))
 vi.mock('./River', () => ({River: ({view, onOpen, onMenu}: {view: View; onOpen: (entry: Entry) => void; onMenu?: (event: ReactMouseEvent<HTMLElement>, entry: Entry, items: []) => void}) => <section><h2>{view.title} list</h2>{entries.map(entry => <button key={entry.id} onClick={() => onOpen(entry as Entry)} onContextMenu={event => onMenu?.(event, entry as Entry, [])}>Open {entry.title}</button>)}</section>}))
 vi.mock('./FrontPage', () => ({FrontPage: () => <section><h2>Front page list</h2></section>}))

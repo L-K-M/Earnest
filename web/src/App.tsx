@@ -203,32 +203,6 @@ function Session({onLogout}: {onLogout: () => void}) {
   }
   const online = useOnline()
 
-  const notificationOpened = useRef(false)
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('notification')
-    if (!identity || !id || notificationOpened.current) return
-    notificationOpened.current = true
-    const url = new URL(window.location.href)
-    url.searchParams.delete('notification')
-    history.replaceState(history.state, '', url)
-    const rest = `${url.search}${url.hash}`
-    // If the reader navigates while these requests are in flight, the late
-    // response must not replace the history entry they are now on.
-    const landed = currentHref()
-    let active = true
-    if (!/^[1-9]\d*$/.test(id)) return
-    void request<components['schemas']['Notification']>(`/v1/notifications/${id}`).then(async notification => {
-      if (!active || currentHref() !== landed) return
-      const entryID = notification.entry_ids?.[0]
-      if (!entryID) { go(`/notifications/${id}${rest}`, {replace: true}); return }
-      const entry = await request<Entry>(`/v1/entries/${entryID}`)
-      if (!active || currentHref() !== landed) return
-      remember(entry); setSelected(entry)
-      go(`${frontHref('daily', entry.id)}${rest}`, {replace: true})
-    }).catch(e => {if (active && currentHref() === landed) {setError(e instanceof Error ? e.message : 'Could not open notification.'); go(`/notifications${rest}`, {replace: true})}})
-    return () => {active = false}
-  }, [identity, go, remember])
-
   const signedIn = identity !== null
   useEffect(() => {
     if (!signedIn || !('serviceWorker' in navigator)) return
@@ -394,6 +368,65 @@ function Session({onLogout}: {onLogout: () => void}) {
     },
   }
 
+  // An explicit open from outside River can reach the reader before local
+  // sync has restored its outbox. Keep the open until the current reading
+  // state is available and give newer deliberate unread choices priority.
+  const pendingOpened = useRef(new Map<number, {entry: Entry; revision: number; choice: number}>())
+  const stateAtOpen = (entry: Entry) => {
+    const local = actions.state(entry)
+    const source = entry.state
+    return {
+      seen: source.seen.rev > local.seen.rev ? source.seen : local.seen,
+      shelf: source.shelf.rev > local.shelf.rev ? source.shelf : local.shelf,
+    }
+  }
+  const markOpened = (entry: Entry) => {
+    if (!alive.current || actions.deleted?.(entry)) return
+    const state = stateAtOpen(entry)
+    if (state.seen.value !== 'unseen' || state.shelf.value === 'done') return
+    if (!sync.ready) {
+      pendingOpened.current.set(entry.id, {entry, revision: state.seen.rev, choice: actions.seenChoices?.(entry) ?? 0})
+      return
+    }
+    void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
+  }
+  const flushOpened = useEffectEvent(() => {
+    const pending = [...pendingOpened.current.values()]
+    pendingOpened.current.clear()
+    for (const {entry, revision, choice} of pending) {
+      if (stateAtOpen(entry).seen.rev === revision && (actions.seenChoices?.(entry) ?? 0) === choice) markOpened(entry)
+    }
+  })
+  useEffect(() => { if (sync.ready) flushOpened() }, [sync.ready])
+
+  const notificationOpened = useRef(false)
+  const markNotificationOpened = useEffectEvent(markOpened)
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('notification')
+    if (!identity || !id || notificationOpened.current) return
+    notificationOpened.current = true
+    const url = new URL(window.location.href)
+    url.searchParams.delete('notification')
+    history.replaceState(history.state, '', url)
+    const rest = `${url.search}${url.hash}`
+    // If the reader navigates while these requests are in flight, the late
+    // response must not replace the history entry they are now on.
+    const landed = currentHref()
+    let active = true
+    if (!/^[1-9]\d*$/.test(id)) return
+    void request<components['schemas']['Notification']>(`/v1/notifications/${id}`).then(async notification => {
+      if (!active || currentHref() !== landed) return
+      const entryID = notification.entry_ids?.[0]
+      if (!entryID) { go(`/notifications/${id}${rest}`, {replace: true}); return }
+      const entry = await request<Entry>(`/v1/entries/${entryID}`)
+      if (!active || currentHref() !== landed) return
+      markNotificationOpened(entry)
+      remember(entry); setSelected(entry)
+      go(`${frontHref('daily', entry.id)}${rest}`, {replace: true})
+    }).catch(e => {if (active && currentHref() === landed) {setError(e instanceof Error ? e.message : 'Could not open notification.'); go(`/notifications${rest}`, {replace: true})}})
+    return () => {active = false}
+  }, [identity, go, remember])
+
   const openArticle = useCallback((entry: Entry, options: {view?: ViewRef | FrontTarget; mode?: OpenMode} = {}) => {
     if (!alive.current) return
     remember(entry)
@@ -414,18 +447,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     if (routeRef.current.name !== 'front' || routeRef.current.entry === undefined) {
       frontScroll.current = document.querySelector('.front')?.scrollTop ?? 0
     }
-    const state = actions.state(entry)
-    if (!actions.deleted?.(entry) && state.seen.value === 'unseen' && state.shelf.value !== 'done') {
-      void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
-    }
+    markOpened(entry)
     const period: FrontPeriod = routeRef.current.name === 'front' ? routeRef.current.period : 'daily'
     openArticle(entry, {view: {kind: 'front', period}, mode: mode ?? (routeRef.current.name === 'front' && routeRef.current.entry !== undefined ? 'replace' : 'push')})
   }
-  const openElsewhere = useCallback((entry: Entry) => {
-    const now = routeRef.current
-    const target = now.name === 'river' ? now.view : now.name === 'front' ? {kind: 'front' as const, period: now.period} : DAILY
-    return openArticle(entry, {view: target, mode: 'push'})
-  }, [openArticle])
+  const openElsewhere = (entry: Entry) => {
+    markOpened(entry)
+    openArticle(entry, {mode: 'push'})
+  }
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {
     if (!alive.current) return
@@ -607,11 +636,11 @@ function Session({onLogout}: {onLogout: () => void}) {
     ...(route.name === 'river' ? [
       {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const oldest = paletteEntries[paletteEntries.length - 1]
-        if (oldest) go(viewHref(view, oldest.id))
+        if (oldest) { markOpened(oldest); go(viewHref(view, oldest.id)) }
       }},
       {id:'random-unread', title:'Open a random unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const pick = paletteEntries[Math.floor(Math.random() * paletteEntries.length)]
-        if (pick) go(viewHref(view, pick.id))
+        if (pick) { markOpened(pick); go(viewHref(view, pick.id)) }
       }},
     ] : []),
     {id:'subscribe', title:'Subscribe to a feed', group:'Feeds', run:() => {go('/feeds#subscribe')}},
@@ -688,7 +717,7 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => openArticle(entry, {mode: 'push'})} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }

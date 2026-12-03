@@ -10,7 +10,7 @@ import type {Entry,View} from './reader'
 const {entry,late} = vi.hoisted(() => ({late:{open:null as null | ((entry: Entry) => void)},entry:{id:4,title:'A private article',author:'A private author',url:'https://private.test/article',subscription_id:8,feed_id:42,state:{shelf:{value:'none'},kept:{value:false},seen:{value:'unseen'}}}}))
 vi.mock('react-dom/client',() => ({createRoot:vi.fn()}))
 vi.mock('./request',() => ({request:vi.fn(),setCSRF:vi.fn()}))
-vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act:vi.fn(),retry:vi.fn(),status:'Synced',error:''})}))
+vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act:vi.fn(),retry:vi.fn(),ready:true,status:'Synced',error:''})}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn().mockResolvedValue(undefined)}))
 vi.mock('./River',() => ({River:({view,onOpen}: {view: View;onOpen:(entry: Entry)=>void}) => <main><h2>{view.title} articles</h2><button onClick={() => onOpen(entry as Entry)}>Open private article</button></main>}))
 vi.mock('./FrontPage',() => ({FrontPage:() => <main><h2>Front page articles</h2></main>}))
