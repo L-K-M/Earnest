@@ -216,8 +216,11 @@ func (s *Service) loadFrontPageBundle(ctx context.Context, a Actor, groups []*fr
 	}
 	representatives := make([]int64, 0, len(groups))
 	for _, g := range groups {
-		if len(g.members) > 0 {
-			representatives = append(representatives, g.members[0].EntryID)
+		for _, member := range g.members {
+			if _, visible := bundle.entries[member.EntryID]; visible {
+				representatives = append(representatives, member.EntryID)
+				break
+			}
 		}
 	}
 	sources, err := s.store.SummaryContentMap(ctx, a.UserID, representatives)
