@@ -10,16 +10,28 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Service) frontPageImageURL(ctx context.Context, id int64) (string, error) {
-	var etag string
-	err := s.store.Pool().QueryRow(ctx, `SELECT feature_etag FROM entry_images WHERE entry_id=$1 AND feature_body IS NOT NULL`, id).Scan(&etag)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+// frontPageImageURLs reads the stored feature image for every entry in one
+// query. The front page shows one representative per story; asking a story at
+// a time cost a query per story on every refresh.
+func (s *Service) frontPageImageURLs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := map[int64]string{}
+	if len(ids) == 0 {
+		return out, nil
 	}
+	rows, err := s.store.Pool().Query(ctx, `SELECT entry_id,feature_etag FROM entry_images WHERE entry_id = ANY($1) AND feature_body IS NOT NULL`, ids)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return fmt.Sprintf("/v1/entries/%d/image?v=%s", id, url.QueryEscape(etag)), nil
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var etag string
+		if err := rows.Scan(&id, &etag); err != nil {
+			return nil, err
+		}
+		out[id] = fmt.Sprintf("/v1/entries/%d/image?v=%s", id, url.QueryEscape(etag))
+	}
+	return out, rows.Err()
 }
 
 // EntryImage authorizes exactly as the existing thumbnail endpoint does.

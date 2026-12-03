@@ -28,6 +28,11 @@ const (
 	sessionAbsolute         = 30 * 24 * time.Hour
 	rememberedSessionIdle   = 30 * 24 * time.Hour
 	rememberedSessionMaxAge = 90 * 24 * time.Hour
+	// sessionWriteWindow is how recently the idle expiry must have been
+	// extended for the next request to skip the write. A session used after a
+	// longer gap still extends, so sliding expiry is preserved; a burst of
+	// reads costs one SELECT each instead of an UPDATE.
+	sessionWriteWindow = time.Minute
 )
 
 // Queries pick each session row's limits from its remembered flag. The
@@ -41,12 +46,21 @@ func sessionLimitSQL(standard, remembered time.Duration) string {
 	return fmt.Sprintf("(CASE WHEN s.remembered THEN interval '%d seconds' ELSE interval '%d seconds' END)", int64(remembered/time.Second), int64(standard/time.Second))
 }
 
-// limits returns the idle and absolute lifetimes of a new session.
-func (p SessionPersistence) limits() (idle, absolute time.Duration) {
-	if p == SessionRemembered {
+// sessionLimits returns the idle and absolute lifetimes for a session's
+// remembered flag. The values must exactly match the intervals embedded in
+// sessionIdleSQL and sessionAbsoluteSQL, because ResolveSession's throttle
+// compares against the Go values while the database enforces the SQL ones;
+// any drift silently breaks the throttle or the sliding expiry.
+func sessionLimits(remembered bool) (idle, absolute time.Duration) {
+	if remembered {
 		return rememberedSessionIdle, rememberedSessionMaxAge
 	}
 	return sessionIdle, sessionAbsolute
+}
+
+// limits returns the idle and absolute lifetimes of a new session.
+func (p SessionPersistence) limits() (idle, absolute time.Duration) {
+	return sessionLimits(p == SessionRemembered)
 }
 
 // SessionCredentials contains the cookie and its associated CSRF secret.
@@ -91,21 +105,51 @@ func (a *Auth) CreateSession(ctx context.Context, actor Actor, persistence Sessi
 	return SessionCredentials{ID: id, CSRF: base64.RawURLEncoding.EncodeToString(csrf), ExpiresAt: expires, AbsoluteExpiresAt: now.Add(absolute)}, nil
 }
 
-// ResolveSession authenticates and refreshes the idle expiry up to the absolute limit.
+// ResolveSession authenticates the session and refreshes the idle expiry up to
+// the absolute limit. The refresh is throttled: a request that arrives within
+// sessionWriteWindow of the last extension only reads, which keeps a burst of
+// reads from rewriting the row. A request after a longer gap still extends, so
+// the sliding idle expiry is unchanged.
 func (a *Auth) ResolveSession(ctx context.Context, id string) (Actor, error) {
 	now := a.now()
 	var actor Actor
-	err := a.db.Pool().QueryRow(ctx, "UPDATE sessions s SET expires_at=LEAST($2::timestamptz + "+sessionIdleSQL+",s.created_at + "+sessionAbsoluteSQL+") FROM principals p WHERE s.id_hash=$1 AND s.principal_id=p.id AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2 RETURNING p.user_id,p.id", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID)
+	var createdAt, expiresAt time.Time
+	var remembered bool
+	err := a.db.Pool().QueryRow(ctx, "SELECT p.user_id,p.id,s.created_at,s.expires_at,s.remembered FROM sessions s JOIN principals p ON s.principal_id=p.id WHERE s.id_hash=$1 AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID, &createdAt, &expiresAt, &remembered)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Actor{}, ErrUnauthorized
 	}
 	if err != nil {
 		return Actor{}, fmt.Errorf("resolve session: %w", err)
 	}
+	idle, absolute := sessionLimits(remembered)
+	// A session already at its absolute limit cannot be extended again, and a
+	// session extended within the write window is still fresh. Otherwise the
+	// expiry is refreshed, which also re-checks both limits.
+	lastExtended := expiresAt.Add(-idle)
+	if !expiresAt.Before(createdAt.Add(absolute)) || lastExtended.After(now.Add(-sessionWriteWindow)) {
+		return humanSession(actor), nil
+	}
+	err = a.db.Pool().QueryRow(ctx, "UPDATE sessions s SET expires_at=LEAST($2::timestamptz + "+sessionIdleSQL+",s.created_at + "+sessionAbsoluteSQL+") FROM principals p WHERE s.id_hash=$1 AND s.principal_id=p.id AND p.kind='human' AND s.expires_at>$2 AND s.created_at + "+sessionAbsoluteSQL+">$2 RETURNING p.user_id,p.id", hashSecret(id), now).Scan(&actor.UserID, &actor.PrincipalID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Actor{}, ErrUnauthorized
+	}
+	if err != nil {
+		return Actor{}, fmt.Errorf("resolve session: %w", err)
+	}
+	// The SELECT/UPDATE pair is intentionally not transactional; the UPDATE
+	// re-checks every validity predicate so a session expiring or being
+	// removed between the two statements still fails closed. Concurrent
+	// resolves just past the window may duplicate the write, and the
+	// extension path costs two round trips where the old code cost one.
+	return humanSession(actor), nil
+}
+
+func humanSession(actor Actor) Actor {
 	actor.Kind = PrincipalHuman
 	actor.Via = CredentialSession
 	actor.Scopes = append([]Scope(nil), HumanScopes...)
-	return actor, nil
+	return actor
 }
 
 // VerifyCSRF checks the session-bound CSRF token without extending the session.
