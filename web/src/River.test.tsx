@@ -325,7 +325,7 @@ describe('river interactions', () => {
     expect(onOpen).not.toHaveBeenCalled()
     expect(open).not.toHaveBeenCalled()
   })
-  it.each([
+  it.each<[string, Entry]>([
     ['j', entries[0]],
     ['k', entries[entries.length - 1]],
   ])('starts %s navigation from the correct end when nothing is selected', async (key, expected) => {
@@ -336,7 +336,7 @@ describe('river interactions', () => {
   })
   it('ignores j and k on an empty river', async () => {
     const {onSelect}=mount(true,'disabled',null,[])
-    await screen.findByText(/Nothing new/)
+    await screen.findByRole('region', {name: 'Session end'})
     fireEvent.keyDown(document.body,{key:'j'})
     fireEvent.keyDown(document.body,{key:'k'})
     expect(onSelect).not.toHaveBeenCalled()
