@@ -34,15 +34,11 @@ import EarnestKit
     }
 
     func testBackgroundCoverageWaitsForExplicitRefresh() async throws {
-        let session = ContentHTTP.install([
-            .init(path: "/v1/front-page", body: response("daily", "first")),
-            .init(path: "/v1/front-page", body: response("daily", "new")),
+        let (model, window, session) = try makeModel([
+            .init(path: "/v1/front-page", body: pageJSON(period: "daily", revision: "first")),
+            .init(path: "/v1/front-page", body: pageJSON(period: "daily", revision: "new")),
         ])
-        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
-        let model = AppModel(api: api, engine: SyncEngine(store: MemorySyncStore()), principalID: 7)
-        model.loggedIn = true
         defer { model.signOut(); session.invalidateAndCancel() }
-        let window = WindowModel(app: model)
         await window.refreshFrontPage()
         await window.refreshFrontPage()
         XCTAssertEqual(window.frontPage?.revision, "first")
@@ -51,6 +47,23 @@ import EarnestKit
         XCTAssertEqual(window.frontPage?.revision, "new")
         XCTAssertNil(window.frontPageAvailable)
         XCTAssertEqual(model.pendingOps, 0)
+        ContentHTTP.assertFinished()
+    }
+
+    /// On first run the page loads before the first fetches land. An empty
+    /// page has no order to protect, so newer coverage replaces it at once.
+    func testBackgroundCoverageReplacesAnEmptyPage() async throws {
+        let (model, window, session) = try makeModel([
+            .init(path: "/v1/front-page", body: response("daily", "empty")),
+            .init(path: "/v1/front-page", body: pageJSON(period: "daily", revision: "first-coverage")),
+        ])
+        defer { model.signOut(); session.invalidateAndCancel() }
+        await window.refreshFrontPage()
+        XCTAssertEqual(window.frontPage?.revision, "empty")
+        await window.refreshFrontPage()
+        XCTAssertEqual(window.frontPage?.revision, "first-coverage")
+        XCTAssertNil(window.frontPageAvailable)
+        XCTAssertFalse(window.frontPage?.sections.flatMap(\.stories).isEmpty ?? true)
         ContentHTTP.assertFinished()
     }
 

@@ -236,6 +236,19 @@ describe('front page opening and refresh', () => {
     expect(screen.queryByText('Old coverage')).toBeNull()
   })
 
+  // On first run the page loads before the first fetches land. An empty page
+  // has no order to protect, so newer coverage replaces it without a click.
+  it('shows new coverage at once while the visit shows no stories', async () => {
+    current = page('rev-1', [])
+    const {client} = mount()
+    await screen.findByText('No stories in this window')
+    current = page('rev-2', [story('entry:16', 'First coverage')])
+    await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
+    await screen.findByText('First coverage')
+    expect(screen.queryByText('New coverage available')).toBeNull()
+    expect(screen.queryByText('No stories in this window')).toBeNull()
+  })
+
   it('uses the persisted page per account and period with its updated time', async () => {
     const cached = page('rev-cached', [story('entry:15', 'Cached story')])
     localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: cached, updated_at: '2026-11-12T08:00:00Z'}))
