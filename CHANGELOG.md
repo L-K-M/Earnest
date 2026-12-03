@@ -104,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Mac front page's feature image fills its frame instead of letterboxing
+  inside it, matching the web client's newspaper crop.
 - The Android home-screen widget renders instead of saying it can't show
   content.
 - Android article text follows the system font size, Back closes the drawer
