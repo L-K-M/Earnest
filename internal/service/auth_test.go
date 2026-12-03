@@ -287,3 +287,88 @@ func TestRememberedSessionLimits(t *testing.T) {
 		t.Fatalf("idle remembered session: %v", err)
 	}
 }
+
+func TestResolveSessionWriteThrottle(t *testing.T) {
+	db := storetest.NewTemplate(t).New(t)
+	ctx := context.Background()
+	start := time.Now().UTC()
+	now := start
+	a := NewAuth(db, func() time.Time { return now }, nil)
+	actor, err := a.CreateUser(ctx, "web", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.CreateSession(ctx, actor, SessionStandard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := func() time.Time {
+		var expires time.Time
+		if err := db.Pool().QueryRow(ctx, "SELECT expires_at FROM sessions WHERE id_hash=$1", hashSecret(session.ID)).Scan(&expires); err != nil {
+			t.Fatal(err)
+		}
+		return expires
+	}
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := expiresAt()
+	// Postgres stores microseconds; the in-memory session value has
+	// nanoseconds, so compare with a sub-microsecond tolerance.
+	if diff := first.Sub(session.ExpiresAt); diff.Abs() > time.Microsecond {
+		t.Fatalf("first resolve changed expiry: %v -> %v", session.ExpiresAt, first)
+	}
+	now = now.Add(sessionWriteWindow / 2)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := expiresAt(); !got.Equal(first) {
+		t.Fatalf("throttled resolve changed expiry: %v -> %v", first, got)
+	}
+	now = now.Add(2 * sessionWriteWindow)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := expiresAt(), now.Add(sessionIdle); got.Sub(want).Abs() > time.Microsecond {
+		t.Fatalf("extension = %v, want %v", got, want)
+	}
+}
+
+func TestResolveSessionWriteThrottleRemembered(t *testing.T) {
+	db := storetest.NewTemplate(t).New(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	a := NewAuth(db, func() time.Time { return now }, nil)
+	actor, err := a.CreateUser(ctx, "web", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.CreateSession(ctx, actor, SessionRemembered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A resolve inside the write window must not rewrite a remembered session.
+	now = now.Add(sessionWriteWindow / 2)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	var mid time.Time
+	if err := db.Pool().QueryRow(ctx, "SELECT expires_at FROM sessions WHERE id_hash=$1", hashSecret(session.ID)).Scan(&mid); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := mid, session.ExpiresAt; got.Sub(want).Abs() > time.Microsecond {
+		t.Fatalf("in-window resolve rewrote remembered expiry: %v -> %v", want, got)
+	}
+	// Past the window the session extends by the remembered idle.
+	now = now.Add(2 * sessionWriteWindow)
+	if _, err := a.ResolveSession(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+	var expires time.Time
+	if err := db.Pool().QueryRow(ctx, "SELECT expires_at FROM sessions WHERE id_hash=$1", hashSecret(session.ID)).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := expires, now.Add(rememberedSessionIdle); got.Sub(want).Abs() > time.Microsecond {
+		t.Fatalf("remembered extension = %v, want %v", got, want)
+	}
+}

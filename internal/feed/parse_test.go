@@ -677,3 +677,34 @@ func TestParseAtomXHTMLEntities(t *testing.T) {
 		t.Errorf("text-only content = %q, want %q", got, want)
 	}
 }
+
+// RSS 2.0 defines <author> as an email address, so publishers write the
+// person as "staff@example.com (Jane Doe)" or "Jane Doe <jane@example.com>".
+// Readers show the person, not the mailbox.
+func TestParseRSSAuthorNames(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ element, raw, want string }{
+		{"author", "staff@engadget.com (Lawrence Bonk)", "Lawrence Bonk"},
+		{"author", "noreply@blogger.com (Renée)", "Renée"},
+		{"author", "  jane@example.com   ( Jane Doe )  ", "Jane Doe"},
+		{"author", "Jane Doe &lt;jane@example.com&gt;", "Jane Doe"},
+		{"author", "&quot;Jane Doe&quot; &lt;jane@example.com&gt;", "Jane Doe"},
+		{"author", "editor@example.com", "editor@example.com"},
+		{"author", "jane@example.com ()", "jane@example.com"},
+		{"author", "Jane (Jay) Doe", "Jane (Jay) Doe"},
+		{"author", "Prince", "Prince"},
+		{"dc:creator", "staff@example.com (Jane Doe)", "Jane Doe"},
+		{"dc:creator", "Ada Lovelace", "Ada Lovelace"},
+	}
+	for _, tt := range tests {
+		doc := `<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Feed</title>` +
+			`<item><title>Post</title><link>https://example.com/post</link><` + tt.element + `>` + tt.raw + `</` + tt.element + `></item></channel></rss>`
+		parsed, err := Parse([]byte(doc), ParseOptions{})
+		if err != nil {
+			t.Fatalf("%s %q: %v", tt.element, tt.raw, err)
+		}
+		if got := parsed.Items[0].Author; got != tt.want {
+			t.Errorf("%s %q: author = %q, want %q", tt.element, tt.raw, got, tt.want)
+		}
+	}
+}
