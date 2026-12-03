@@ -15,6 +15,37 @@ export function settingsInput(settings: ReadingSettings, opID: string = crypto.r
   return {reading_mode:settings.reading_mode,show_only_unread:settings.show_only_unread,today_decay_days:settings.today_decay_days,single_key_shortcuts:settings.single_key_shortcuts,theme:settings.theme,measure:settings.measure,font:settings.font,feed_overrides:settings.feed_overrides,op_id:opID}
 }
 
+// The bounded numeric fields keep their text while editing so a value can be
+// cleared and replaced. The draft only ever receives a finite number, and
+// blur restores the last committed text when the field is left empty.
+export function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function NumberField({value, onChange, min, max, required}: {value: number; onChange: (value: number) => void; min: number; max: number; required?: boolean}) {
+  const [text, setText] = useState(() => String(value))
+  const [editing, setEditing] = useState(false)
+  // Adopt a value saved elsewhere unless this field is mid-edit.
+  if (!editing && text !== String(value)) setText(String(value))
+  function change(next: string) {
+    // Typing is editing even if focus was not observed (tests, autofill).
+    setEditing(true)
+    setText(next)
+    const parsed = Number(next)
+    if (next !== '' && Number.isFinite(parsed)) onChange(parsed)
+  }
+  function commit() {
+    const parsed = Number(text)
+    if (text === '' || !Number.isFinite(parsed)) { setText(String(value)); return }
+    const clamped = clampNumber(parsed, min, max)
+    onChange(clamped)
+    setText(String(clamped))
+  }
+  return <input type="number" value={text} min={min} max={max} required={required}
+    onBlur={() => { setEditing(false); commit() }}
+    onChange={event => change(event.target.value)} />
+}
+
 // withoutFeedOverride returns settings with one feed's typography override
 // removed, so the feed inherits the account-wide typography again. It returns
 // the input unchanged when the feed has no override.
@@ -43,7 +74,11 @@ export function Settings({settings, onSaved}: {settings: ReadingSettings; onSave
   async function save(event: React.FormEvent) {
     event.preventDefault()
     setSaving(true)
-    try { const next = await request<ReadingSettings>('/v1/settings', {method: 'PUT', body: JSON.stringify(settingsInput(draft))}); release(); onSaved(next); setError(''); setSaved(true) }
+    // A field can hold an out-of-range number mid-edit; the server validates
+    // the saved document, so clamp before sending rather than rejecting the
+    // whole form for one boundary value.
+    const nextDraft = {...draft, today_decay_days: clampNumber(draft.today_decay_days, 1, 365), measure: clampNumber(draft.measure, 62, 72)}
+    try { const next = await request<ReadingSettings>('/v1/settings', {method: 'PUT', body: JSON.stringify(settingsInput(nextDraft))}); release(); onSaved(next); setDraft(next); setError(''); setSaved(true) }
     catch (error) { setError(error instanceof Error ? error.message : 'Could not save settings.') }
     finally { setSaving(false) }
   }
@@ -51,7 +86,7 @@ export function Settings({settings, onSaved}: {settings: ReadingSettings; onSave
     <label>Reading mode<select value={draft.reading_mode} onChange={e => setDraft({...draft, reading_mode: e.target.value as ReadingSettings['reading_mode']})}><option value="river">A river that ends</option><option value="unread_counts">Unread counts</option></select></label>
     <label><input type="checkbox" checked={draft.show_only_unread ?? false} onChange={e => setDraft({...draft, show_only_unread: e.target.checked})} aria-describedby="unread-mode-help" /> Show only unread by default</label>
     <p id="unread-mode-help" className="muted">Show all and Show only unread above the article list let you switch for the current tab; reloading or signing out restores this default. Read articles stay in the current list until you reopen or refresh it. Front page, Later, Kept, Done and search include read articles.</p>
-    <label>River retention in days<input type="number" min="1" max="365" value={draft.today_decay_days} onChange={e => setDraft({...draft, today_decay_days: e.target.valueAsNumber})} required /></label>
+    <label>River retention in days<NumberField value={draft.today_decay_days} onChange={today_decay_days => setDraft({...draft, today_decay_days})} min={1} max={365} required /></label>
     <p className="muted">Cadence and retention apply to river lists. Front page always covers the past 24 hours or 7 days across your unmuted feeds.</p>
     <label><input type="checkbox" checked={draft.single_key_shortcuts} onChange={e => setDraft({...draft, single_key_shortcuts: e.target.checked})} /> Single-key shortcuts</label>
     <Typography value={draft} onChange={value => setDraft({...draft, ...value})} />
@@ -63,7 +98,7 @@ const THEMES = [['system', 'Match the system'], ['light', 'Light'], ['dark', 'Da
 export function Typography({value, onChange}: {value: TypographySettings; onChange: (value: TypographySettings) => void}) {
   return <fieldset><legend>Typography</legend>
     <label>Theme<select value={value.theme} onChange={e => onChange({...value, theme: e.target.value as ReadingSettings['theme']})}>{THEMES.map(([theme, label]) => <option key={theme} value={theme}>{label}</option>)}</select></label>
-    <label>Measure (characters)<input type="number" min="62" max="72" value={value.measure} onChange={e => onChange({...value, measure: e.target.valueAsNumber})} required /></label>
+    <label>Measure (characters)<NumberField value={value.measure} onChange={measure => onChange({...value, measure})} min={62} max={72} required /></label>
     <label>Font<select value={value.font} onChange={e => onChange({...value, font: e.target.value as ReadingSettings['font']})}><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="dyslexic">Dyslexia friendly</option></select></label>
   </fieldset>
 }
