@@ -455,7 +455,9 @@ private struct FrontImage: View {
             if let image {
                 Image(nsImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
+                    // Cover, as on the web, so a wide picture fills the
+                    // frame instead of letterboxing inside it.
+                    .aspectRatio(contentMode: .fill)
             } else if !failed {
                 Rectangle().fill(.secondary.opacity(0.08))
                 ProgressView().controlSize(.small)
@@ -463,6 +465,7 @@ private struct FrontImage: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: failed ? 0 : 200)
+        .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityHidden(true)
         .task(id: path) {

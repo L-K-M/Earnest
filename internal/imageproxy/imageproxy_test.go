@@ -71,7 +71,7 @@ func TestFetchRestrictions(t *testing.T) {
 			if w.Code != tc.want {
 				t.Fatalf("status = %d, want %d", w.Code, tc.want)
 			}
-			if tc.want == 200 && (w.Header().Get("ETag") != `"tag"` || w.Header().Get("X-Content-Type-Options") != "nosniff") {
+			if tc.want == 200 && (w.Header().Get("ETag") != `"tag"` || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "no-referrer") {
 				t.Fatal(w.Header())
 			}
 		})

@@ -229,7 +229,7 @@ function SubscribeForm({folders, busy, act, prefill, onPrefillApplied}: {folders
           <p>Credentials are stored encrypted and are never shown again.</p>
         </>}
       </details>
-      <button disabled={busy}>Subscribe</button>
+      <button className="primary" disabled={busy}>Subscribe</button>
       {urlError && <p id="subscribe-url-error" role="alert">{urlError}</p>}
       {error && <p role="alert">{error}</p>}
     </form>
@@ -387,10 +387,16 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
 }
 
 function SubscriptionSection({subs, folders, busy, act}: {subs: Subscription[]; folders: Folder[]; busy: boolean; act: Act}) {
-  const groups = groupByFolder(subs, folders)
+  const [filter, setFilter] = useState('')
+  const needle = filter.trim().toLowerCase()
+  const visible = needle
+    ? subs.filter(sub => `${sub.title}\n${sub.url}\n${folders.find(folder => folder.id === sub.folder_id)?.name ?? ''}`.toLowerCase().includes(needle))
+    : subs
   if (subs.length === 0) return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3><p>No subscriptions yet.</p></section>
   return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3>
-    {groups.map(group => group.subscriptions.length === 0 ? null : <div key={group.folder?.id ?? 0}>
+    <label>Filter subscriptions<input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Name or folder" /></label>
+    {needle && visible.length === 0 && <p role="status">No subscriptions match “{filter.trim()}”.</p>}
+    {groupByFolder(visible, folders).map(group => group.subscriptions.length === 0 ? null : <div key={group.folder?.id ?? 0}>
       {group.folder && <h4>{group.folder.name}</h4>}
       <ul>{group.subscriptions.map(sub => <SubscriptionRow key={sub.id} sub={sub} folders={folders} busy={busy} act={act} />)}</ul>
     </div>)}
