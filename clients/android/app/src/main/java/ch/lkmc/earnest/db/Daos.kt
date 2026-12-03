@@ -50,15 +50,41 @@ abstract class SyncSnapshotDao {
 }
 
 @Dao
-interface ContentDao {
-    @Query("SELECT * FROM contents WHERE entryId = :entryId")
-    suspend fun get(entryId: Long): ContentEntity?
+abstract class ContentDao {
+    @Transaction
+    open suspend fun get(entryId: Long): ContentEntity? {
+        val row = getRow(entryId) ?: return null
+        touch(entryId)
+        return row
+    }
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun save(entity: ContentEntity)
+    @Transaction
+    open suspend fun save(entity: ContentEntity) {
+        insert(entity.copy(lastUsedAt = nextRecency()))
+        prune(CACHE_LIMIT)
+    }
 
     @Query("DELETE FROM contents WHERE entryId = :entryId")
-    suspend fun delete(entryId: Long)
+    abstract suspend fun delete(entryId: Long)
+
+    @Query("SELECT * FROM contents WHERE entryId = :entryId")
+    protected abstract suspend fun getRow(entryId: Long): ContentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insert(entity: ContentEntity)
+
+    @Query("UPDATE contents SET last_used_at = (SELECT COALESCE(MAX(last_used_at), 0) + 1 FROM contents) WHERE entryId = :entryId")
+    protected abstract suspend fun touch(entryId: Long)
+
+    @Query("SELECT COALESCE(MAX(last_used_at), 0) + 1 FROM contents")
+    protected abstract suspend fun nextRecency(): Long
+
+    @Query("DELETE FROM contents WHERE entryId NOT IN (SELECT entryId FROM contents ORDER BY last_used_at DESC, updated_at DESC, entryId DESC LIMIT :limit)")
+    protected abstract suspend fun prune(limit: Int)
+
+    companion object {
+        const val CACHE_LIMIT = 200
+    }
 }
 
 @Dao
