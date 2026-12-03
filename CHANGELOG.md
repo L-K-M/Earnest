@@ -195,6 +195,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- RSS authors written as `staff@example.com (Jane Doe)` or
+  `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
 ### Changed
 
