@@ -84,6 +84,9 @@ type IngestItem struct {
 	SanitizerVersion int
 	ContentSource    ContentSource
 	Enclosures       []Enclosure
+	// PublicationFromUpdate allows the update date to stand in for an absent
+	// publication date for formats that support this convention.
+	PublicationFromUpdate bool
 	// Image is the item's declared image (feed.Item.Image), the first
 	// thumbnail candidate ahead of images in the body.
 	Image string

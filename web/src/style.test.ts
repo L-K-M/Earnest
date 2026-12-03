@@ -3,6 +3,16 @@ import {expect, it} from 'vitest'
 
 // Comments may name light-dark(); only declarations matter here.
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const frontCSS = readFileSync(new URL('./front-layout.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+it('reserves front-page picture space before slow images arrive', () => {
+  const picture = frontCSS.match(/\.front-image, \.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(picture).toMatch(/aspect-ratio:\s*4 \/ 3/)
+  expect(picture).toContain('object-fit: contain')
+  const lead = frontCSS.match(/\n\.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(lead).toMatch(/aspect-ratio:\s*16 \/ 10/)
+  expect(css).toMatch(/\.front-updating\s*\{[^}]*min-height:/)
+})
 
 // Custom properties accept any value, so a light-dark() declaration in the same
 // rule as a plain one would win and then fail at every var() in browsers
@@ -135,5 +145,39 @@ it('keeps every icon tone legible on every surface', () => {
     const [, darkValue] = lightDark(dark!)
     for (const surface of lightSurfaces) expect(contrast(light!, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(3)
     for (const surface of darkSurfaces) expect(contrast(darkValue, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+it('centres sign-in and keeps an idle primary action distinct', () => {
+  const login = ruleBody('\n.login {')
+  expect(login).toContain('min-height: 100dvh')
+  expect(login).toContain('justify-content: center')
+  expect(ruleBody('\nbutton.primary:disabled {')).toContain('background: var(--surface-2)')
+})
+
+it('gives the front windows a real segmented control', () => {
+  const tabs = ruleBody('\n.front-tabs {')
+  expect(tabs).toContain('display: inline-flex')
+  expect(tabs).toContain('border: 1px solid var(--line)')
+  expect(tabs).toContain('background: var(--surface-2)')
+  expect(ruleBody('\n.front-tab.current {')).toContain('background: var(--surface)')
+})
+
+it('puts translucent materials behind a backdrop-filter support check', () => {
+  const supports = css.indexOf('@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px)))')
+  expect(supports).toBeGreaterThan(0)
+  const block = css.slice(supports, css.indexOf('\n}\n', supports))
+  expect(block).toMatch(/\.sidebar\s*\{[^}]*backdrop-filter:\s*blur/)
+  expect(block).toMatch(/dialog\.palette[^{]*\{[^}]*backdrop-filter:\s*blur/)
+})
+
+// The front page's "Read" label is small text, not an icon, so its tone needs
+// the AA text ratio on the card surfaces it sits on.
+it('keeps the read label legible on the front page card', () => {
+  const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
+  const green = base.get('green')
+  expect(green).toBeTruthy()
+  for (const surface of ['#ffffff', '#f8f6ef']) {
+    expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
 })

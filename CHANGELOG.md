@@ -102,8 +102,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `update.sh`, `Makefile`, `scripts/build.sh`, `scripts/release.sh`
   (tag-only), CI, image verification and automated PR review.
 
+### Changed
+
+- The front page loads its entries, excerpts and feature images in batches
+  instead of one query per story, so a refresh costs a handful of queries
+  rather than several per story.
+
 ### Fixed
 
+- The Mac front page's feature image fills its frame instead of letterboxing
+  inside it, matching the web client's newspaper crop.
 - The Android home-screen widget renders instead of saying it can't show
   content.
 - Android article text follows the system font size, Back closes the drawer
@@ -198,6 +206,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `feed.failing` webhooks fire. Fetch failures were recorded without
   emitting the event, so a webhook subscribed to it never heard anything. It
   now fires once when a subscribed feed turns failing, not on every retry.
+- Feeds whose entries carry only an update date, as Atom allows and Hugo,
+  xkcd and many blogs do, are dated by it instead of by the fetch that
+  found them. Their backlog no longer shows as published today, fills the
+  Front page or counts as daily volume, and a later edit keeps the first
+  date.
+- RSS authors written as `staff@example.com (Jane Doe)` or
+  `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
 ### Changed
 

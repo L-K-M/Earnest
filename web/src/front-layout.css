@@ -11,7 +11,8 @@
 .front-stories {grid-template-columns: minmax(0, 1fr); gap: 1.5rem}
 .front-story {padding: 1rem 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; gap: .9rem}
 .front-story.lead {border-top: 0}
-.front-image, .front-story.lead .front-image {object-fit: contain; height: auto; max-height: 30rem; border-radius: 0; background: transparent}
+.front-image, .front-story.lead .front-image {aspect-ratio: 4 / 3; object-fit: contain; height: auto; max-height: 30rem; border-radius: 0; background: transparent}
+.front-story.lead .front-image {aspect-ratio: 16 / 10}
 .front-story.lead .front-headline {font-size: clamp(1.7rem, 3.3cqi, 2.7rem); line-height: 1.12; letter-spacing: -.015em}
 .front-headline {overflow-wrap: anywhere}
 .front-claim, .front-excerpt {max-width: 65ch}
