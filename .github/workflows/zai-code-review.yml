@@ -1,21 +1,17 @@
 name: GLM 5.3 PR Review
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
       - synchronize
       - ready_for_review
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+permissions: {}
 
 # One review per PR at a time; superseded reviews of an outdated diff are
-# worthless, so cancel them. Keyed on the PR number — for pull_request_target
-# github.ref is the base branch, which would collide across PRs.
+# worthless, so cancel them. Keyed on the PR number.
 concurrency:
   group: zai-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -32,11 +28,16 @@ jobs:
     # mean only what the concurrency group above means by it: a newer push took
     # over.
     timeout-minutes: 358
-    # pull_request_target exposes repository secrets and a write-capable token.
-    # Never run this privileged job for branches from untrusted forks.
+    # Only repository collaborators' branches can use the reviewer secrets
+    # or the token that posts review comments. The action reads the diff via
+    # GitHub's API without checking out or executing PR code.
     if: >-
       ${{ github.event.pull_request.draft == false &&
           github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     env:
       ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
     steps:
