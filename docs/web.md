@@ -225,8 +225,14 @@ sign out (which remounts the session).
 `src/sync/client.ts` is the pure protocol client; `runtime.ts` drives bootstrap,
 changes, SSE hints and flushes. Bootstrap captures its cursor before paging and
 merges higher object/register revisions. Change pages validate contiguous
-revisions before any mutation. Cache, cursor and outbox share one IndexedDB
-snapshot transaction. A 410 replaces the server cache while retaining pending
+revisions before any mutation. Each save is one IndexedDB transaction that
+writes the cursor and outbox and only the cached records that changed, so a
+reading action costs the same on a large account as on a small one. Rolling
+back the web build leaves queued and in-flight actions available to the
+previous client, which rebuilds its article cache the next time it connects.
+Reload other open tabs after switching versions to avoid repeated cache
+rebuilds. A 410
+replaces the server cache while retaining pending
 intent; a generation change rebases reversible intent to revision zero and
 preserves its original clock. Acknowledgements carry the request generation.
 

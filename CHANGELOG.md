@@ -167,6 +167,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and later edits keep the date first recorded.
 - New entries fetched together receive sequences in publisher-date order,
   so newest-first lists no longer reverse a newest-first feed batch.
+- Reading actions on the web no longer freeze a large account. Every save
+  rewrote the whole local copy of the account in IndexedDB: with 210,000
+  articles, pressing a key such as Later blocked the page for about three
+  seconds. Saves now write only the records that changed, and the existing
+  copy moves to the new layout on first load with queued actions kept.
 - The web reader hides the iframe's blank document between articles, and
   article error pages use the reading theme rather than a white background.
 - Web article titles open the original article in a new tab.
