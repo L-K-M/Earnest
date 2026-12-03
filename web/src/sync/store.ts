@@ -2,7 +2,7 @@
 // gone set are small and saved whole as one meta record; entries, states,
 // objects and raw bootstrap items are saved one record each, so a reading
 // action writes the few records it changed instead of the whole account. One
-// save is one transaction across every store, so a crash never tears it.
+// save is one transaction, so a crash never tears it.
 // bigint survives structured clone, keeping 64-bit identities exact.
 
 import { objectRecordKey, stateRecordKey, type CacheDelta, type ClientSnapshot, type OutboxEntry, type RecordChanges } from "./client.js";
@@ -193,12 +193,9 @@ function idbDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
-// Version 1 held one "sync" store with the whole snapshot under the device
-// key. Version 2 adds one store per record kind; the snapshot of a version 1
-// database moves over on first load, queued intent included.
-const DATABASE_VERSION = 2;
-const RECORD_STORES = ["entries", "states", "objects", "raw"] as const;
-const ALL_STORES = ["sync", ...RECORD_STORES];
+// Keep the original schema so a previous client can reopen the database.
+// Device- and kind-scoped key ranges hold the normalized records.
+type RecordKind = "entries" | "states" | "objects" | "raw";
 
 export class IdbSyncStore implements SyncStore {
   private db: Promise<IDBDatabase> | null = null;
@@ -209,10 +206,8 @@ export class IdbSyncStore implements SyncStore {
 
   private open(): Promise<IDBDatabase> {
     // A failed or closed connection is forgotten, so the next call reopens.
-    this.db ??= idbOpen(this.dbName, DATABASE_VERSION, (db) => {
-      for (const name of ALL_STORES) {
-        if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
-      }
+    this.db ??= idbOpen(this.dbName, 1, (db) => {
+      db.createObjectStore("sync");
     }, () => {
       this.db = null;
     }).catch((err: unknown) => {
@@ -222,29 +217,29 @@ export class IdbSyncStore implements SyncStore {
     return this.db;
   }
 
-  // Records are keyed by device, then record key, so one device's records
-  // form one contiguous key range.
-  private key(record: string): string {
-    return `${this.device}\u0000${record}`;
+  private key(kind: RecordKind, record: string): string {
+    return `${this.device}\u0000${kind}\u0000${record}`;
   }
 
-  private range(): IDBKeyRange {
-    return IDBKeyRange.bound(`${this.device}\u0000`, `${this.device}\u0001`, false, true);
+  private range(kind?: RecordKind): IDBKeyRange {
+    const prefix = kind === undefined ? this.device : `${this.device}\u0000${kind}`;
+    return IDBKeyRange.bound(`${prefix}\u0000`, `${prefix}\u0001`, false, true);
   }
 
   async load(): Promise<ClientSnapshot | null> {
     const db = await this.open();
-    const tx = db.transaction(ALL_STORES, "readonly");
-    const sync = tx.objectStore("sync");
+    const sync = db.transaction("sync", "readonly").objectStore("sync");
     const [meta, legacy, entries, states, objects, raw] = await Promise.all([
       idbRequest(sync.get(metaKey(this.device))) as Promise<StoredMeta | undefined>,
       idbRequest(sync.get(this.device)) as Promise<ClientSnapshot | undefined>,
-      idbRequest(tx.objectStore("entries").getAll(this.range())) as Promise<Entry[]>,
-      idbRequest(tx.objectStore("states").getAll(this.range())) as Promise<State[]>,
-      idbRequest(tx.objectStore("objects").getAll(this.range())) as Promise<SyncObject[]>,
-      idbRequest(tx.objectStore("raw").getAll(this.range())) as Promise<[string, JsonValue][]>,
+      idbRequest(sync.getAll(this.range("entries"))) as Promise<Entry[]>,
+      idbRequest(sync.getAll(this.range("states"))) as Promise<State[]>,
+      idbRequest(sync.getAll(this.range("objects"))) as Promise<SyncObject[]>,
+      idbRequest(sync.getAll(this.range("raw"))) as Promise<[string, JsonValue][]>,
     ]);
-    if (meta !== undefined) return assemble(meta, entries, states, objects, raw);
+    // A previous client shares the version counter and device lock. Use
+    // its full snapshot when it wrote after the normalized cache.
+    if (meta !== undefined && meta.version === legacy?.version) return assemble(meta, entries, states, objects, raw);
     if (legacy === undefined) return null;
     await this.save(legacy);
     return legacy;
@@ -268,32 +263,25 @@ export class IdbSyncStore implements SyncStore {
 
   private async write(delta: SnapshotDelta, meta: StoredMeta, version: number | null): Promise<void> {
     const db = await this.open();
-    const tx = db.transaction(ALL_STORES, "readwrite");
+    const tx = db.transaction("sync", "readwrite");
     const done = idbDone(tx);
     try {
       const sync = tx.objectStore("sync");
-      const entries = tx.objectStore("entries");
-      const states = tx.objectStore("states");
-      const objects = tx.objectStore("objects");
-      const raw = tx.objectStore("raw");
-      if (delta.reset) {
-        for (const store of [entries, states, objects, raw]) store.delete(this.range());
-      }
-      for (const e of delta.entries.put) entries.put(e, this.key(String(e.id)));
-      for (const id of delta.entries.remove) entries.delete(this.key(String(id)));
-      for (const s of delta.states.put) states.put(s, this.key(stateRecordKey(s)));
-      for (const key of delta.states.remove) states.delete(this.key(key));
-      for (const o of delta.objects.put) objects.put(o, this.key(objectRecordKey(o)));
-      for (const key of delta.objects.remove) objects.delete(this.key(key));
-      for (const pair of delta.raw.put) raw.put(pair, this.key(pair[0]));
-      for (const key of delta.raw.remove) raw.delete(this.key(key));
-      // The meta record and the version commit with the records, so a reader
-      // never sees a version without the matching cache.
+      if (delta.reset) sync.delete(this.range());
+      for (const e of delta.entries.put) sync.put(e, this.key("entries", String(e.id)));
+      for (const id of delta.entries.remove) sync.delete(this.key("entries", String(id)));
+      for (const s of delta.states.put) sync.put(s, this.key("states", stateRecordKey(s)));
+      for (const key of delta.states.remove) sync.delete(this.key("states", key));
+      for (const o of delta.objects.put) sync.put(o, this.key("objects", objectRecordKey(o)));
+      for (const key of delta.objects.remove) sync.delete(this.key("objects", key));
+      for (const pair of delta.raw.put) sync.put(pair, this.key("raw", pair[0]));
+      for (const key of delta.raw.remove) sync.delete(this.key("raw", key));
       sync.put(meta, metaKey(this.device));
       if (version === null) sync.delete(versionKey(this.device));
       else sync.put(version, versionKey(this.device));
-      // The single-record snapshot of database version 1, once moved over.
-      sync.delete(this.device);
+      // An older client rebuilds its cache from the server. It can recover
+      // the latest queued and in-flight actions from this atomic snapshot.
+      sync.put(assemble({ ...meta, bootstrapped: false }, [], [], [], []), this.device);
     } catch (err) {
       // A record that cannot be cloned throws here; abort so nothing commits.
       tx.abort();

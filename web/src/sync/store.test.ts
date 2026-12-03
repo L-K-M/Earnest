@@ -2,7 +2,7 @@
 // isolation, the move from the single-record layout and atomic failure.
 
 import "fake-indexeddb/auto";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ClientSnapshot } from "./client.js";
 import { IdbSyncStore, type SnapshotDelta } from "./store.js";
 import { emptyEntry, initialState, type Entry, type SyncObject } from "./types.js";
@@ -56,6 +56,36 @@ function delta(base: ClientSnapshot, change: Partial<SnapshotDelta>): SnapshotDe
   };
 }
 
+// Open, read and write using the same layout as the previous web client.
+function openLegacy(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(name, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("sync");
+    req.onblocked = () => reject(new Error("Version 1 connection blocks an incompatible upgrade"));
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result);
+  });
+}
+
+function saveLegacy(db: IDBDatabase, device: string, snapshot: ClientSnapshot): Promise<void> {
+  const tx = db.transaction("sync", "readwrite");
+  const store = tx.objectStore("sync");
+  store.put(snapshot, device);
+  store.put(snapshot.version ?? 0, `${device}:version`);
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+function readLegacy(db: IDBDatabase, device: string): Promise<ClientSnapshot | undefined> {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction("sync").objectStore("sync").get(device);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => resolve(req.result as ClientSnapshot | undefined);
+  });
+}
+
 describe("IdbSyncStore", () => {
   it("saves records one by one and keeps devices apart", async () => {
     const name = freshName();
@@ -104,42 +134,41 @@ describe("IdbSyncStore", () => {
     expect((await neighbour.load())?.entries.map((e) => e.id)).toEqual([4n]);
   });
 
-  it("moves a single-record snapshot into records once, keeping queued intent", async () => {
+  it("moves the cache while an older tab is open and keeps its rollback outbox current", async () => {
     const name = freshName();
+    const device = "principal:1";
     const legacy = snapshot([1n, 2n], 5);
-    // Database version 1: one store, the whole snapshot under the device key.
-    await new Promise<void>((resolve, reject) => {
-      const open = indexedDB.open(name, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("sync");
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const tx = open.result.transaction("sync", "readwrite");
-        tx.objectStore("sync").put(legacy, "principal:1");
-        tx.objectStore("sync").put(5, "principal:1:version");
-        tx.oncomplete = () => {
-          open.result.close();
-          resolve();
-        };
-      };
-    });
-    const migrated = await new IdbSyncStore(name, "principal:1").load();
-    expect(normalize(migrated)).toEqual(normalize(legacy));
-    // A new instance reads the records, not the old document.
-    const reread = new IdbSyncStore(name, "principal:1");
-    expect(normalize(await reread.load())).toEqual(normalize(legacy));
-    expect(await reread.loadVersion()).toBe(5);
-    const leftover = await new Promise((resolve, reject) => {
-      const open = indexedDB.open(name);
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => {
-        const get = open.result.transaction("sync").objectStore("sync").get("principal:1");
-        get.onsuccess = () => {
-          open.result.close();
-          resolve(get.result);
-        };
-      };
-    });
-    expect(leftover).toBeUndefined();
+    const older = await openLegacy(name);
+    try {
+      await saveLegacy(older, device, legacy);
+      const store = new IdbSyncStore(name, device);
+      expect(normalize(await store.load())).toEqual(normalize(legacy));
+
+      const inflight = legacy.pending.map((item) => ({ ...item, inflight: true }));
+      const next = delta(legacy, { entries: { put: [entry(3n)], remove: [1n] } });
+      next.meta.pending = inflight;
+      await store.saveDelta(next);
+      expect((await store.load())?.entries.map((e) => e.id).sort()).toEqual([2n, 3n]);
+
+      const rollback = await openLegacy(name);
+      try {
+        const compatible = await readLegacy(rollback, device);
+        expect(compatible?.bootstrapped).toBe(false);
+        expect(compatible?.pending).toEqual(inflight);
+        expect(compatible?.cursor).toEqual(legacy.cursor);
+        expect(compatible?.version).toBe(6);
+
+        const written = { ...snapshot([2n, 3n, 4n], 7), pending: inflight };
+        await saveLegacy(rollback, device, written);
+        expect(await store.loadVersion()).toBe(7);
+        expect(normalize(await store.load())).toEqual(normalize(written));
+        expect(normalize(await new IdbSyncStore(name, device).load())).toEqual(normalize(written));
+      } finally {
+        rollback.close();
+      }
+    } finally {
+      older.close();
+    }
   });
 
   it("commits nothing when one record cannot be stored", async () => {
@@ -150,44 +179,6 @@ describe("IdbSyncStore", () => {
     await expect(store.saveDelta(delta(saved, { entries: { put: [entry(3n), broken], remove: [1n] }, version: 2 }))).rejects.toThrow();
     expect(normalize(await store.load())).toEqual(normalize(saved));
     expect(await store.loadVersion()).toBe(1);
-  });
-
-  it("asks for the older tab to close when it blocks the upgrade, then upgrades", async () => {
-    const name = freshName();
-    const older = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(name, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("sync");
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => resolve(open.result);
-    });
-    // The older tab's connection never closes on its own.
-    const store = new IdbSyncStore(name, "principal:1");
-    await expect(store.load()).rejects.toThrow("Reload or close it");
-    older.close();
-    expect(await store.load()).toBeNull();
-    await store.save(snapshot([1n], 1));
-    expect((await store.load())?.entries).toHaveLength(1);
-  });
-
-  it("closes the connection a given-up open gets once the older tab lets go", async () => {
-    const name = freshName();
-    const older = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open(name, 1);
-      open.onupgradeneeded = () => open.result.createObjectStore("sync");
-      open.onerror = () => reject(open.error);
-      open.onsuccess = () => resolve(open.result);
-    });
-    const store = new IdbSyncStore(name, "principal:1");
-    await expect(store.load()).rejects.toThrow("Reload or close it");
-    const close = vi.spyOn(Object.getPrototypeOf(older) as IDBDatabase, "close");
-    try {
-      older.close();
-      expect(await store.load()).toBeNull();
-      // The older tab's own close, then the blocked open's late connection.
-      expect(close).toHaveBeenCalledTimes(2);
-    } finally {
-      close.mockRestore();
-    }
   });
 
   it("lets a newer version take over its connection", async () => {
