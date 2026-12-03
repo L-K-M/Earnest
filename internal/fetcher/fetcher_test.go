@@ -1065,6 +1065,9 @@ func TestFetchBatchOrderUsesUpdatedWithoutPublished(t *testing.T) {
 	}
 	got := make([]string, 0, len(s.outcomes[0].Items))
 	for _, item := range s.outcomes[0].Items {
+		if !item.PublicationFromUpdate {
+			t.Errorf("Atom entry %q cannot use its update date as publication", item.Title)
+		}
 		got = append(got, item.Title)
 	}
 	if want := "Oldest,Newest"; strings.Join(got, ",") != want {
