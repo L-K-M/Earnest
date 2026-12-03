@@ -1,16 +1,16 @@
-import {Component, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
-import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
+import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
 import {request, RequestError, setCSRF} from './request'
 import {readUnreadCounts} from './counts'
 import {River, type SessionSummary} from './River'
 import {FrontPage} from './FrontPage'
-import {Reader} from './ArticleReader'
+import {Reader, type KeyHint} from './ArticleReader'
 import {ArticleFrame} from './ArticleFrame'
 import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
-import {shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {hasOriginalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -47,6 +47,20 @@ const SEQUENCE_MS = 1500
 const GO_TO: Record<string, string> = {t:'/front', e:'/front?period=weekly', l:'/later', k:'/kept', d:'/done', f:'/feeds', s:'/settings', a:'/articles', A:'/activity', n:'/notifications', r:'/rules'}
 const DAILY: FrontTarget = {kind: 'front', period: 'daily'}
 const THEME_COLORS: Record<string, string> = {light:'#f8f6ef', dark:'#1d1d1b', black:'#000000', eink:'#ffffff'}
+// The reader toolbar's spare room recalls the shortcuts that work beside it,
+// most useful first. j and k need an article list's key handler; the Front
+// page and a list that is gone have none, so their reader recalls the help.
+const HELP_HINT: KeyHint = {keys:['?'], label:'All shortcuts'}
+const LIST_READER_HINTS: readonly KeyHint[] = [{keys:['j','k'], label:'Next or previous'}, HELP_HINT]
+const READER_HINTS: readonly KeyHint[] = [HELP_HINT]
+
+// Every loaded page for one river view, newest first, from react-query's
+// infinite cache. Prefix matching keeps this view's cluster and filter
+// variants, and the palette's reading shortcuts act only on what is loaded.
+function riverEntries(client: QueryClient, key: string): Entry[] {
+  const queries = client.getQueriesData<{pages?: {entries?: Entry[]}[]}>({queryKey: ['river', key]})
+  return newestFirst(queries.flatMap(([, data]) => data?.pages?.flatMap(page => page.entries ?? []) ?? []))
+}
 
 // Rarely visited screens load on demand. A failed chunk download is retried
 // from the screen's error boundary rather than leaving a blank page.
@@ -467,6 +481,10 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => { closeReaderRef.current = closeReader }, [closeReader])
   const toastRef = useRef(toast)
   useEffect(() => { toastRef.current = toast }, [toast])
+  const markOpenUnread = useEffectEvent(() => {
+    if (!openEntry) return
+    void actions.act(openEntry, 'seen', 'unseen').catch(error => setError(error instanceof Error ? error.message : 'Could not mark the article unread.'))
+  })
   useEffect(() => {
     let sequence = 0
     // Capture phase: the second key of "g e" must not also reach the list's
@@ -487,7 +505,8 @@ function Session({onLogout}: {onLogout: () => void}) {
       }
       sequence = 0
       if (event.key === 'g') { sequence = performance.now(); return }
-      if (event.key === 'u' && reading) { event.preventDefault(); closeReaderRef.current(); return }
+      if (reading && isMarkUnreadShortcut(event)) { event.preventDefault(); markOpenUnread(); return }
+      if (event.key === 'c' && !event.shiftKey && reading) { event.preventDefault(); closeReaderRef.current(); return }
       if (event.key === 'z' && toastRef.current?.undo) { event.preventDefault(); void toastRef.current.undo() }
     }
     window.addEventListener('keydown', keyboard, true)
@@ -511,6 +530,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   // Bulk marks run through the newest article this browser knows of: what
   // sync has delivered, or what any list loaded if sync has not caught up.
   const newestKnown = () => Math.max(sync.newestSeq(), newestListed(queryClient.getQueriesData({queryKey: ['river']}).map(([, data]) => data)))
+  // The palette's reading shortcuts act on the entries this river view has
+  // loaded. The front page keeps its own selection and is not included.
+  const paletteEntries = route.name === 'river' ? paletteUnread(riverEntries(queryClient, viewKey(view)), actions.state) : []
   const confirmAction = (message: string) => window.confirm(message)
   function showListMenu(event: ReactMouseEvent<HTMLElement>, target: View) {
     showMenu(event, `${target.title} actions`, listMenu(target, subs, {
@@ -534,17 +556,17 @@ function Session({onLogout}: {onLogout: () => void}) {
       ...items,
       SEPARATOR,
       markUpToHere(entry, view, subs, {markRange, confirm: confirmAction, notify}),
-      {id: 'copy-original', label: 'Copy link to the original', icon: 'link', run: async () => {
+      ...(hasOriginalURL(entry) ? [{id: 'copy-original', label: 'Copy link to the original', icon: 'link' as const, run: async () => {
         if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost.')
         await navigator.clipboard.writeText(entry.url)
         notify('Link to the original copied.')
-      }},
+      }}] : []),
     ]))
   }
-  const articleCommand = (id: string, title: string, key: string, run: (entry: Entry) => Promise<void> | void): Command => ({id, title, key, group:'Article', disabled:!current, run:async () => {if (current) await run(current)}})
+  const articleCommand = (id: string, title: string, key: string, run: (entry: Entry) => Promise<void> | void, available = true): Command => ({id, title, key, group:'Article', disabled:!current || !available, run:async () => {if (current) await run(current)}})
   const commands: Command[] = [
     ...READING_VIEWS.map(item => ({id:`view-${item.id}`, title:item.title, group:'Go to', key:item.shortcut, run:() => {go(item.to)}})),
-    {id:'view-front-week', title:'This week', group:'Go to', key:'g e', run:() => {go('/front?period=weekly')}},
+    {id:'view-front-week', title:'Front page: This week', group:'Go to', key:'g e', run:() => {go('/front?period=weekly')}},
     ...subs.map(sub => ({id:`feed-${sub.id}`, title:`Feed: ${sub.title || sub.url}`, group:'Feed', run:() => {go(viewHref({kind:'feed', id:sub.id}))}})),
     ...(folders.data ?? []).filter(folder => !folder.deleted).map(folder => ({id:`folder-${folder.id}`, title:`Folder: ${folder.name}`, group:'Folder', run:() => {go(viewHref({kind:'folder', id:folder.id}))}})),
     ...(labels.data ?? []).filter(label => !label.deleted).map(label => ({id:`label-${label.id}`, title:`Label: ${label.name}`, group:'Label', run:() => {go(viewHref({kind:'label', id:label.id}))}})),
@@ -552,8 +574,8 @@ function Session({onLogout}: {onLogout: () => void}) {
     articleCommand('done', 'Mark Done', 'e', entry => actions.act(entry,'shelf','done')),
     articleCommand('later', 'Toggle Later', 's', entry => actions.act(entry,'shelf',actions.state(entry).shelf.value === 'later' ? 'none' : 'later')),
     articleCommand('keep', 'Toggle Keep', 'f', entry => actions.act(entry,'kept',actions.state(entry).kept.value !== true)),
-    articleCommand('unread', 'Mark unread', 'm', entry => actions.act(entry,'seen','unseen')),
-    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}),
+    articleCommand('unread', 'Mark unread', 'u', entry => actions.act(entry,'seen','unseen')),
+    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}, current ? hasOriginalURL(current) : false),
     articleCommand('copy-link', 'Copy Earnest link to the article', '', async entry => {
       // The clipboard API exists only in secure contexts (HTTPS or localhost).
       if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost. Copy the address bar instead.')
@@ -564,6 +586,16 @@ function Session({onLogout}: {onLogout: () => void}) {
     }),
     {id:'undo', title:'Undo the last action', key:'z', group:'Article', disabled:!toast?.undo, run:async () => {await toast?.undo?.()}},
     ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq)), group:'Article' as const, key:undefined}] : []),
+    ...(route.name === 'river' ? [
+      {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
+        const oldest = paletteEntries[paletteEntries.length - 1]
+        if (oldest) go(viewHref(view, oldest.id))
+      }},
+      {id:'random-unread', title:'Open a random unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
+        const pick = paletteEntries[Math.floor(Math.random() * paletteEntries.length)]
+        if (pick) go(viewHref(view, pick.id))
+      }},
+    ] : []),
     {id:'subscribe', title:'Subscribe to a feed', group:'Feeds', run:() => {go('/feeds#subscribe')}},
     {id:'search', title:'Search', key:'/', group:'Go to', run:() => {go('/search')}},
     ...(pipeline.data?.ask === 'enabled' ? [{id:'ask', title:'Ask my feeds', group:'Go to', run:() => {go('/ask')}}] : []),
@@ -638,7 +670,7 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => openArticle(entry, {mode: 'push'})} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} />
+    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => openArticle(entry, {mode: 'push'})} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }
@@ -680,11 +712,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     }
   }
 
+  // A river that is not reading has no title to show. Keep the top bar's flex
+  // spacer, but do not render an empty level-one heading.
+  const topbarTitle = route.name === 'river' ? (reading ? view.title : '') : route.name === 'front' && reading && openEntry ? openEntry.title : pageTitle
   return <div className={`app${reading ? ' is-reading' : ''}`} style={{'--sidebar': `${paneWidths.navigation.value}px`, '--list-width': `${paneWidths.list.value}px`} as CSSProperties}>
     <a className="skip-link" href="#main" onClick={event => {event.preventDefault();document.getElementById('main')?.focus()}}>Skip to content</a>
     {narrow && <header className="topbar">
       <button type="button" className="icon-button" aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => drawer.current?.showModal()}><Icon name="menu" /><span className="sr-only">Menu</span></button>
-      <p className="topbar-title">{route.name === 'river' ? (reading ? view.title : '') : route.name === 'front' && reading && openEntry ? openEntry.title : pageTitle}</p>
+      {topbarTitle ? <h1 className="topbar-title">{topbarTitle}</h1> : <span className="topbar-title" aria-hidden="true" />}
       {syncTone !== 'quiet' && <span className={`sync-dot ${syncTone}`} title={syncText}><Icon name={syncTone === 'problem' ? 'warning' : 'sync'} size={16} /><span className="sr-only">{syncText}</span></span>}
       <Link to="/search" className="icon-button"><Icon name="search" /><span className="sr-only">Search</span></Link>
       <button type="button" className="icon-button" onClick={() => palette.current?.openPalette()}><Icon name="command" /><span className="sr-only">Command palette</span></button>

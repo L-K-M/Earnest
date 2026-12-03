@@ -90,13 +90,21 @@ describe('river interactions', () => {
     await new Promise(resolve => window.setTimeout(resolve, 700))
     expect(act).not.toHaveBeenCalled()
   })
-  it('drops a queued open read when the reader marks the row unread', async () => {
+  it.each([{key:'u', shiftKey:false}, {key:'m', shiftKey:false}, {key:'U', shiftKey:true}])('drops a queued open read when $key marks the row unread', async press => {
     const {act}=mount()
     fireEvent.click(await screen.findByText('Article 1'))
-    fireEvent.keyDown(document.body,{key:'m'})
+    fireEvent.keyDown(document.body,press)
     expect(act).toHaveBeenCalledWith(entries[0],'seen','unseen')
     await new Promise(resolve => window.setTimeout(resolve, 1300))
     expect(act).not.toHaveBeenCalledWith(entries[0],'seen','seen','passive')
+  })
+  it('leaves a row alone when Caps Lock, not Shift, makes u a capital', async () => {
+    const {act}=mount()
+    await screen.findByText('Article 1')
+    const capsU = new KeyboardEvent('keydown',{key:'U',bubbles:true,cancelable:true})
+    document.body.dispatchEvent(capsU)
+    expect(capsU.defaultPrevented).toBe(false)
+    expect(act).not.toHaveBeenCalledWith(entries[0],'seen','unseen')
   })
   it('offers a row\'s actions in its context menu, dropping a queued passive seen as m does', async () => {
     const act = vi.fn().mockResolvedValue(undefined)
@@ -110,6 +118,7 @@ describe('river interactions', () => {
     fireEvent.contextMenu(row)
     expect(onMenu).toHaveBeenCalledWith(expect.anything(), read, expect.any(Array))
     const items = onMenu.mock.calls[0][2] as {id: string; label: string; run: () => Promise<void>}[]
+    expect(items.find(item => item.id === 'open-original')).toBeUndefined()
     const unread = items.find(item => item.id === 'read')!
     expect(unread.label).toBe('Mark unread')
     await unread.run()
@@ -299,6 +308,13 @@ describe('river interactions', () => {
     fireEvent.keyDown(document.body,{key:'j'})
     expect(onSelect).toHaveBeenCalledWith(entries[1])
     expect(screen.getByText('Article 1')).toBeTruthy()
+  })
+  it('does not open a blank tab for an article without a publisher URL', async () => {
+    mount(true,'disabled',entries[0])
+    const open = vi.spyOn(window,'open').mockReturnValue(null)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body,{key:'v'})
+    expect(open).not.toHaveBeenCalled()
   })
   it('switches off single-key shortcuts', async () => {
     const {act}=mount(false)

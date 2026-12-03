@@ -3,6 +3,16 @@ import {expect, it} from 'vitest'
 
 // Comments may name light-dark(); only declarations matter here.
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const frontCSS = readFileSync(new URL('./front-layout.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+it('reserves front-page picture space before slow images arrive', () => {
+  const picture = frontCSS.match(/\.front-image, \.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(picture).toMatch(/aspect-ratio:\s*4 \/ 3/)
+  expect(picture).toContain('object-fit: contain')
+  const lead = frontCSS.match(/\n\.front-story\.lead \.front-image\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(lead).toMatch(/aspect-ratio:\s*16 \/ 10/)
+  expect(css).toMatch(/\.front-updating\s*\{[^}]*min-height:/)
+})
 
 // Custom properties accept any value, so a light-dark() declaration in the same
 // rule as a plain one would win and then fail at every var() in browsers
@@ -69,6 +79,19 @@ it('keeps a title in place in every row state', () => {
   expect(ruleBody('\n.entry {')).toMatch(/padding: \S+ \S+ \S+ var\(--entry-gutter\);/)
 })
 
+// The reader toolbar's shortcut hints show only whole: the strip is one
+// control tall and clips, so a hint that does not fit wraps out of sight,
+// and its empty first item keeps even the first hint from overflowing. Touch
+// devices without a keyboard get none.
+it('clips shortcut hints that do not fit whole and hides them on touch', () => {
+  const strip = ruleBody('\n.tool-hints {')
+  for (const declaration of ['flex-wrap: wrap', 'height: var(--control)', 'overflow: hidden', 'min-width: 0']) expect(strip).toContain(declaration)
+  expect(ruleBody('\n.tool-hints::before {')).toContain('height: var(--control)')
+  expect(ruleBody('\n.tool-hint {')).toContain('height: var(--control)')
+  const coarse = css.slice(css.lastIndexOf('@media (pointer: coarse) {'))
+  expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.tool-hint\b[^{]*\{\s*display: none/)
+})
+
 it('defines the icon tones and the sign-in glow in every theme block', () => {
   const guard = css.indexOf('@supports (color: light-dark(#000, #fff))')
   const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
@@ -122,5 +145,39 @@ it('keeps every icon tone legible on every surface', () => {
     const [, darkValue] = lightDark(dark!)
     for (const surface of lightSurfaces) expect(contrast(light!, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(3)
     for (const surface of darkSurfaces) expect(contrast(darkValue, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+it('centres sign-in and keeps an idle primary action distinct', () => {
+  const login = ruleBody('\n.login {')
+  expect(login).toContain('min-height: 100dvh')
+  expect(login).toContain('justify-content: center')
+  expect(ruleBody('\nbutton.primary:disabled {')).toContain('background: var(--surface-2)')
+})
+
+it('gives the front windows a real segmented control', () => {
+  const tabs = ruleBody('\n.front-tabs {')
+  expect(tabs).toContain('display: inline-flex')
+  expect(tabs).toContain('border: 1px solid var(--line)')
+  expect(tabs).toContain('background: var(--surface-2)')
+  expect(ruleBody('\n.front-tab.current {')).toContain('background: var(--surface)')
+})
+
+it('puts translucent materials behind a backdrop-filter support check', () => {
+  const supports = css.indexOf('@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px)))')
+  expect(supports).toBeGreaterThan(0)
+  const block = css.slice(supports, css.indexOf('\n}\n', supports))
+  expect(block).toMatch(/\.sidebar\s*\{[^}]*backdrop-filter:\s*blur/)
+  expect(block).toMatch(/dialog\.palette[^{]*\{[^}]*backdrop-filter:\s*blur/)
+})
+
+// The front page's "Read" label is small text, not an icon, so its tone needs
+// the AA text ratio on the card surfaces it sits on.
+it('keeps the read label legible on the front page card', () => {
+  const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
+  const green = base.get('green')
+  expect(green).toBeTruthy()
+  for (const surface of ['#ffffff', '#f8f6ef']) {
+    expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
 })

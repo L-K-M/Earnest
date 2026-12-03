@@ -1,6 +1,6 @@
-import {useEffect, useId, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useId, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import type {Entry, ReaderActions, Subscription} from './reader'
+import {hasOriginalURL, type Entry, type ReaderActions, type Subscription} from './reader'
 import {readerURL} from './reader'
 import {request} from './request'
 import {Typography, settingsInput, withoutFeedOverride, type ReadingSettings} from './Settings'
@@ -11,7 +11,50 @@ import {SendActions} from './integrations/Integrations'
 import {Icon} from './Icon'
 import {longDate} from './format'
 
-export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void}) {
+// A shortcut reminder for the toolbar's spare room: keys pressed alone and
+// what they do, such as j and k for the next or previous article.
+export type KeyHint = {keys: readonly string[]; label: string}
+
+// A slim reading-progress edge at the top of the reader pane. It reads the
+// scroller directly and writes a transform, so ordinary scrolling causes no
+// React re-render. The bar is decorative: the article itself and the scroll
+// position carry the same information to assistive technology.
+function ReadingProgress({scroller, entryID}: {scroller: RefObject<HTMLDivElement | null>; entryID?: number}) {
+  const bar = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const node = scroller.current
+    if (!node) return
+    const update = () => {
+      const range = node.scrollHeight - node.clientHeight
+      const value = range > 0 ? Math.min(1, Math.max(0, node.scrollTop / range)) : 0
+      if (bar.current) bar.current.style.transform = `scaleX(${value})`
+    }
+    update()
+    node.addEventListener('scroll', update, {passive: true})
+    if (typeof ResizeObserver === 'undefined') return () => node.removeEventListener('scroll', update)
+    // The scroller's own box does not grow when its content does; observe
+    // the content too, so images, fonts and async sections refresh the bar
+    // without waiting for the user to scroll.
+    let observer = new ResizeObserver(update)
+    const observe = () => {
+      observer.disconnect()
+      observer = new ResizeObserver(update)
+      for (const target of [node, ...node.children]) observer.observe(target)
+    }
+    observe()
+    // Sections are added and replaced as summaries and bodies settle.
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observe)
+    mutations?.observe(node, {childList: true, subtree: true})
+    return () => {
+      node.removeEventListener('scroll', update)
+      observer.disconnect()
+      mutations?.disconnect()
+    }
+  }, [scroller, entryID])
+  return <div className="reader-progress" aria-hidden="true"><span ref={bar} /></div>
+}
+
+export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = []}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]}) {
   const online = useOnline()
   const ids = useId()
   const title = useRef<HTMLHeadingElement>(null)
@@ -25,6 +68,11 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const [overrideDraft, setOverrideDraft] = useState<Pick<ReadingSettings, 'theme' | 'measure' | 'font'>>(() => ({theme: typography.theme, measure: typography.measure, font: typography.font}))
   const [savingOverride, setSavingOverride] = useState(false)
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  // Some feeds carry no publisher link. Copying or sharing then uses the
+  // reader's own address, and the original is not offered at all.
+  const original = hasOriginalURL(entry) ? entry.url : undefined
+  const shareURL = original ?? window.location.href
+  const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => { title.current?.focus({preventScroll: true}) }, [entry.id])
   useEffect(() => {
     const query = window.matchMedia('(prefers-color-scheme: dark)')
@@ -43,15 +91,15 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   }
   async function copyLink() {
     try {
-      await navigator.clipboard.writeText(entry.url)
-      onNotify?.('Link to the original copied.')
+      await navigator.clipboard.writeText(shareURL)
+      onNotify?.(original ? 'Link to the original copied.' : 'Link to this article copied.')
     } catch {
       setError('Could not copy the link. Your browser may need permission to use the clipboard.')
     }
   }
   async function share() {
     try {
-      await navigator.share({title: entry.title || undefined, url: entry.url})
+      await navigator.share({title: entry.title || undefined, url: shareURL})
     } catch (cause) {
       // Closing the share sheet is a choice, not an error.
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) setError('Could not open the share sheet.')
@@ -81,23 +129,26 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const date = entry.published_at || entry.first_seen_at
   const shelf = state.shelf.value === 'done' ? 'Done' : state.shelf.value === 'later' ? 'Later' : ''
   return <article className="reader" aria-labelledby={`${ids}-title`} data-theme={surface} data-font={typography.font} style={{'--measure': typography.measure} as React.CSSProperties}>
+    <ReadingProgress scroller={scroller} entryID={entry.id} />
     <div className="reader-toolbar" role="group" aria-label="Article actions">
-      <button type="button" className="tool back" onClick={onClose} title="Back (Esc)" aria-keyshortcuts="Escape"><Icon name="back" /><span className="label">Back</span></button>
+      <button type="button" className="tool back" onClick={onClose} title="Back (Esc or c)" aria-keyshortcuts="Escape c"><Icon name="back" /><span className="label">Back</span></button>
       <span className="tool-divider" aria-hidden="true" />
       <button type="button" className="tool" data-tone="green" onClick={() => act('shelf', 'done')} title="Done (e)" aria-keyshortcuts="e"><Icon name="done" /><span className="label">Done</span></button>
       <button type="button" className="tool" data-tone="amber" aria-pressed={state.shelf.value === 'later'} onClick={() => act('shelf', state.shelf.value === 'later' ? 'none' : 'later')} title="Later (s)" aria-keyshortcuts="s"><Icon name="later" /><span className="label">Later</span></button>
       <button type="button" className="tool" data-tone="plum" aria-pressed={state.kept.value === true} onClick={() => act('kept', state.kept.value !== true)} title="Keep (f)" aria-keyshortcuts="f"><Icon name="keep" /><span className="label">Keep</span></button>
-      <button type="button" className="tool" onClick={() => act('seen', 'unseen')} title="Mark unread (m)" aria-keyshortcuts="m"><Icon name="unread" /><span className="label">Mark unread</span></button>
-      <span className="tool-spacer" />
+      <button type="button" className="tool" onClick={() => act('seen', 'unseen')} title="Mark unread (u)" aria-keyshortcuts="u m Shift+U"><Icon name="unread" /><span className="label">Mark unread</span></button>
+      {/* The hints repeat the shortcut help for sighted keyboard users; the
+          buttons carry their own keys, and ? lists every one. */}
+      <span className="tool-spacer tool-hints" aria-hidden="true">{hints.map(hint => <span key={hint.label} className="tool-hint">{hint.keys.map(key => <kbd key={key}>{key}</kbd>)}<span>{hint.label}</span></span>)}</span>
       <SendActions key={entry.id} entryID={entry.id} onNotify={onNotify} />
-      <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>
-      <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title="Copy link to the original"><Icon name="link" /><span className="label">Copy link</span></button>
+      <button type="button" className={`tool secondary copy${canShare ? ' has-share' : ''}`} onClick={() => {void copyLink()}} title={original ? 'Copy link to the original' : 'Copy link to this article'}><Icon name="link" /><span className="label">Copy link</span></button>
       {canShare && <button type="button" className="tool secondary" onClick={() => {void share()}} title="Share"><Icon name="share" /><span className="label">Share</span></button>}
+      {original && <a className="tool secondary" href={entry.url} target="_blank" rel="noopener noreferrer" title="Open original (v)" aria-keyshortcuts="v"><Icon name="external" /><span className="label">Open original</span></a>}
       <button type="button" className="tool secondary" popoverTarget={`${ids}-typography`} title="Typography for this feed"><Icon name="type" /><span className="label">Typography</span></button>
     </div>
-    <div className="reader-scroll">
+    <div className="reader-scroll" ref={scroller}>
       <header className="article-header">
-        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto"><a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a></h2>
+        <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={entry.url} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>
       </header>
       <Summary entryID={entry.id}/>

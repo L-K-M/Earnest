@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKey
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
-import {entryQuery, orderEntries, retainUnreadEntries, shortcutsAllowed, viewKey, type Entry, type EntryState, type ReaderActions, type Subscription, type View} from './reader'
+import {entryQuery, hasOriginalURL, isMarkUnreadShortcut, orderEntries, retainUnreadEntries, shortcutsAllowed, viewKey, type Entry, type EntryState, type ReaderActions, type Subscription, type View} from './reader'
 import {request} from './request'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
 import {Edition} from './pipeline/Pipeline'
@@ -271,12 +271,12 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     onMenu?.(event, entry, articleMenu(actions.state(entry), {
       open: () => open(entry),
       openTab: () => { window.open(viewHref({kind: view.kind, id: view.id}, entry.id), '_blank', 'noopener') },
-      openOriginal: () => { window.open(entry.url, '_blank', 'noopener,noreferrer') },
+      openOriginal: () => { if (hasOriginalURL(entry)) window.open(entry.url, '_blank', 'noopener,noreferrer') },
       act: (register, value) => {
         if (register === 'seen') pending.current.delete(entry.id)
         return actions.act(entry, register, value)
       },
-    }))
+    }, hasOriginalURL(entry)))
   }
 
   // move selects the row at `index`; in reading mode it opens it in place.
@@ -305,14 +305,16 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       // Enter belongs to whatever control has focus (a link, a button, the
       // summary of a brief); it opens the selection only from plain content.
       if (event.key === 'o' || event.key === 'Enter') { if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return; event.preventDefault(); open(entry); return }
-      if (event.key === 'v') { event.preventDefault(); window.open(entry.url, '_blank', 'noopener,noreferrer'); return }
+      if (event.key === 'v') { if (!hasOriginalURL(entry)) return; event.preventDefault(); window.open(entry.url, '_blank', 'noopener,noreferrer'); return }
       const state = actions.state(entry)
-      const action = event.key === 'e' ? ['shelf', 'done'] as const : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const : event.key === 'f' ? ['kept', state.kept.value !== true] as const : event.key === 'm' ? ['seen', 'unseen'] as const : null
+      // When the reader is open, App handles u and Shift+U for the displayed article.
+      const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
+      const action = event.key === 'e' ? ['shelf', 'done'] as const : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const : event.key === 'f' ? ['kept', state.kept.value !== true] as const : markUnread ? ['seen', 'unseen'] as const : null
       if (action) { event.preventDefault(); if (action[0] === 'seen') pending.current.delete(entry.id); void actions.act(entry, action[0], action[1]).catch(error => setError(error instanceof Error ? error.message : 'Could not save action.')) }
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions])
+  }, [entries, selected, shortcuts, open, move, actions, reading])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {

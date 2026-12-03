@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server-side tokens, a default Karakeep list and a default Hister label in
   Settings. See `docs/article-integrations.md`.
 - Web folder context menus offer Rename folder, Add feed and New subfolder.
+- Press `u` to mark the open or selected web article unread and `c` to close
+  the reader. With single-key shortcuts on, the toolbar uses its spare room to
+  show `j` and `k` for the next or previous article in a list and `?` for
+  every shortcut.
 - The Android reader finds text in an article with match counts and
   steps, zooms its text from 80% to 200% with a device-local setting,
   and says so when it shows a cached copy of an article.
@@ -100,6 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Mac front page's feature image fills its frame instead of letterboxing
+  inside it, matching the web client's newspaper crop.
 - The Android home-screen widget renders instead of saying it can't show
   content.
 - Android article text follows the system font size, Back closes the drawer
@@ -191,6 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
+- RSS authors written as `staff@example.com (Jane Doe)` or
+  `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
 ### Changed
 

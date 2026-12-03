@@ -101,6 +101,12 @@ describe('articleMenu', () => {
     expect(d.act.mock.calls).toEqual([['shelf', 'done'], ['shelf', 'later'], ['kept', true], ['seen', 'seen']])
   })
 
+  it('omits the original when the entry carries no publisher URL', () => {
+    const items = articleMenu(state('unseen', 'none', false), deps(), false)
+    expect(ids(items)).not.toContain('open-original')
+    expect(item(items, 'open-tab')).toBeTruthy()
+  })
+
   it('offers to undo each state an article already has', async () => {
     const d = deps()
     const later = articleMenu(state('seen', 'later', true), d)

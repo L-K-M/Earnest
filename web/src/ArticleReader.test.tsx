@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import {afterEach, expect, it, vi} from 'vitest'
-import {cleanup, render, screen, within} from '@testing-library/react'
+import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {Reader} from './ArticleReader'
+import {Reader, type KeyHint} from './ArticleReader'
 import {defaultSettings} from './Settings'
 import {request} from './request'
 import type {Entry} from './reader'
@@ -26,6 +26,43 @@ it('opens the article title in a new tab without giving the publisher an opener'
   expect(link.getAttribute('rel')).toBe('noopener noreferrer')
 })
 
+it('offers no original link when the article carries no publisher URL', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: '', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  expect(screen.queryByRole('link', {name: 'Open original'})).toBeNull()
+  const heading = screen.getByRole('heading', {name: 'An article'})
+  expect(within(heading).queryByRole('link')).toBeNull()
+  expect(within(screen.getByRole('group', {name: 'Article actions'})).getByRole('button', {name: 'Copy link'})).toBeTruthy()
+})
+
+it('labels the close and unread shortcuts and shows the shortcut hints it is given', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const reader = (hints?: KeyHint[]) => <QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} hints={hints} />
+  </QueryClientProvider>
+  const {container, rerender} = render(reader([{keys: ['j', 'k'], label: 'Next or previous'}, {keys: ['?'], label: 'All shortcuts'}]))
+  const toolbar = screen.getByRole('group', {name: 'Article actions'})
+  const back = within(toolbar).getByRole('button', {name: 'Back'})
+  expect(back.getAttribute('aria-keyshortcuts')).toBe('Escape c')
+  expect(back.getAttribute('title')).toBe('Back (Esc or c)')
+  const unread = within(toolbar).getByRole('button', {name: 'Mark unread'})
+  expect(unread.getAttribute('aria-keyshortcuts')).toBe('u m Shift+U')
+  expect(unread.getAttribute('title')).toBe('Mark unread (u)')
+  // Sit between the article's actions and the links out, hidden from
+  // assistive technology, which hears each button's own keys instead.
+  const strip = container.querySelector('.tool-hints')!
+  expect(strip.getAttribute('aria-hidden')).toBe('true')
+  expect(unread.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(strip.compareDocumentPosition(within(toolbar).getByRole('link', {name: 'Open original'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect([...strip.querySelectorAll('.tool-hint')].map(hint => [[...hint.querySelectorAll('kbd')].map(key => key.textContent), hint.textContent])).toEqual([[['j', 'k'], 'jkNext or previous'], [['?'], '?All shortcuts']])
+  rerender(reader())
+  expect(container.querySelector('.tool-hints')!.childElementCount).toBe(0)
+})
+
 it('offers a configured integration send in the article toolbar, but not an unconfigured one', async () => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
   const original = vi.mocked(request).getMockImplementation()
@@ -46,4 +83,41 @@ it('offers a configured integration send in the article toolbar, but not an unco
   } finally {
     if (original) vi.mocked(request).mockImplementation(original)
   }
+})
+
+it('shows a decorative reading progress edge without hiding the article',() => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const progress = container.querySelector('.reader-progress')
+  expect(progress?.getAttribute('aria-hidden')).toBe('true')
+  expect(progress?.previousElementSibling).toBeNull()
+  expect(screen.getByRole('heading',{name:'An article'})).toBeTruthy()
+})
+
+it('refreshes progress when content size changes without a scroll event',async () => {
+  class MockResizeObserver {
+    static instances: MockResizeObserver[] = []
+    constructor(private readonly callback: () => void) { MockResizeObserver.instances.push(this) }
+    observe() {}
+    disconnect() {}
+    fire() { this.callback() }
+  }
+  MockResizeObserver.instances = []
+  vi.stubGlobal('ResizeObserver', MockResizeObserver)
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => <div>Body</div>} />
+  </QueryClientProvider>)
+  const scroller = container.querySelector('.reader-scroll')!
+  Object.defineProperty(scroller, 'scrollHeight', {value: 200, configurable: true})
+  Object.defineProperty(scroller, 'clientHeight', {value: 100, configurable: true})
+  Object.defineProperty(scroller, 'scrollTop', {value: 50, configurable: true})
+  await waitFor(() => expect(MockResizeObserver.instances.length).toBeGreaterThan(0))
+  await act(async () => { for (const observer of MockResizeObserver.instances) observer.fire() })
+  const bar = container.querySelector('.reader-progress span') as HTMLElement
+  expect(bar.style.transform).toBe('scaleX(0.5)')
 })
