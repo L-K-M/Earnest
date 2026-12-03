@@ -13,6 +13,12 @@ export type ReaderActions = {
   act: (entry: Entry, register: Register, value: Value, kind?: 'explicit' | 'passive') => Promise<void>
 }
 export function viewKey(view: View): string { return `${view.kind}${view.id === undefined ? '' : `:${view.id}`}` }
+// A publisher link is the article's own URL. Some feeds carry none, and every
+// "open original" affordance checks this before offering a destination, so an
+// empty href cannot open a blank tab or reload the reader.
+export function hasOriginalURL(entry: Pick<Entry, 'url'>): boolean {
+  return typeof entry.url === 'string' && entry.url.trim() !== ''
+}
 export type RangeScope = {kind: 'subscriptions' | 'folder'; ids: number[]}
 
 // The sync range "Mark the rest read" covers for a view. Today covers the
@@ -61,6 +67,22 @@ export function retainUnreadEntries(previous: Entry[], fresh: Entry[], state: Re
   }
   const next = [...admitted.values()]
   return next.length === previous.length && next.every((entry, index) => entry === previous[index]) ? previous : next
+}
+
+// The palette's reading shortcuts act on the entries this view has loaded.
+// A row is a reading choice when it is unread and not Done, matching the
+// river's own unread dot.
+export function paletteUnread(entries: Entry[], state: ReaderActions['state']): Entry[] {
+  return entries.filter(entry => !entry.deleted && state(entry).seen.value === 'unseen' && state(entry).shelf.value !== 'done')
+}
+
+// The palette merges the river's cached query variants. Deduplicate by ID and
+// order newest-first, so "oldest unread" is the last row and "random" is not
+// biased toward a row that appears in several variants.
+export function newestFirst(entries: Entry[]): Entry[] {
+  const byID = new Map<number, Entry>()
+  for (const entry of entries) byID.set(entry.id, entry)
+  return [...byID.values()].sort((a, b) => b.seq - a.seq)
 }
 export function shortcutsAllowed(target: EventTarget | null, enabled: boolean): boolean {
   if (!enabled || !(target instanceof Element)) return false
