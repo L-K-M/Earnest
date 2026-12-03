@@ -294,14 +294,15 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   // once the new rows render; it follows the article, not its index, in case
   // a refresh adds newer rows above meanwhile. No further page, a failed
   // load, or a selection that moved elsewhere meanwhile drops it.
-  const continuation = useRef<{after: number; focus: boolean} | null>(null)
-  const {hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage} = list
+  const continuation = useRef<{after: number; focus: boolean; pages: number} | null>(null)
+  const {hasNextPage, isFetching, isError, fetchNextPage} = list
+  const pageCount = list.data?.pages.length ?? 0
   const advancePastEnd = useCallback((index: number, focus: boolean): boolean => {
     if (index < 0 || index !== entries.length - 1 || !hasNextPage) return false
-    continuation.current = {after: entries[index].id, focus}
-    if (!isFetchingNextPage) void fetchNextPage()
+    continuation.current = {after: entries[index].id, focus, pages: pageCount}
+    if (!isFetching) void fetchNextPage({cancelRefetch: false})
     return true
-  }, [entries, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [entries, hasNextPage, isFetching, fetchNextPage, pageCount])
   useEffect(() => {
     const pending = continuation.current
     if (!pending) return
@@ -313,10 +314,13 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     if (index >= 0 && index < entries.length - 1) {
       continuation.current = null
       move(index + 1, index, pending.focus)
-    } else if (index < 0 || (!isFetchingNextPage && (!hasNextPage || isFetchNextPageError))) {
+    } else if (index < 0 || pageCount > pending.pages || (!isFetching && (!hasNextPage || isError))) {
       continuation.current = null
+    } else if (!isFetching) {
+      // A refresh superseded the page request. Continue from its new cursor.
+      void fetchNextPage({cancelRefetch: false})
     }
-  }, [entries, selected, move, hasNextPage, isFetchingNextPage, isFetchNextPageError])
+  }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
 
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {

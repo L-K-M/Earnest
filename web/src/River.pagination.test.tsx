@@ -131,6 +131,24 @@ it.each([
   else expect(onOpen).not.toHaveBeenCalled()
 })
 
+it('continues to the next article when refresh interrupts a keyboard page load', async () => {
+  let nextPageRequests = 0
+  serve(query => {
+    if (!query.has('cursor')) return {entries: [entry(103), entry(102)], next_cursor: '102'}
+    if (++nextPageRequests === 1) return new Promise<Page>(() => {})
+    return {entries: [entry(101)]}
+  })
+  const onSelect = vi.fn()
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn(), state: value => value.state}} selected={entry(102)} onSelect={onSelect} onOpen={vi.fn()} shortcuts counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>)
+  await screen.findByText('Article 102')
+  fireEvent.keyDown(document.body, {key: 'j'})
+  await waitFor(() => expect(nextPageRequests).toBe(1))
+  fireEvent.click(screen.getByRole('button', {name: 'Refresh articles'}))
+  await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id: 101})))
+})
+
 // Moving elsewhere while the next page loads cancels the pending move, so
 // the selection does not jump when the page arrives.
 it('drops the pending move when the selection moves while the page loads', async () => {
