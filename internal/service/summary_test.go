@@ -420,6 +420,33 @@ func TestSummaryInvalidTextDoesNotPoisonCache(t *testing.T) {
 	}
 }
 
+func TestSummaryContentMapMatchesSingleLoads(t *testing.T) {
+	f := newCoreFixture(t, storetest.NewTemplate(t))
+	first := f.ingest(t, "First beacon.")
+	second := f.ingest(t, "Second beacon.")
+	missing := second + 1_000_000
+	mapSources, err := f.db.SummaryContentMap(context.Background(), f.a.UserID, []int64{first, second, missing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mapSources) != 2 {
+		t.Fatalf("map size %d, want 2", len(mapSources))
+	}
+	for _, id := range []int64{first, second} {
+		single, err := f.db.SummaryContent(context.Background(), f.a.UserID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapped := mapSources[id]
+		if mapped.EntryID != single.EntryID || mapped.Text != single.Text || mapped.Source != single.Source || mapped.Allowed != single.Allowed || mapped.ExcerptOnly != single.ExcerptOnly {
+			t.Fatalf("map entry %d = %+v, single = %+v", id, mapped, single)
+		}
+	}
+	if _, err := f.db.SummaryContent(context.Background(), f.a.UserID, missing); err == nil {
+		t.Fatal("a missing entry was found")
+	}
+}
+
 func TestGeneratedTaskStatus(t *testing.T) {
 	f := newCoreFixture(t, storetest.NewTemplate(t))
 	p := &generatedProvider{outputs: map[string]string{}}
