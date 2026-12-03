@@ -110,6 +110,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Opening an article from search, Ask, notifications, citations or
+  "More like this" marks it read, matching the river, the front page and the
+  native apps. Browsing a list still never marks anything read.
 - The Mac front page's feature image fills its frame instead of letterboxing
   inside it, matching the web client's newspaper crop.
 - The Android home-screen widget renders instead of saying it can't show
@@ -117,6 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Android article text follows the system font size, Back closes the drawer
   instead of the app, healthy feeds no longer report a failed fetch, and
   Articles on a wide screen opens with the reader pane beside the list.
+- `feed.failing` webhooks fire once when a subscribed feed turns failing.
+  After the feed recovers, the next failure queues a new delivery even if
+  the previous one is still pending.
 - Webhook signatures, and secrets in feed URLs such as `?token=`, no longer
   travel over plain HTTP to hosts outside `EARNEST_OUTBOUND_ALLOW_PRIVATE`.
   On upgrade, such feeds stop refreshing, and such webhooks are disabled
@@ -130,6 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spellings of one domain now need their own credentials.
 - Feed discovery on an international domain, such as `wİki.test`, finds
   that site's feeds instead of those of a look-alike such as `wiki.test`.
+- A request the client abandons, for example by navigating away, no longer
+  logs "API operation failed" as an error; it logs at debug.
 - Credentials work over plain HTTP again for loopback and for exact hosts
   in `EARNEST_OUTBOUND_ALLOW_PRIVATE`, such as `hister:8080`. Other HTTP
   destinations still need HTTPS, and an LLM provider with a blocked key
@@ -148,6 +156,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scrolling an Android list no longer marks articles read, so scrolling
   down and back up keeps their unread dots. As on the web, only opening an
   article, in the reader or by expanding it in Read in feed, marks it read.
+- Atom entries that carry only an update date use it as their first
+  publication date. An old backlog stays out of Today and daily volume,
+  and later edits keep the date first recorded.
 - New entries fetched together receive sequences in publisher-date order,
   so newest-first lists no longer reverse a newest-first feed batch.
 - The web reader hides the iframe's blank document between articles, and
@@ -175,6 +186,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Mark all as read" and "Mark the rest read" on Today in the web client
   leave muted feeds alone, as the Today list already does. Subscriptions
   in the API now carry `muted`, which the sync feed already reported.
+- In a web list, `j` or the down arrow on the last loaded article loads the
+  next page and moves into it, also from an open article, instead of
+  stopping until you click "More articles".
 - The web article list keeps its place while it is open. When the offline
   worker first takes over the tab, or the tab regains focus, every query
   is read again; the list no longer blanks and restarts from a saved
@@ -202,6 +216,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments feed, no longer stops `earnest serve`: comments on one post
   keep distinct identities, a repeated item is stored once, and data the
   server refuses is recorded as that feed's failure.
+- A Front page that shows no stories, as on first run before the first
+  fetches finish, takes new coverage as it arrives on the web, Mac and
+  Android instead of waiting behind "New coverage available".
 - The Android front page no longer flashes "Agent changes could not be
   refreshed" for a few seconds when the app starts or a background sync
   lands during a refresh. The warning now waits for the refresh to
@@ -212,6 +229,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- JSON reads from the API, the OpenAPI document and Google Reader are
+  gzip-compressed for clients that accept it. Sync pages, article lists and
+  subscription lists shrink about 8 to 30 times.
 - The Android app is redesigned in Material 3 Expressive: collapsing serif
   titles, a Saved destination for Kept, Later and Done, reader actions in
   thumb reach, pull to refresh, grouped Feeds with a pace menu, and rebuilt

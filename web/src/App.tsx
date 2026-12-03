@@ -10,7 +10,7 @@ import {ArticleFrame} from './ArticleFrame'
 import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
-import {hasOriginalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -30,6 +30,7 @@ import {usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
+import {LAST_VISIT_HEARTBEAT_MS, recordVisit, visitWindow} from './lastVisit'
 
 type Identity = {user_id: number; principal_id: number}
 type Toast = {id: number; message: string; undo?: () => Promise<void>}
@@ -143,8 +144,11 @@ function Session({onLogout}: {onLogout: () => void}) {
   const [onboarded, setOnboarded] = useState(false)
   const [onboardingStarted, setOnboardingStarted] = useState(false)
   const [summary, setSummary] = useState<SessionSummary>({seen:0,done:0,later:0,kept:0})
-  const [sessionStart] = useState(() => new Date().toISOString())
-  const [since] = useState(() => localStorage.getItem('earnest.lastVisit') ?? new Date(0).toISOString())
+  const [{since, sessionStart}, setVisit] = useState(visitWindow)
+  const startVisit = useCallback((value: Identity) => {
+    setVisit(visitWindow())
+    setIdentity(value)
+  }, [])
   const [toast, setToast] = useState<Toast | null>(null)
   const palette = useRef<PaletteHandle>(null)
   const drawer = useRef<HTMLDialogElement>(null)
@@ -158,7 +162,21 @@ function Session({onLogout}: {onLogout: () => void}) {
   const routeRef = useRef(route)
   useEffect(() => { routeRef.current = route })
   useEffect(() => { initializeHistory() }, [])
-  useEffect(() => { const save = () => localStorage.setItem('earnest.lastVisit', new Date().toISOString()); window.addEventListener('pagehide', save); return () => window.removeEventListener('pagehide', save) }, [])
+  useEffect(() => {
+    if (!identity) return
+    // Record the visit on a heartbeat and when the tab hides or closes, so a
+    // killed tab still leaves a recent timestamp for the next visit.
+    const save = () => recordVisit()
+    save()
+    const timer = window.setInterval(save, LAST_VISIT_HEARTBEAT_MS)
+    document.addEventListener('visibilitychange', save)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', save)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [identity])
 
   const userID = identity?.user_id ?? 0
   // The list's copy renders the article at once; marking it as old makes the
@@ -185,32 +203,6 @@ function Session({onLogout}: {onLogout: () => void}) {
   }
   const online = useOnline()
 
-  const notificationOpened = useRef(false)
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('notification')
-    if (!identity || !id || notificationOpened.current) return
-    notificationOpened.current = true
-    const url = new URL(window.location.href)
-    url.searchParams.delete('notification')
-    history.replaceState(history.state, '', url)
-    const rest = `${url.search}${url.hash}`
-    // If the reader navigates while these requests are in flight, the late
-    // response must not replace the history entry they are now on.
-    const landed = currentHref()
-    let active = true
-    if (!/^[1-9]\d*$/.test(id)) return
-    void request<components['schemas']['Notification']>(`/v1/notifications/${id}`).then(async notification => {
-      if (!active || currentHref() !== landed) return
-      const entryID = notification.entry_ids?.[0]
-      if (!entryID) { go(`/notifications/${id}${rest}`, {replace: true}); return }
-      const entry = await request<Entry>(`/v1/entries/${entryID}`)
-      if (!active || currentHref() !== landed) return
-      remember(entry); setSelected(entry)
-      go(`${frontHref('daily', entry.id)}${rest}`, {replace: true})
-    }).catch(e => {if (active && currentHref() === landed) {setError(e instanceof Error ? e.message : 'Could not open notification.'); go(`/notifications${rest}`, {replace: true})}})
-    return () => {active = false}
-  }, [identity, go, remember])
-
   const signedIn = identity !== null
   useEffect(() => {
     if (!signedIn || !('serviceWorker' in navigator)) return
@@ -224,9 +216,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => {
     let active = true
     if (!localStorage.getItem('earnest.csrf')) return
-    void request<Identity>('/v1/me').then(value => { if (active) setIdentity(value) }).catch(() => { /* Sign in again when the saved session expires. */ }).finally(() => { if (active) setChecking(false) })
+    void request<Identity>('/v1/me').then(value => { if (active) startVisit(value) }).catch(() => { /* Sign in again when the saved session expires. */ }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
-  }, [])
+  }, [startVisit])
   const subscriptions = useQuery({queryKey: ['subscriptions'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Subscription'][]>('/v1/subscriptions',{signal})})
   const folders = useQuery({queryKey: ['folders'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Folder'][]>('/v1/folders',{signal})})
   const labels = useQuery({queryKey: ['labels'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Label'][]>('/v1/labels',{signal})})
@@ -376,6 +368,65 @@ function Session({onLogout}: {onLogout: () => void}) {
     },
   }
 
+  // An explicit open from outside River can reach the reader before local
+  // sync has restored its outbox. Keep the open until the current reading
+  // state is available and give newer deliberate unread choices priority.
+  const pendingOpened = useRef(new Map<number, {entry: Entry; revision: number; choice: number}>())
+  const stateAtOpen = (entry: Entry) => {
+    const local = actions.state(entry)
+    const source = entry.state
+    return {
+      seen: source.seen.rev > local.seen.rev ? source.seen : local.seen,
+      shelf: source.shelf.rev > local.shelf.rev ? source.shelf : local.shelf,
+    }
+  }
+  const markOpened = (entry: Entry) => {
+    if (!alive.current || actions.deleted?.(entry)) return
+    const state = stateAtOpen(entry)
+    if (state.seen.value !== 'unseen' || state.shelf.value === 'done') return
+    if (!sync.ready) {
+      pendingOpened.current.set(entry.id, {entry, revision: state.seen.rev, choice: actions.seenChoices?.(entry) ?? 0})
+      return
+    }
+    void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
+  }
+  const flushOpened = useEffectEvent(() => {
+    const pending = [...pendingOpened.current.values()]
+    pendingOpened.current.clear()
+    for (const {entry, revision, choice} of pending) {
+      if (stateAtOpen(entry).seen.rev === revision && (actions.seenChoices?.(entry) ?? 0) === choice) markOpened(entry)
+    }
+  })
+  useEffect(() => { if (sync.ready) flushOpened() }, [sync.ready])
+
+  const notificationOpened = useRef(false)
+  const markNotificationOpened = useEffectEvent(markOpened)
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('notification')
+    if (!identity || !id || notificationOpened.current) return
+    notificationOpened.current = true
+    const url = new URL(window.location.href)
+    url.searchParams.delete('notification')
+    history.replaceState(history.state, '', url)
+    const rest = `${url.search}${url.hash}`
+    // If the reader navigates while these requests are in flight, the late
+    // response must not replace the history entry they are now on.
+    const landed = currentHref()
+    let active = true
+    if (!/^[1-9]\d*$/.test(id)) return
+    void request<components['schemas']['Notification']>(`/v1/notifications/${id}`).then(async notification => {
+      if (!active || currentHref() !== landed) return
+      const entryID = notification.entry_ids?.[0]
+      if (!entryID) { go(`/notifications/${id}${rest}`, {replace: true}); return }
+      const entry = await request<Entry>(`/v1/entries/${entryID}`)
+      if (!active || currentHref() !== landed) return
+      markNotificationOpened(entry)
+      remember(entry); setSelected(entry)
+      go(`${frontHref('daily', entry.id)}${rest}`, {replace: true})
+    }).catch(e => {if (active && currentHref() === landed) {setError(e instanceof Error ? e.message : 'Could not open notification.'); go(`/notifications${rest}`, {replace: true})}})
+    return () => {active = false}
+  }, [identity, go, remember])
+
   const openArticle = useCallback((entry: Entry, options: {view?: ViewRef | FrontTarget; mode?: OpenMode} = {}) => {
     if (!alive.current) return
     remember(entry)
@@ -396,18 +447,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     if (routeRef.current.name !== 'front' || routeRef.current.entry === undefined) {
       frontScroll.current = document.querySelector('.front')?.scrollTop ?? 0
     }
-    const state = actions.state(entry)
-    if (!actions.deleted?.(entry) && state.seen.value === 'unseen' && state.shelf.value !== 'done') {
-      void actions.act(entry, 'seen', 'seen', 'passive').catch(error => setError(error instanceof Error ? error.message : 'Could not save reading progress.'))
-    }
+    markOpened(entry)
     const period: FrontPeriod = routeRef.current.name === 'front' ? routeRef.current.period : 'daily'
     openArticle(entry, {view: {kind: 'front', period}, mode: mode ?? (routeRef.current.name === 'front' && routeRef.current.entry !== undefined ? 'replace' : 'push')})
   }
-  const openElsewhere = useCallback((entry: Entry) => {
-    const now = routeRef.current
-    const target = now.name === 'river' ? now.view : now.name === 'front' ? {kind: 'front' as const, period: now.period} : DAILY
-    return openArticle(entry, {view: target, mode: 'push'})
-  }, [openArticle])
+  const openElsewhere = (entry: Entry) => {
+    markOpened(entry)
+    openArticle(entry, {mode: 'push'})
+  }
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {
     if (!alive.current) return
@@ -552,13 +599,14 @@ function Session({onLogout}: {onLogout: () => void}) {
     }))
   }
   function showArticleMenu(event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) {
+    const original = originalURL(entry)
     showMenu(event, `${entry.title || 'Untitled'} actions`, tidy([
       ...items,
       SEPARATOR,
       markUpToHere(entry, view, subs, {markRange, confirm: confirmAction, notify}),
-      ...(hasOriginalURL(entry) ? [{id: 'copy-original', label: 'Copy link to the original', icon: 'link' as const, run: async () => {
+      ...(original ? [{id: 'copy-original', label: 'Copy link to the original', icon: 'link' as const, run: async () => {
         if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost.')
-        await navigator.clipboard.writeText(entry.url)
+        await navigator.clipboard.writeText(original)
         notify('Link to the original copied.')
       }}] : []),
     ]))
@@ -575,7 +623,10 @@ function Session({onLogout}: {onLogout: () => void}) {
     articleCommand('later', 'Toggle Later', 's', entry => actions.act(entry,'shelf',actions.state(entry).shelf.value === 'later' ? 'none' : 'later')),
     articleCommand('keep', 'Toggle Keep', 'f', entry => actions.act(entry,'kept',actions.state(entry).kept.value !== true)),
     articleCommand('unread', 'Mark unread', 'u', entry => actions.act(entry,'seen','unseen')),
-    articleCommand('original', 'Open original', 'v', entry => {window.open(entry.url, '_blank', 'noopener,noreferrer')}, current ? hasOriginalURL(current) : false),
+    articleCommand('original', 'Open original', 'v', entry => {
+      const original = originalURL(entry)
+      if (original) window.open(original, '_blank', 'noopener,noreferrer')
+    }, Boolean(current && originalURL(current))),
     articleCommand('copy-link', 'Copy Earnest link to the article', '', async entry => {
       // The clipboard API exists only in secure contexts (HTTPS or localhost).
       if (!navigator.clipboard) throw new Error('Copying needs Earnest on HTTPS or localhost. Copy the address bar instead.')
@@ -589,11 +640,11 @@ function Session({onLogout}: {onLogout: () => void}) {
     ...(route.name === 'river' ? [
       {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const oldest = paletteEntries[paletteEntries.length - 1]
-        if (oldest) go(viewHref(view, oldest.id))
+        if (oldest) { markOpened(oldest); go(viewHref(view, oldest.id)) }
       }},
       {id:'random-unread', title:'Open a random unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const pick = paletteEntries[Math.floor(Math.random() * paletteEntries.length)]
-        if (pick) go(viewHref(view, pick.id))
+        if (pick) { markOpened(pick); go(viewHref(view, pick.id)) }
       }},
     ] : []),
     {id:'subscribe', title:'Subscribe to a feed', group:'Feeds', run:() => {go('/feeds#subscribe')}},
@@ -612,7 +663,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     try {
       const result = await request<{csrf_token: string}>('/v1/session/login', {method:'POST', body:JSON.stringify(credentials)})
       setCSRF(result.csrf_token)
-      setIdentity(await request<Identity>('/v1/me')); setError('')
+      startVisit(await request<Identity>('/v1/me')); setError('')
       return null
     } catch (error) {
       // The server's problem titles are terse; say what to do instead.
@@ -670,7 +721,7 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={entry => openArticle(entry, {mode: 'push'})} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }

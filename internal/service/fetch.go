@@ -166,6 +166,9 @@ type ingestChange struct {
 	// candidates are the item's thumbnail image URLs, best first, chosen
 	// before the transaction so HTML is not parsed under the core lock.
 	candidates []string
+	// datedByUpdate marks an item whose publication date is its update
+	// date, because the publisher gave no publication date.
+	datedByUpdate bool
 }
 
 // RecordFetch commits identity/content versions, user events and health together.
@@ -195,7 +198,20 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 	}
 	prepared := make([]ingestChange, 0, len(outcome.Items))
 	identities := map[string]bool{}
+	// dated replaces outcome.Items, so the posting cadence below learns from
+	// the same publication dates that are stored. It holds the same items in
+	// the same order as prepared.
+	dated := make([]IngestItem, 0, len(outcome.Items))
 	for _, item := range outcome.Items {
+		// Atom requires <updated> but not <published>, and many feeds send
+		// only the former. Such an item was published no later than its
+		// update, not when this fetch happened to find it.
+		datedByUpdate := item.PublicationFromUpdate && item.PublishedAt == nil && item.UpdatedAt != nil
+		if datedByUpdate {
+			at := *item.UpdatedAt
+			item.PublishedAt = &at
+		}
+		dated = append(dated, item)
 		identity, err := decodeHash(item.IdentityHash)
 		if err != nil {
 			return IngestSummary{}, err
@@ -235,8 +251,9 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 				legacy = nil
 			}
 		}
-		prepared = append(prepared, ingestChange{item: item, excerptOnly: excerptOnly, identity: identity, legacy: legacy, content: content, candidates: thumbnailCandidates(item)})
+		prepared = append(prepared, ingestChange{item: item, excerptOnly: excerptOnly, identity: identity, legacy: legacy, content: content, candidates: thumbnailCandidates(item), datedByUpdate: datedByUpdate})
 	}
+	outcome.Items = dated
 	summary := IngestSummary{}
 	var newEntries []int64
 	// requeue holds unchanged entries whose thumbnail candidates are new or
@@ -265,7 +282,7 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 		}
 		adopted := []int64{}
 		changes := make([]ingestChange, 0, len(prepared))
-		for _, p := range prepared {
+		for i, p := range prepared {
 			var oldHash []byte
 			var guid, rawURL, title, author, language string
 			var pub, updated *time.Time
@@ -329,6 +346,13 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 				changes = append(changes, p)
 				summary.Updated++
 				continue
+			}
+			if p.datedByUpdate && pub != nil {
+				// The date first stored stays: an edit moves <updated>, not
+				// the article's publication, so it never returns to Today,
+				// and the posting cadence does not count it as a new post.
+				p.item.PublishedAt = pub
+				outcome.Items[i].PublishedAt = pub
 			}
 			var oldEnclosures []Enclosure
 			if err := json.Unmarshal(enclosures, &oldEnclosures); err != nil {
@@ -626,7 +650,8 @@ func (s *Service) fetchHealth(ctx context.Context, tx pgx.Tx, o FetchOutcome, re
 	// This is the only scheduling deadline calculation. A fetcher must not
 	// supply a later deadline that can bypass the healthy-feed policy.
 	next := receipt.Add(delay)
-	if _, err := tx.Exec(ctx, `UPDATE feeds SET last_attempt_at=$2,last_http_status=$3,error_class=$4,error_message=$5,consecutive_failures=$6,
+	var turnedFailing bool
+	if err := tx.QueryRow(ctx, `UPDATE feeds SET last_attempt_at=$2,last_http_status=$3,error_class=$4,error_message=$5,consecutive_failures=$6,
  backoff=$7*interval '1 second',fetch_interval=$8*interval '1 second',next_fetch_at=$9,lease_until=NULL,
  last_success_at=CASE WHEN $10 THEN last_success_at ELSE $11 END,
  etag=CASE WHEN $10 OR ($12='' AND $13) THEN etag ELSE nullif($12,'') END,
@@ -634,8 +659,13 @@ func (s *Service) fetchHealth(ctx context.Context, tx pgx.Tx, o FetchOutcome, re
  permanent_redirect_url=coalesce(nullif($15,''),permanent_redirect_url),item_count=item_count+$16,last_item_count=$17,
  posting_interval=CASE WHEN $10 THEN posting_interval ELSE nullif($18::double precision,0)*interval '1 second' END,
  posting_sample_at=CASE WHEN $10 THEN posting_sample_at ELSE $19 END
- WHERE id=$1`, o.FeedID, o.AttemptedAt.UTC(), status, errorClass, errorMessage, failures, backoff.Seconds(), nextInterval.Seconds(), next, o.Status == FetchFailed, receipt, o.ETag, o.Status == FetchNotModified, o.LastModified, o.PermanentRedirectURL, summary.Created, len(o.Items), cadence.interval.Seconds(), cadence.latest); err != nil {
+ WHERE id=$1 RETURNING consecutive_failures=1 AND $10`, o.FeedID, o.AttemptedAt.UTC(), status, errorClass, errorMessage, failures, backoff.Seconds(), nextInterval.Seconds(), next, o.Status == FetchFailed, receipt, o.ETag, o.Status == FetchNotModified, o.LastModified, o.PermanentRedirectURL, summary.Created, len(o.Items), cadence.interval.Seconds(), cadence.latest).Scan(&turnedFailing); err != nil {
 		return fmt.Errorf("record feed health: %w", err)
+	}
+	if turnedFailing {
+		if err := s.emitFeedFailing(ctx, tx, o.FeedID); err != nil {
+			return err
+		}
 	}
 	if o.Status != FetchFailed && o.Feed != nil {
 		language := o.Feed.Language

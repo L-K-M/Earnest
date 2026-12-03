@@ -15,14 +15,18 @@ const {act, entries, listMounted, listSeenChoices, seenChoices} = vi.hoisted(() 
 })
 vi.mock('react-dom/client',() => ({createRoot:vi.fn()}))
 vi.mock('./request',async original => ({...await original<typeof import('./request')>(), request:vi.fn(), setCSRF:vi.fn()}))
-vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act,seenChoices,actRange:vi.fn(),retry:vi.fn(),status:'Reading actions synced.',error:''})}))
+vi.mock('./syncBridge',() => ({useReaderSync:() => ({state:(value: Entry) => value.state,act,seenChoices,actRange:vi.fn(),retry:vi.fn(),ready:true,status:'Reading actions synced.',error:''})}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn().mockResolvedValue(undefined)}))
 vi.mock('./River',() => ({River: function River({view,actions,onOpen,unreadOnly,onUnreadOnlyChange}: {view: View; actions: ReaderActions; onOpen: (entry: Entry) => void; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void}) {
   useState(() => {listMounted(view); listSeenChoices(actions.seenChoices); return null})
   return <section data-unread-only={unreadOnly}><h2>{view.title} list</h2><button aria-pressed={!unreadOnly} onClick={() => onUnreadOnlyChange?.(false)}>Show all</button><button aria-pressed={unreadOnly} onClick={() => onUnreadOnlyChange?.(true)}>Show only unread</button>{entries.map(entry => <button key={entry.id} onClick={() => onOpen(entry as Entry)}>Open {entry.title}</button>)}</section>
 }}))
 vi.mock('./FrontPage',() => ({FrontPage:({onOpen}: {onOpen: (entry: Entry) => void}) => <section><h2>Front page list</h2><button onClick={() => onOpen(entries[0] as Entry)}>Open front story</button></section>}))
-vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,settings,hints = []}: {entry: Entry; onClose: () => void; settings: ReadingSettings; hints?: readonly KeyHint[]}) => <article><h2>{entry.title}</h2><button onClick={onClose}>Back</button><p data-testid="hints" data-settings-rev={settings.rev}>{hints.map(hint => `${hint.keys.join(' ')}: ${hint.label}`).join('; ')}</p></article>}))
+vi.mock('./search/Search', async importOriginal => {
+  const actual = await importOriginal<typeof import('./search/Search')>()
+  return {...actual, Search: ({onOpen}: {onOpen: (entry: Entry) => void}) => <section><h2>Search results</h2><button onClick={() => onOpen(entries[0] as Entry)}>Open search result</button></section>}
+})
+vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,onOpen,settings,hints = []}: {entry: Entry; onClose: () => void; onOpen?: (entry: Entry) => void; settings: ReadingSettings; hints?: readonly KeyHint[]}) => <article><h2>{entry.title}</h2><button onClick={onClose}>Back</button>{onOpen && <button onClick={() => onOpen(entries[1] as Entry)}>Open similar</button>}<p data-testid="hints" data-settings-rev={settings.rev}>{hints.map(hint => `${hint.keys.join(' ')}: ${hint.label}`).join('; ')}</p></article>}))
 
 let queryClient: QueryClient
 beforeEach(async () => {
@@ -148,6 +152,23 @@ it('opens a front-page story as an explicit read and does not write on render', 
   fireEvent.click(screen.getByRole('button', {name: 'Open front story'}))
   await waitFor(() => expect(location.pathname).toBe('/front/articles/4'))
   await waitFor(() => expect(act).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive'))
+})
+
+it('marks an article opened from search read, like opening it from a list', async () => {
+  await start('/search?q=rust')
+  await screen.findByRole('heading', {name: 'Search results'}, {timeout: 5000})
+  expect(act).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name: 'Open search result'}))
+  await waitFor(() => expect(location.pathname).toBe('/front/articles/4'))
+  await waitFor(() => expect(act).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive'))
+})
+
+it('marks an article opened from the reader read', async () => {
+  await start('/feeds/8/articles/4')
+  await screen.findByRole('heading', {name: 'Article 4'}, {timeout: 5000})
+  expect(act).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name: 'Open similar'}))
+  await waitFor(() => expect(act).toHaveBeenCalledWith(entries[1], 'seen', 'seen', 'passive'))
 })
 
 it('explains an article that no longer exists instead of showing a blank pane', async () => {

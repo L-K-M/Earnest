@@ -76,7 +76,8 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    Each of these applies at once and offers Undo (`z`) in a short notice that
    restores the registers it changed. `j` and `k` select, and while an article
    is open they open the next or previous one in place, so Back still returns
-   to the list. Arrow keys, Home and End move through the list whether or not
+   to the list. `j` or the down arrow on the last loaded article loads the
+   next page and moves into it. Arrow keys, Home and End move through the list whether or not
    single-key shortcuts are on. `o` or Enter opens, Escape or `c` closes, `v`
    opens the original, `g` then `t`, `e`, `l`, `k` or `d` goes to Today,
    Edition, Later, Kept or Done (`f`, `s`, `a`, `n` and `r` reach the other

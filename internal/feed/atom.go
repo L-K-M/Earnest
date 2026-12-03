@@ -31,7 +31,7 @@ func parseAtom(root *node, opts ParseOptions, limits Limits) (*Feed, error) {
 // specification, so they need no stability heuristic. Relative URLs resolve
 // against xml:base, then the feed link, then the feed URL.
 func parseAtomEntry(n *node, feedLang string, is03 bool, feedLink, feedURL string) Item {
-	it := Item{Language: feedLang}
+	it := Item{Language: feedLang, PublicationFromUpdate: true}
 	if lang := n.attr(nsXML, "lang"); lang != "" {
 		it.Language = lang
 	}

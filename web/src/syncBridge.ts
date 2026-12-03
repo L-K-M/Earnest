@@ -21,6 +21,7 @@ const syncRequest: RequestFn = async <T,>(path: string, options?: RequestInit): 
 export function useReaderSync(identity: {user_id: number; principal_id: number} | null, onChanges: (reason?: 'generation') => void) {
   const runtime = useRef<ReaderSync | null>(null)
   const [status, setStatus] = useState('Opening sync…')
+  const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [, setRevision] = useState(0)
@@ -47,6 +48,7 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
       let lastGeneration=''
       const unsubscribe=sync.subscribe(value=>{
         if (!alive) return
+        setReady(value.bootstrapped)
         setStatus(value.bootstrapped ? (value.outboxSize ? `${value.outboxSize} reading action(s) waiting to sync.` : 'Reading actions synced.') : 'Restoring reading state…')
         const cursor=`${value.cursor.generation}:${value.cursor.rev}`
         if (cursor !== lastCursor) {
@@ -60,11 +62,11 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
       await sync.start()
       return cleanup
     }
-    void start().then(stop=>{if(!alive)stop?.()}).catch(error=>{cleanup?.();if(alive){runtime.current=null;setError(error instanceof Error ? error.message : 'Could not start sync.')}})
+    void start().then(stop=>{if(!alive)stop?.()}).catch(error=>{cleanup?.();if(alive){runtime.current=null;setReady(false);setError(error instanceof Error ? error.message : 'Could not start sync.')}})
     return () => {alive=false;cleanup?.();runtime.current=null}
   },[principal,userID,attempt])
   return {
-    status,error,
+    ready,status,error,
     deleted:(entry:Entry):boolean => entry.deleted || runtime.current?.isDeleted(BigInt(entry.id)) === true,
     state:(entry:Entry):EntryState => {
       const sync=runtime.current

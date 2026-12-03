@@ -22,7 +22,7 @@ function entry(seq: number): Entry {
 }
 
 type Page = {entries: Entry[]; next_cursor?: string}
-function serve(page: (query: URLSearchParams) => Page, position: () => Promise<{seq: number}> = async () => ({seq: 9999})) {
+function serve(page: (query: URLSearchParams) => Page | Promise<Page>, position: () => Promise<{seq: number}> = async () => ({seq: 9999})) {
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/pipeline') return {blurb: 'disabled'}
     if (path.startsWith('/v1/positions/')) return position()
@@ -105,4 +105,78 @@ it('refreshes from the newest page and follows its updated older-page cursor', a
   await waitFor(() => expect(listed()).toEqual([104, 103, 102, 101]))
   expect(queries().map(query => query.get('cursor'))).toEqual([null, '102', null, '103'])
   expect(queries().every(query => query.get('direction') === 'backward' && !query.has('after_seq'))).toBe(true)
+})
+
+// Keyboard reading does not stop at the page boundary: j (or the down arrow)
+// on the last loaded article fetches the next page and moves into it, and
+// while an article is open it opens the next one in place, as j does within
+// a page.
+it.each([
+  {key: 'j', reading: false},
+  {key: 'j', reading: true},
+  {key: 'ArrowDown', reading: false},
+])('$key on the last loaded article loads the next page (reading: $reading)', async ({key, reading}) => {
+  serve(query => ({entries: query.has('cursor') ? [entry(101), entry(100)] : [entry(103), entry(102)], next_cursor: query.has('cursor') ? undefined : '102'}))
+  const onSelect = vi.fn()
+  const onOpen = vi.fn()
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state}} selected={entry(102)} onSelect={onSelect} onOpen={onOpen} shortcuts reading={reading} counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>)
+  await screen.findByText('Article 102')
+  const target = key === 'ArrowDown' ? screen.getByLabelText('Article list') : document.body
+  fireEvent.keyDown(target, {key})
+  await waitFor(() => expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({id: 101})))
+  expect(queries().at(-1)?.get('cursor')).toBe('102')
+  if (reading) expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 101}), 'replace')
+  else expect(onOpen).not.toHaveBeenCalled()
+})
+
+it('continues to the next article when refresh interrupts a keyboard page load', async () => {
+  let nextPageRequests = 0
+  serve(query => {
+    if (!query.has('cursor')) return {entries: [entry(103), entry(102)], next_cursor: '102'}
+    if (++nextPageRequests === 1) return new Promise<Page>(() => {})
+    return {entries: [entry(101)]}
+  })
+  const onSelect = vi.fn()
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn(), state: value => value.state}} selected={entry(102)} onSelect={onSelect} onOpen={vi.fn()} shortcuts counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>)
+  await screen.findByText('Article 102')
+  fireEvent.keyDown(document.body, {key: 'j'})
+  await waitFor(() => expect(nextPageRequests).toBe(1))
+  fireEvent.click(screen.getByRole('button', {name: 'Refresh articles'}))
+  await waitFor(() => expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id: 101})))
+})
+
+// Moving elsewhere while the next page loads cancels the pending move, so
+// the selection does not jump when the page arrives.
+it('drops the pending move when the selection moves while the page loads', async () => {
+  let release: (page: Page) => void = () => {}
+  serve(query => query.has('cursor') ? new Promise<Page>(resolve => {release = resolve}) : {entries: [entry(103), entry(102)], next_cursor: '102'})
+  const onSelect = vi.fn()
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const tree = (selected: Entry) => <QueryClientProvider client={client}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state}} selected={selected} onSelect={onSelect} onOpen={vi.fn()} shortcuts counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>
+  const {rerender} = render(tree(entry(102)))
+  await screen.findByText('Article 102')
+  fireEvent.keyDown(document.body, {key: 'j'})
+  await waitFor(() => expect(queries().at(-1)?.get('cursor')).toBe('102'))
+  rerender(tree(entry(103)))
+  release({entries: [entry(101), entry(100)]})
+  await screen.findByText('Article 101')
+  expect(onSelect).not.toHaveBeenCalledWith(expect.objectContaining({id: 101}))
+})
+
+it('stays on the last article when there is no further page', async () => {
+  serve(() => ({entries: [entry(103), entry(102)]}))
+  const onSelect = vi.fn()
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <River view={{kind: 'folder', id: 7, title: 'Folder'}} subscriptions={[]} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state}} selected={entry(102)} onSelect={onSelect} onOpen={vi.fn()} shortcuts counts={false} summary={{seen: 0, done: 0, later: 0, kept: 0}} />
+  </QueryClientProvider>)
+  await screen.findByText('Article 102')
+  fireEvent.keyDown(document.body, {key: 'j'})
+  await waitFor(() => expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({id: 102})))
+  expect(queries()).toHaveLength(1)
 })

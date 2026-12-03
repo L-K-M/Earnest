@@ -21,6 +21,7 @@ import (
 	"github.com/L-K-M/Earnest/internal/compat/greader"
 	"github.com/L-K-M/Earnest/internal/config"
 	"github.com/L-K-M/Earnest/internal/fetcher"
+	"github.com/L-K-M/Earnest/internal/httpgzip"
 	"github.com/L-K-M/Earnest/internal/imageproxy"
 	"github.com/L-K-M/Earnest/internal/llm"
 	"github.com/L-K-M/Earnest/internal/mcp"
@@ -238,9 +239,11 @@ func buildMux(baseURL string, svc *service.Service, auth *service.Auth, logger *
 func buildMuxWithWeb(baseURL, contentOrigin string, svc *service.Service, auth *service.Auth, logger *slog.Logger, registry *metrics.Registry, content *web.Content, vapidPublicKey ...string) *http.ServeMux {
 	apiHandler := api.New(svc, auth, logger, baseURL, content, vapidPublicKey...)
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", modelHandler(svc, apiHandler))
-	mux.Handle("/openapi.json", apiHandler)
-	mux.Handle("/api/greader/", greader.New(svc, auth, logger))
+	// JSON reads are compressed for clients that accept gzip. MCP and the
+	// web bundle keep their own encodings: the bundle is precompressed.
+	mux.Handle("/v1/", httpgzip.JSON(modelHandler(svc, apiHandler)))
+	mux.Handle("/openapi.json", httpgzip.JSON(apiHandler))
+	mux.Handle("/api/greader/", httpgzip.JSON(greader.New(svc, auth, logger)))
 	mux.Handle("/mcp", modelHandler(svc, mcp.New(svc, auth, baseURL, logger)))
 	mux.HandleFunc("/llms.txt", mcp.LLMS)
 	mux.Handle("/metrics", registry)

@@ -2,7 +2,7 @@ import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKey
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
-import {entryQuery, hasOriginalURL, isMarkUnreadShortcut, orderEntries, retainUnreadEntries, shortcutsAllowed, viewKey, type Entry, type EntryState, type ReaderActions, type Subscription, type View} from './reader'
+import {entryQuery, originalURL, isMarkUnreadShortcut, orderEntries, retainUnreadEntries, shortcutsAllowed, viewKey, type Entry, type EntryState, type ReaderActions, type Subscription, type View} from './reader'
 import {request} from './request'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
 import {Edition} from './pipeline/Pipeline'
@@ -268,15 +268,16 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   // A row's menu offers what its shortcuts do. As with "m", a deliberate read
   // or unread replaces the row's queued passive seen.
   function rowMenu(event: ReactMouseEvent<HTMLElement>, entry: Entry) {
+    const original = originalURL(entry)
     onMenu?.(event, entry, articleMenu(actions.state(entry), {
       open: () => open(entry),
       openTab: () => { window.open(viewHref({kind: view.kind, id: view.id}, entry.id), '_blank', 'noopener') },
-      openOriginal: () => { if (hasOriginalURL(entry)) window.open(entry.url, '_blank', 'noopener,noreferrer') },
+      openOriginal: () => { if (original) window.open(original, '_blank', 'noopener,noreferrer') },
       act: (register, value) => {
         if (register === 'seen') pending.current.delete(entry.id)
         return actions.act(entry, register, value)
       },
-    }, hasOriginalURL(entry)))
+    }, Boolean(original)))
   }
 
   // move selects the row at `index`; in reading mode it opens it in place.
@@ -289,23 +290,70 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     if (reading && from !== index) open(target, 'replace')
   }, [entries, onSelect, virtual, reading, open])
 
+  // Moving down from the last loaded article loads the next page first, so
+  // keyboard reading does not stop at the page boundary. The move finishes
+  // once the new rows render; it follows the article, not its index, in case
+  // a refresh adds newer rows above meanwhile. No further page, a failed
+  // load, or a selection that moved elsewhere meanwhile drops it.
+  const continuation = useRef<{after: number; focus: boolean; pages: number} | null>(null)
+  const {hasNextPage, isFetching, isError, fetchNextPage} = list
+  const pageCount = list.data?.pages.length ?? 0
+  const advancePastEnd = useCallback((index: number, focus: boolean): boolean => {
+    if (index < 0 || index !== entries.length - 1 || !hasNextPage) return false
+    continuation.current = {after: entries[index].id, focus, pages: pageCount}
+    if (!isFetching) void fetchNextPage({cancelRefetch: false})
+    return true
+  }, [entries, hasNextPage, isFetching, fetchNextPage, pageCount])
+  useEffect(() => {
+    const pending = continuation.current
+    if (!pending) return
+    if (selected?.id !== pending.after) {
+      continuation.current = null
+      return
+    }
+    const index = entries.findIndex(entry => entry.id === pending.after)
+    if (index >= 0 && index < entries.length - 1) {
+      continuation.current = null
+      move(index + 1, index, pending.focus)
+    } else if (index < 0 || pageCount > pending.pages || (!isFetching && (!hasNextPage || isError))) {
+      continuation.current = null
+    } else if (!isFetching) {
+      // A refresh superseded the page request. Continue from its new cursor.
+      void fetchNextPage({cancelRefetch: false})
+    }
+  }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
+
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
+      // An empty list has no end to start from; j and k are no-ops too.
+      if (entries.length === 0) return
       const index = entries.findIndex(entry => entry.id === selected?.id)
-      const entry = entries[Math.max(0, index)]
-      if (!entry) return
+      // j and k can start from nothing by choosing an end of the list. Every
+      // other single-key action needs a selected row: acting on the first
+      // article just because none was selected marks or opens the wrong one.
+      if (index < 0 && event.key !== 'j' && event.key !== 'k') return
+      const entry = index < 0 ? undefined : entries[index]
+      if (!entry && index >= 0) return
       if (event.key === 'j' || event.key === 'k') {
         event.preventDefault()
-        const next = index < 0 ? (event.key === 'j' ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'j' ? 1 : -1)))
         const inList = event.target instanceof Node && Boolean(scroller.current?.contains(event.target))
+        if (event.key === 'j' && advancePastEnd(index, inList)) return
+        const next = index < 0 ? (event.key === 'j' ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, index + (event.key === 'j' ? 1 : -1)))
         move(next, index, inList)
         return
       }
+      if (!entry) return
       // Enter belongs to whatever control has focus (a link, a button, the
       // summary of a brief); it opens the selection only from plain content.
       if (event.key === 'o' || event.key === 'Enter') { if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return; event.preventDefault(); open(entry); return }
-      if (event.key === 'v') { if (!hasOriginalURL(entry)) return; event.preventDefault(); window.open(entry.url, '_blank', 'noopener,noreferrer'); return }
+      if (event.key === 'v') {
+        const original = originalURL(entry)
+        if (!original) return
+        event.preventDefault()
+        window.open(original, '_blank', 'noopener,noreferrer')
+        return
+      }
       const state = actions.state(entry)
       // When the reader is open, App handles u and Shift+U for the displayed article.
       const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
@@ -314,12 +362,16 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions, reading])
+  }, [entries, selected, shortcuts, open, move, actions, reading, advancePastEnd])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.metaKey || event.altKey || !entries.length) return
     const index = entries.findIndex(entry => entry.id === selected?.id)
+    if (event.key === 'ArrowDown' && advancePastEnd(index, true)) {
+      event.preventDefault()
+      return
+    }
     const next = event.key === 'ArrowDown' ? Math.min(entries.length - 1, index + 1)
       : event.key === 'ArrowUp' ? Math.max(0, index < 0 ? 0 : index - 1)
       : event.key === 'Home' ? 0
