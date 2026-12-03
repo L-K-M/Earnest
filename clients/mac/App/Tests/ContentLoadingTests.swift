@@ -111,6 +111,33 @@ import Network
         }
     }
 
+    /// A rejected signed-content URL is a stale content link, not a dead API
+    /// session. The reader must fall back to authenticated content and stay
+    /// signed in; only an authenticated API failure may sign the user out.
+    func testStaleSignedContentFallsBackWithoutSigningOut() async throws {
+        let (directory, defaults, store, identity, _) = try offlineFixture()
+        defer { defaults.removePersistentDomain(forName: defaultsSuite) }
+        let session = ContentHTTP.install([
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .signed(mode: "proxied"),
+            .init(path: "/article/42", status: 401, body: "{}"),
+            .init(path: "/v1/entries/42/content", body: #"{"entry_id":42,"html":"<p>Fallback</p>","text":"","sanitizer_version":1,"source":"feed"}"#),
+        ])
+        let api = try EarnestAPI(baseURL: identity.server, tokenStore: ContentTokens(), session: session)
+        let model = AppModel(api: api, serverURL: identity.server, identities: store, cacheDirectory: directory)
+        let window = WindowModel(app: model, section: .allArticles)
+        defer { model.signOut(); session.invalidateAndCancel() }
+        model.loggedIn = true
+        let online = try await model.establishSession()
+        XCTAssertTrue(online)
+        window.selectFromList(42)
+        try await waitForArticle(window, model)
+        XCTAssertEqual(window.html, "<p>Fallback</p>")
+        XCTAssertTrue(model.loggedIn, "A stale content signature must not end the API session")
+        XCTAssertNil(model.error)
+        ContentHTTP.assertFinished()
+    }
+
     func testEventServerFailureUsesRetryNoteAndUnauthorizedSignsOut() async throws {
         for status in [500, 401] {
             let requested = expectation(description: "Event stream connected")

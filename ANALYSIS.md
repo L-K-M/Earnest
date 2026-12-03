@@ -3,7 +3,8 @@
 Consolidated on 2026-12-02 from concurrent full project reviews against
 baseline `9aa23dc93cafa1a5423ae4cf1b3dafdbbde0f9a9` (Codex and several
 agents, including passes that ran the web client live at several window sizes
-audited the rendered DOM with axe-core, and reviewed the macOS client). The
+audited the rendered DOM with axe-core, reviewed the macOS client and
+load-tested a seeded 210,000-entry account). The
 earlier review records under `docs/plans/` remain historical evidence; this
 document is the forward-looking, shovel-ready list. Duplicate findings from
 the passes are folded together under one entry.
@@ -35,9 +36,9 @@ remaining backlog because the implementation and local verification are done.
 | Item | Result |
 | --- | --- |
 | Mac sync repeatedly decoded the full snapshot for each change page | Merged in #237: the pull loop carries the applied cursor; a counting-store regression and all 154 EarnestKit tests pass. GLM review completed with zero actionable suggestions. |
-| Front-page images and refresh status shifted the paper | PR #239 reserves image frames and status space; delayed-image browser measurement reduced total CLS from 0.116 to 0.0044, with the remainder in the sidebar sync label. |
+| Front-page images and refresh status shifted the paper | Merged in #239: image frames and status space are stable; delayed-image browser measurement reduced total CLS from 0.116 to 0.0044, with the remainder in the sidebar sync label. The first GLM round's minor test-wait suggestion was fixed, and the second round found no actionable issues. |
 | URL-less web entries exposed dead original-link actions | Merged in #234 by concurrent work: original URLs are validated and unavailable Open original, Copy link and Share actions are removed across reader, list, menu and palette. This review's duplicate PR #244 was closed without merging. |
-| Android offline article cache grew without bound | PR #245 adds a per-account 200-item LRU, transactional recency updates, a 2-to-3 migration and cache/upgrade regressions. |
+| Android offline article cache grew without bound | PR #245 adds a per-account 200-item LRU, transactional recency updates, a 2-to-3 migration and cache/upgrade regressions. The first GLM round's minor migration-assertion suggestion is fixed. Second-round CI is fully green; its GLM review remained queued for about an hour at handoff. |
 | Single-key web actions fell back to the first row with no selection | PR #232: `e/s/f/m/o/v` now wait for a selected row; `j`/`k` still start from a list end. Red/green regression plus reviewer-requested `j`/`k` coverage. |
 | Today's agent changes were fetched back to the epoch on a first visit | PR #236: the window falls back to one day, the stored visit is monotonic and refreshed on a heartbeat and hide, and future or corrupt values fall back. |
 | Clearing a numeric setting saved NaN as null | PR #238: River retention and Measure keep their previous finite value when cleared; typing a replacement still works. |
@@ -45,23 +46,68 @@ remaining backlog because the implementation and local verification are done.
 | Opening an article outside a list did not mark it read | PR #235: search, Ask, notifications, citations and "More like this" now write the same passive read mark as the river and front page, with regression tests for the search, notification, already-seen and reader-open paths. |
 | The front page read three queries per story | PR #253: entries, representative excerpts and feature images load in batches, and summary coverage uses one visibility query plus one content query. |
 | The Mac front page image letterboxed | PR #262: the feature image covers and clips its frame, matching the web newspaper crop. |
+| Web materials, segmented front windows, sign-in composition, file inputs, search guidance, palette depth | Merged in #250: 806 web tests plus typecheck, lint, build and generated-client checks; screenshots at four widths with no horizontal overflow; GLM review returned zero actionable suggestions. |
+| Ask repeated submissions spent daily budget and cleared newer drafts | Merged in #268: a ref-based in-flight guard blocks repeats, the draft clears only when unchanged, and focused Pipeline regressions pass; GLM review returned zero actionable suggestions. |
+| Reader progress edge, translucent toolbar, deeper selected row | Merged in #256: scroll-driven scaleX with content-size observers, forced-colour fallbacks and a regression for height changes without scrolling; two minor-only review rounds. |
+| Stale signed-content 401 ended the Mac API session | Merged in #266: the reader falls back to authenticated content instead of signing out; ContentLoadingTests (34) and CI pass, GLM review returned zero actionable suggestions. |
 | Light-theme green failed AA and mobile had no `h1` | PR #240: the light green becomes `#2f7a74` (5.05:1 on white) and the mobile top-bar title becomes the page `h1`. Axe-core audit and a CSS regression. |
 | The palette could not move within a list | PR #254: "Jump to oldest unread article" and "Open a random unread article" act on the loaded river rows and disable when none are unread. |
 | Manage feeds had no filter | PR #260: a quick filter over feed name, URL and folder, with an honest no-match message. |
+| Image proxy responses omitted `Referrer-Policy` | Merged in #246: every proxy response sends `no-referrer`, matching `/v1/` and `/content/`. GLM's one major comment was refuted with the outbound-request evidence; all checks pass. |
+| Every authenticated request rewrote the session row | Merged in #252: `ResolveSession` reads first and only extends the idle expiry when it was last written more than a minute ago, or the session is already at its absolute limit. Sliding expiry, remembered sessions and the absolute cap are covered by clock-controlled regressions. |
+| Search snippets did not mark their matches | Merged in #275: query terms are highlighted with `<mark>`, deduplicated and sorted longest-first, bounded and escaped. Regression tests cover the marked term, the unchanged text, the shared-prefix case and a one-character query. |
 
 ## In flight from the 2026-12-01 Codex pass
 
-These branches were cut from the same baseline and passed their local gates;
-CI and GLM review were still running when this section was written. Move each
-row up to "Implemented in this review" only after its PR merges.
+The remaining branches were cut from the same baseline and passed their local
+gates; CI and GLM review were still running when this section was written.
+Move each row up to "Implemented in this review" only after its PR merges.
 
 | Item | Branch | Local verification |
 | --- | --- | --- |
-| Web materials, segmented front windows, sign-in composition, file inputs, search guidance, palette depth (PR #250) | `codex/web-visual-polish` | 806 web tests, typecheck, lint, build, generated-client check; screenshots at 1440/1280/1024/390 px with no horizontal overflow |
-| Reader progress edge, translucent toolbar, deeper selected row (PR #256) | `codex/web-reader-progress` | focused tests, typecheck, lint, build; scroll transform measured at 0.45 |
-| Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests |
-| Stale signed-content 401 no longer ends the API session (PR #266) | `codex/mac-content-auth` | ContentLoadingTests, 34 tests; app build |
-| Ask in-flight guard and draft preservation (PR #268) | `codex/web-ask-guard` | Pipeline tests, 9 tests; typecheck and lint |
+| Mac find state resets between articles and accounts; entry identity reload (PR #265) | `codex/mac-reader-reset` | ReaderTests plus full app suite, 243 tests locally; all checks green except the Mac `app` job, which stayed queued on the `xcode-27` runner behind a repository-wide Actions backlog. GLM review returned zero actionable suggestions. |
+
+## In flight from the 2026-12-01 Opus pass
+
+These PRs were cut from `origin/main` during the pass and left open for the
+owner to merge. Each has a regression test that failed before its fix. Move a
+row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification and review |
+| --- | --- | --- | --- |
+| Atom entries without `<published>` are dated by `<updated>`; the first stored date survives edits, and the posting cadence reads it | #251 | `opus/atom-updated-date` | Postgres-backed regressions, including the cadence after an edit. Round 1: the cadence finding fixed, four findings declined with reasons in the commit. Round 2: no findings. |
+| RSS `email (Name)` authors show the name | #248 | `opus/rss-author-names` | Parser tests. No findings. |
+| An empty front page adopts new coverage at once (web, Mac, Android) | #259 | `opus/front-page-empty-adopts` | Web, Mac and Android regressions. No findings; all checks green. |
+| Search and Ask use the `entries_search` GIN index | #249 | `opus/search-gin-index` | One-word search on 210k entries: 1,099 ms to 0.8-3 ms. Plan tests with `enable_seqscan=off`, a language-semantics test and a guard that every configuration `entry_search_config` names is covered. Two minor-only rounds. |
+| The web sync store saves only the IndexedDB records that changed | #267 | `opus/web-sync-incremental-store` | On 210k entries a reading action went from about 3 s of long tasks to none, and the first sync blocks 1.7 s instead of 9.6 s. Store tests on fake-indexeddb, a store-equals-live invariant and rollback tests. Round 1: a blocked-open connection leak fixed, the checkpoint contract documented, a post-410 rollback test added. Round 2: no actionable findings; its one comment assumed a rollback leaves the client journal open, but `rollback()` ends with a checkpoint. |
+| gzip for JSON API responses (`/v1/`, `/openapi.json`, GReader) | #255 | `opus/gzip-api-json` | 68 KB entry page to 6 KB, 398 KB bootstrap page to 51 KB, 156 KB subscriptions to 5.5 KB. GET only; SSE untouched. No findings. |
+| `j` and ArrowDown load the next page at the end of the river | #261 | `opus/river-j-loads-more` | Pagination tests. Round 1: a selection that moves while the page loads now cancels the move. Round 2: no findings. |
+| Android Later toggles off again | #264 | `opus/android-later-toggle` | Robolectric tests. No actionable findings; a false "does not compile" claim was answered on the PR. |
+| Client disconnects log at debug, not as 500 errors | #270 | `opus/quiet-client-disconnects` | API test. No findings. |
+| "1 post a day", the Today decay label and the stale web-frame paragraph (C6) | #271 | `opus/web-copy-fixes` | Web tests. No findings. |
+| `feed.failing` webhooks fire when a feed turns failing | #263 | `opus/feed-failing-webhook` | Postgres-backed regression: once per failing streak, again after a recovery. Two minor-only rounds; `docs/agents.md` now covers a new feed's failed first fetch. |
+| The Mac sidebar lists feeds and folders, and reads one of them | #269 | `opus/mac-sidebar-feeds` | FeedListTests, the app (246) and EarnestKit (154) suites, screenshots of the running app. No findings; Mac CI green. |
+| Android rows date articles by publication | #272 | `opus/android-row-dates` | Robolectric test. No findings. |
+
+Leftovers to pick up once these merge:
+
+- #249: `TestSearchPrefilterCoversEveryLanguage` reads configuration literals
+  with `[a-z_.]+`; widen it to any quoted name (`[^']+`) so a configuration
+  name with digits or capitals cannot slip past.
+- #263: give `TestRecordFetchAnnouncesAFeedTurningFailing` a webhook for
+  another event as a negative control. The fan-out test in
+  `webhook_jobs_test.go` covers subscription scoping, not the event filter
+  on this path.
+- #267: per-record puts make the first sync of a 210k-entry account slower
+  in wall-clock time (15 s to 24 s) while blocking far less. Writing records
+  in chunks of about 500 would recover most of it, if that matters.
+- #251: see O8.
+
+Implementation note: in a macOS sidebar `List`, `DisclosureGroup(isExpanded:)`
+state was overwritten as rows loaded, closing different folders on each
+launch wherever the state lived (scene storage, the sidebar or the row).
+PR #269 uses `OutlineGroup`, which leaves expansion to the outline view;
+folders start collapsed.
 
 ## Priority map
 
@@ -77,6 +123,10 @@ row up to "Implemented in this review" only after its PR merges.
 The 2026-12-01 Codex visual and native pass adds C16-C22 and R40-R46:
 P1 also includes C16 and C17; P2 adds R40, R42, R43, R44, R45, C18, C19 and
 C20; P3 adds R41, R46, C21 and C22.
+
+The 2026-12-01 Opus pass adds O1-O20; its P1 fixes are the open PRs above.
+P2 adds O1-O5, O9, O10, O11 and O16; P3 adds O6-O8 and O12-O15; design
+quality adds O17-O19; delight adds O20.
 
 ## Web accessibility
 
@@ -149,6 +199,11 @@ work on the main actor.
 
 Measure with a large account, then add bounded initial pages plus Load older or
 a virtualized list. Keep selection and the open article anchored across append.
+
+On a seeded 210,000-entry account, opening All articles issued about 2,100
+requests for every row, and each later visit refetches everything since the
+last refresh. The per-feed and per-folder lists in PR #269 reuse the same
+loop, so bound them together.
 
 ### R6: Recover expired web sessions in one place
 
@@ -474,18 +529,17 @@ HTML, so a revoked token silently serves old articles. Extend the bounded
 round-trip work in R8 to distinguish unauthorized `ApiException`s and route
 them through the existing expiry path.
 
-### C5: Small server hardening
+### C5: Bound the outbound host limiter
 
-The image proxy omits `Referrer-Policy` (`internal/imageproxy/imageproxy.go`)
-and the outbound host-limiter map (`internal/outbound/outbound.go`) never
-evicts idle hosts. Add the header and evict hosts that are not in use; both
-are small, isolated changes.
+The outbound host-limiter map (`internal/outbound/outbound.go`) never evicts
+idle hosts. Evict hosts that are not in use; this is a small, isolated change.
+The image-proxy `Referrer-Policy` half of this item merged in #246.
 
 ### C6: Correct the stale web-frame paragraph
 
 `docs/web.md` still says the article frame runs no keyboard-forwarding script
 and gains no script permissions, contradicting `frameScript`, its hash-admitted
-CSP and the recorded decision. Update the paragraph.
+CSP and the recorded decision. Update the paragraph. PR #271 (open) does.
 
 ### C7: Hide the notifications release action when it cannot apply
 
@@ -711,6 +765,265 @@ Activity renders only grouped rows and swallows failures, so an empty or failed
 load is a blank list. Add the shared empty and error components and a retry, as
 the other screens already do.
 
+## Additional findings from the 2026-12-01 Opus pass
+
+An Opus 5.5 pass at the same baseline. It imported 26 real public feeds
+(news, link blogs, Atom-only blogs, a JSON Feed, YouTube, a podcast,
+Mastodon) and seeded a synthetic account with 300 feeds, 10 folders and
+210,000 entries over 90 days, then drove the web client headless and the Mac
+app (separate bundle ID) and timed the API. Entries that duplicate R1-R46,
+C1-C22 or D1-D15 are folded there. Items marked *(unverified)* came from
+helper reviews of the code and were not reproduced.
+
+Measured on the 210k-entry account (Postgres 18 in Docker on Apple silicon,
+warm, before the PRs above):
+
+| Endpoint or action | Time | Size |
+| --- | --- | --- |
+| `/v1/entries?view=all` (100 rows) | 22 ms | 68 KB |
+| `… &unread_only=true` | 105 ms | 67 KB |
+| `/v1/entries?view=river` | 387 ms | 67 KB |
+| `/v1/entries:counts` | 238 ms | 633 B |
+| `/v1/front-page?period=weekly` | 134 ms | 15 KB |
+| `/v1/subscriptions` (300 feeds) | 36 ms | 156 KB |
+| `/v1/search?q=golang` | 2,116 ms (5,606 ms cold) | 20 KB |
+| Web first sign-in (bootstrap) | 16 s, 80 MB transferred, 342 MB heap | |
+| Web reading action (Later) | about 3 s of main-thread long tasks | |
+
+Idle web traffic is one `/v1/changes` poll about every 15 s plus SSE, which is
+fine.
+
+### O1: Extract the full article on demand
+
+`feeds.extraction_mode` defaults to `on_demand` and Feed settings offers it
+(as does `subscriptions.full_text_mode`), but the extraction work query in
+`internal/service/fetch.go` selects only `always`, and no endpoint extracts
+one article when asked.
+Partial feeds such as Engadget, which sends one teaser sentence, never show
+more unless the user finds the per-feed `always` setting.
+
+Add `POST /v1/entries/{id}/extract` for human principals only: fetch the
+entry's own link through `outbound` (purpose Extract), run
+`extract.Extract`, store the result as `source='extracted'` and return it.
+Add a "Full article" reader action (shortcut `x`) on web, Mac and Android,
+and optionally offer "always do this for this feed" after the third use.
+Acceptance: an excerpt-only entry shows extracted text after one action,
+agents cannot trigger fetches, and SSRF rules match the fetcher's.
+
+### O2: Keep a new subscription's backlog from burying today
+
+Lists order by ingest `seq`. On import or a new subscription, the whole
+backlog of the last-fetched feed gets the highest sequences: after importing
+26 feeds, All articles opened on 60 Kottke posts and then podcast episodes
+from February to May, above that day's news. This is by design (sequences
+never move, so nothing new is missed), but the first impression is poor and
+it recurs with every subscription. Options: a "Sort by date published" list
+option, or keeping a first fetch's items older than N days out of All
+articles until opened through their feed. Needs a product decision.
+
+### O3: Show the newest Android Activity first
+
+The Activity screen asks `/v1/activity?limit=100&grouped=true` once
+(`AppViewModel.activity`, collected in `EarnestApp.kt`). The service orders
+ascending by id with `after_id` paging (`internal/service/activity.go`), so
+with more than 100 changes in the window Android shows the oldest and hides
+the newest, which are the ones that can still be reverted. Page on demand or
+add a newest-first order; this is separate from the agent-change caches that
+page to exhaustion (see "Native Activity history paging" below).
+
+### O4: Index the embedding cache lookup
+
+The embedding cache lookup `WHERE model=$1 AND input_hash=$2`
+(`internal/store/embed_pipeline.go`) has no index: migrations declare only
+the `(entry_id, model)` primary key and the HNSW index, so every pending
+entry scans the embeddings table. Add an index on
+`(model, input_hash, entry_id)` and check the plan on a large table.
+
+### O5: Shorten core-lock hold times *(unverified)*
+
+- `/v1/state:batch` accepts 10,000 writes and runs about seven statements per
+  write while holding `LockCore` (`internal/service/state.go`). Ingest of a
+  large feed does per-item and per-subscriber round trips under the same lock
+  (`internal/service/fetch.go`). Either one stalls every other mutation.
+  Prefer set-based statements.
+- A retention sweep tombstones every qualifying entry in one core-locked
+  transaction with no `LIMIT` (`internal/service/retention.go`,
+  `internal/store/sync_queries.go`). The first sweep after an import or
+  downtime could hold the lock for 200k entries. Sweep in bounded batches.
+
+Measure lock wait under a concurrent 10,000-write batch and a large first
+fetch before redesigning.
+
+### O6: Stop buffering whole responses in GReader and rule dry-runs *(unverified)*
+
+Google Reader `stream/contents` accepts 10,000 ids and accumulates every full
+body before encoding (`internal/compat/greader/streams.go`); stream each batch
+and cap the response. A rule dry-run loads every body of the week into memory
+(`internal/service/rules.go`); bound or stream it.
+
+### O7: Content freshness gaps *(unverified)*
+
+- Markup-only article edits are not stored: the content hash covers title and
+  visible text only (`internal/feed/identity.go`), so a fixed link or image
+  URL never reaches readers.
+- Summaries and blurbs check freshness by content hash only, not by source
+  (feed or extracted) or sanitizer version (`internal/service/summary.go`).
+- Rule actions re-read the rule under the lock but not the entry's content
+  hash, so a model verdict on version A can act on version B
+  (`internal/service/rule_execution.go`).
+- Hybrid search caps lexical and semantic candidates at 200 each and pages
+  after fusing, so deeper pages come back empty
+  (`internal/service/semantic.go`).
+
+Each needs a reproduction first.
+
+### O8: Keep a stored publication date when a feed stops sending dates
+
+When an existing entry's content changes and the feed no longer sends any
+date, the update writes a null `published_at` over the stored one, so the
+article falls back to `first_seen_at`. PR #251 keeps the first date for
+entries dated by `<updated>`; extending that to "no date at all" changes
+behavior for every feed and was left out of that PR. Raised by its review.
+
+### O9: Android correctness items to reproduce *(unverified)*
+
+- Queued mutations launched on `Dispatchers.IO` resolve the account inside
+  the coroutine (`AppViewModel.kt`), so a delayed write after sign-out could
+  target the next account.
+- Sign-out never refreshes the Glance widget: private headlines stay up to
+  about 30 minutes, and a tap deep-links an old id. Related to R11.
+- A `RoomSyncStore.load()` decode failure returns before `refresh()`, so a
+  corrupt snapshot leaves the app unable to bootstrap until its data is
+  cleared.
+- Read in feed marks an article seen when it expands, even if its content
+  fails to load offline (`EntryList.kt`).
+- A delayed redundant seen write can override an explicit Mark unread
+  (`EarnestApp.kt`).
+- The device-login poll state lives in `remember`, so rotation loses the
+  displayed code (`LoginScreen.kt`).
+
+### O10: Persist Mac and Android sync state per record
+
+Both native clients save the whole sync mirror as one blob per write, as the
+web did before PR #267: the Mac upserts one `snapshots` BLOB
+(`clients/mac/App/Sources/Cache.swift`) after each operation
+(`EarnestKit/Sync.swift`), and Android rewrites one `sync_snapshot` JSON row
+per flush (`db/Daos.kt`), already reading it in chunks because it outgrows a
+cursor window. *(Unverified: O(N²) bootstrap merges in `SyncEngine.kt`.)*
+On the web this cost about 3 s of frozen UI per reading action at 210k
+entries. Store entries, states and objects as rows keyed by record, write
+only changed rows plus a small meta row in one transaction, and migrate the
+existing blob without losing queued intent. Measure a reading action on a
+large account before and after.
+
+### O11: Make search results scannable
+
+Match highlighting (R10) merged in #275, but results still show only a title
+and a snippet, with no source, date or favicon. Show the row meta line used
+in lists, consider search-as-you-type with a debounce, and drop the "Results
+per page: Server default" select.
+
+### O12: Reading-flow shortcuts
+
+- Space at the end of an article opens the next one.
+- `n` for the next unread article; `Shift+J`/`Shift+K` for the next or
+  previous feed (R19 covers the palette commands).
+- A real "mark read" key: `m` only marks unread today.
+
+Check each against the existing shortcut map and the C20 repeat rule.
+
+### O13: A focused device-approval screen
+
+`/device?user_code=` opens the whole Settings > Account page, with the agent
+token form above the code field. A dedicated "Approve 'Earnest for Mac' on
+<server>?" view with the client name, platform, time requested and
+Approve/Deny buttons would be clearer and harder to phish with.
+
+### O14: Manage feeds at scale
+
+Manage feeds is one long page of forms: Subscribe, OPML, Starred import,
+Folders, then the subscription list at the bottom. With 300 feeds the list
+used most is the hardest to reach. Put the subscription list first, with the
+filter (PR #260), unread and volume columns, failing feeds pinned at the top,
+and multi-select for move, cadence and unsubscribe; move Subscribe and import
+into a compact Add menu.
+
+### O15: Make the onboarding import step friendlier
+
+Step 1 is a bare file input. Add a drop zone, short export instructions for
+common readers and "Or paste a site address" so a user without OPML can
+start; make the final "Start reading" the primary button. Complements R13
+and C10.
+
+### O16: Lexical story clustering without an LLM
+
+Without embeddings the same story from two outlets ("Michael Caine dies at
+93" from NYT and NPR) shows twice on the front page, and "One per story" does
+nothing. A cheap lexical pass would cover most duplicates: normalized-title
+shingle Jaccard above about 0.6 within 36 hours, or the same canonical
+outbound link. Feed the existing cluster tables and keep the semantic pass
+authoritative when it is enabled.
+
+### O17: Mac front-page layout
+
+PR #262 fixed the letterboxed feature image. Still open: grid cards mix image
+sizes and do not top-align, which leaves ragged gaps, and headlines use the
+system font while the web uses a serif masthead. Use a full-bleed 16:9 lead
+image and a uniform 3:2 image well in the grid, top-align cards, set the
+masthead and headlines in New York (`.fontDesign(.serif)`), add small-caps
+section labels with hairline rules, and hide disabled toolbar actions when no
+article is open. Keep within R32's restraint.
+
+### O18: One masthead line on the web front page
+
+The masthead shows a dateline and "Updated …" a minute apart, with two
+Refresh buttons (`web/src/FrontPage.tsx`: the masthead button and the "New
+coverage available" one). Use a newspaper dateline ("Tuesday, December 1,
+2026"), one "Updated 8:35 PM · Refresh" line, and highlight that single
+Refresh when new coverage waits. "Excerpt from <source>" repeats the byline
+under every excerpt, and a lead story with "No summary or excerpt is
+available." should not take the lead slot. On a 390 px phone the top bar
+and masthead both say "Front page" and the masthead block takes about 300 px
+before the first story; collapse it on narrow widths.
+
+### O19: Manage feeds, Settings and keyboard help polish
+
+- "Starred articles" sits outside the card pattern the other sections use.
+- Folder rows put Rename and Delete right after the name instead of
+  right-aligned.
+- Subscribe, Add folder and Start reading are secondary buttons where they are
+  the page's main action.
+- "Measure (characters)" is a bare number; a slider with a live preview
+  paragraph would teach what it does.
+- Keyboard help renders multi-key shortcuts as one keycap ("g then t, e, l,
+  k, d") and wraps the description to three lines. Render separate keycaps,
+  widen the description column and group shortcuts by task.
+- Mac sign-in: "Sign In" and "Use a Different Server" look identical; make
+  Sign In the default prominent button.
+
+### O20: Delightful ideas from the Opus pass
+
+- **Linked-from threads.** Link blogs (Daring Fireball, Six Colors, Kottke)
+  mostly point elsewhere. When an article you subscribe to is linked by a blog
+  you also read, show "Linked by Daring Fireball" on it, and "Also covered in
+  your feeds" on the link post. Outbound URLs are already in the content.
+- **Morning edition to e-ink.** Send today's front page as an EPUB or a
+  printable single page (print CSS) for a Kindle, Boox or reMarkable, building
+  on the e-ink theme.
+- **Minutes, not counts.** In unread-count mode, offer "about 40 min of
+  reading" per feed and folder from stored text length instead of numbers.
+  Pairs with R21 and R26.
+- **Feed vital signs.** A 30-day posting sparkline and "last post 3 weeks ago"
+  on each subscription, making dormant feeds and firehoses obvious.
+- **Quiet arrival.** A soft dot on the sidebar's Front page item (and the Mac
+  Dock icon) when the next edition is ready, never a number. Extends R25.
+- **Mac platform niceties.** An optional Dock badge in unread-count mode, a
+  Share extension with "Subscribe in Earnest" and "Read later in Earnest",
+  Spotlight indexing of Kept articles and Handoff of the open article between
+  Mac and web. Complements D10 and D11.
+- **Saved-search alerts without an LLM.** Let a saved search notify through
+  ntfy when a new match arrives, with the budget rules agents use.
+
 ## Additional performance candidates
 
 Code-reading claims from the review backlog that are not covered by R1-R46 or
@@ -721,6 +1034,8 @@ it is redesigned.
 - **Native Activity history paging.** Mac and Android loop until the activity
   history is exhausted on every refresh. Bound the initial window and page on
   demand, as R1 proposes for the web.
+  These are the agent-change caches; Android's Activity screen instead
+  stops at the oldest 100 changes (O3).
 - **JSON Feed parsing buffers every item.** `internal/feed/jsonfeed.go`
   accumulates all raw items before decoding; stream them instead.
 - **Gemini embeddings are one request per text.** `internal/llm/gemini.go` does
@@ -735,9 +1050,10 @@ it is redesigned.
   `internal/store/front_page.go` matches keyword mutes with
   `position(lower(m.value) in lower(e.title))` over the whole window; a
   firehose-heavy account pays for it on every refresh.
-- **The web sync snapshot is one IndexedDB record.** A large account pays a
-  full structured clone and write on every outbox flush
-  (`web/src/sync/store.ts`); measure before splitting it.
+- **The web sync snapshot is one IndexedDB record.** Measured at 210k
+  entries: about 3 s of main-thread long tasks per reading action
+  (`web/src/sync/store.ts`). PR #267 (open) splits it into per-record
+  stores; the Mac and Android equivalents are O10.
 - **Android builds an OkHttpClient per API instance.** Share one client and
   connection pool.
 - **Android re-parses subscription and mute JSON on the UI thread.**
@@ -751,6 +1067,21 @@ it is redesigned.
   ten article bodies for every `/v1/entries` response, including filter
   switches and background refetches. Warm only newly seen ids or use a
   cache-first strategy; measure duplicate fetch rate first.
+- **A large account's first web sign-in.** At 210k entries it downloaded
+  168 `bootstrap/state` pages (56.6 MB) and 57 `bootstrap/entries` pages
+  (23 MB) in 16 s, with a 342 MB JS heap. PR #255's gzip cuts the transfer
+  about tenfold; see the #267 leftover above for the wall-clock cost.
+- **`/v1/entries:counts` scans every retained entry.** Unread is the
+  absence of a state row, so the partial unread index cannot help
+  (`internal/service/entries.go`). 238 ms warm at 210k entries; acceptable
+  today.
+- **Android reader and list work on the main thread** *(unverified)*. Each
+  article swipe destroys and recreates the WebView and rebuilds the offline
+  HTML during composition (`ReaderPane.kt`, `Reader.kt`); images decode at
+  full resolution (up to 1,200 px) for 80-208 dp slots with an 8 MB bitmap
+  cache (`MediaCache.kt`); the root collects one monolithic `UiState` and
+  sorts and filters lists during composition (`EarnestApp.kt`,
+  `EntryList.kt`).
 
 ## Explicit deferrals and non-findings
 
@@ -773,6 +1104,9 @@ it is redesigned.
   needs a separate data-safety review.
 - Real-provider LLM calls, production restore/update, physical Android devices,
   TalkBack, VoiceOver and Instruments traces were not performed.
+- Future-dated feed items keep their date (`internal/feed/date.go` says so).
+  PR #251's review asked for a plausibility bound on publication dates; that
+  needs a product decision covering `<published>` and `<updated>` alike.
 
 ## Verification baseline
 
@@ -795,9 +1129,15 @@ it is redesigned.
   Xcode/Gradle builds, real providers and production deployment remain
   unverified by that pass.
 - The third pass opened PRs #246 (image proxy `Referrer-Policy`, C5), #252
-  (session expiry throttle, R3) and #258 (search snippet highlighting, R10).
-  All three passed the local Go and web suites; CI and GLM review were still
-  pending when this document was written.
+  (session expiry throttle, R3) and #258 (search snippet highlighting, R10),
+  all now merged. #246's one GLM major comment was refuted with
+  outbound-request evidence. #252 and its successor #275 went through review
+  rounds that added the remembered-session and absolute-cap regressions, the
+  SQL/Go invariant comment, the longest-first and bounded highlight regex,
+  and the one-character query case. The `web/search-snippet-highlight`
+  branches did not trigger `pull_request` CI on synchronize in the shared
+  queue; the change was rebased onto current main as #275, which triggered CI
+  normally.
 - The third pass's read-only LongCat review of the macOS client completed. It
   confirmed the unbounded all-articles fetch and per-window refetch (R5) and
   found no defect beyond the recorded backlog; it specifically cleared the
@@ -821,3 +1161,13 @@ it is redesigned.
   `-skipPackagePluginValidation` because unsigned plugin validation fails on
   this host. Android and real-Mac runtime behaviour remain unverified by this
   pass.
+- The Opus pass ran the server against Postgres 18 + pgvector with 26 real
+  public feeds and a seeded 210,000-entry account, drove the web client
+  headless (Chromium through Playwright, CPU profiles and long-task
+  observers) at 1440 and 390 px, and ran the Mac app under a separate
+  bundle ID, captured with Peekaboo. Its PRs passed the Go race suite with
+  Postgres, the web suite (805-816 tests), the Mac app (246) and EarnestKit
+  (154) suites or the Android gate, as each change needed. StepFun and
+  DeepSeek helper reviews supplied the items marked *(unverified)*; LongCat
+  returned HTTP 429 during the review phase, and the DeepSeek ingest slice
+  produced no report. Physical Android devices were not used.
