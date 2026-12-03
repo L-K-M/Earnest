@@ -117,6 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Android article text follows the system font size, Back closes the drawer
   instead of the app, healthy feeds no longer report a failed fetch, and
   Articles on a wide screen opens with the reader pane beside the list.
+- `feed.failing` webhooks fire once when a subscribed feed turns failing.
+  After the feed recovers, the next failure queues a new delivery even if
+  the previous one is still pending.
 - Webhook signatures, and secrets in feed URLs such as `?token=`, no longer
   travel over plain HTTP to hosts outside `EARNEST_OUTBOUND_ALLOW_PRIVATE`.
   On upgrade, such feeds stop refreshing, and such webhooks are disabled
@@ -148,6 +151,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scrolling an Android list no longer marks articles read, so scrolling
   down and back up keeps their unread dots. As on the web, only opening an
   article, in the reader or by expanding it in Read in feed, marks it read.
+- Atom entries that carry only an update date use it as their first
+  publication date. An old backlog stays out of Today and daily volume,
+  and later edits keep the date first recorded.
 - New entries fetched together receive sequences in publisher-date order,
   so newest-first lists no longer reverse a newest-first feed batch.
 - The web reader hides the iframe's blank document between articles, and
@@ -203,14 +209,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands during a refresh. The warning now waits for the refresh to
   finish and appears only if it fails, for example while the server is
   unreachable.
-- `feed.failing` webhooks fire. Fetch failures were recorded without
-  emitting the event, so a webhook subscribed to it never heard anything. It
-  now fires once when a subscribed feed turns failing, not on every retry.
-- Feeds whose entries carry only an update date, as Atom allows and Hugo,
-  xkcd and many blogs do, are dated by it instead of by the fetch that
-  found them. Their backlog no longer shows as published today, fills the
-  Front page or counts as daily volume, and a later edit keeps the first
-  date.
 - RSS authors written as `staff@example.com (Jane Doe)` or
   `Jane Doe <jane@example.com>` show as Jane Doe in lists and the reader.
 
