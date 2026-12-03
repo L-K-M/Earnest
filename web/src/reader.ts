@@ -68,6 +68,22 @@ export function retainUnreadEntries(previous: Entry[], fresh: Entry[], state: Re
   const next = [...admitted.values()]
   return next.length === previous.length && next.every((entry, index) => entry === previous[index]) ? previous : next
 }
+
+// The palette's reading shortcuts act on the entries this view has loaded.
+// A row is a reading choice when it is unread and not Done, matching the
+// river's own unread dot.
+export function paletteUnread(entries: Entry[], state: ReaderActions['state']): Entry[] {
+  return entries.filter(entry => !entry.deleted && state(entry).seen.value === 'unseen' && state(entry).shelf.value !== 'done')
+}
+
+// The palette merges the river's cached query variants. Deduplicate by ID and
+// order newest-first, so "oldest unread" is the last row and "random" is not
+// biased toward a row that appears in several variants.
+export function newestFirst(entries: Entry[]): Entry[] {
+  const byID = new Map<number, Entry>()
+  for (const entry of entries) byID.set(entry.id, entry)
+  return [...byID.values()].sort((a, b) => b.seq - a.seq)
+}
 export function shortcutsAllowed(target: EventTarget | null, enabled: boolean): boolean {
   if (!enabled || !(target instanceof Element)) return false
   // Keys pressed in an open menu belong to the menu.
