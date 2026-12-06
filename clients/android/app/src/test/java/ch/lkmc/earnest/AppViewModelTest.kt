@@ -133,7 +133,7 @@ class AppViewModelTest {
         // A save callback can run before withEngine records its final version.
         // Serialize the fixture writer so it cannot make a healthy cached
         // engine adopt the corrupted row's version and bypass the disk failure.
-        SessionCache(app, identity).db.snapshot().save(ch.lkmc.earnest.db.SyncSnapshotEntity(json = "invalid snapshot"))
+        SessionCache(app, identity).db.snapshot().save(ch.lkmc.earnest.db.SyncSnapshotEntity(json = "invalid snapshot", format = ch.lkmc.earnest.db.SyncSnapshotEntity.FORMAT_ROWS))
     }
 
     @Test fun agentSelectedEntriesOpenWithClickToLoadImages() = runBlocking(Dispatchers.IO) {

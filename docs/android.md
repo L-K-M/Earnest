@@ -145,10 +145,14 @@ the stories. See [Android design](android-design.md) for the visual system.
 ## Reading offline
 
 The app caches the sync snapshot (entries, subscriptions and state) in Room
-and caches article content when you open it. Snapshot reads use bounded chunks
-so a large account does not exceed Android's SQLite cursor window. This also
-restores oversized caches written by older versions, including unsent actions,
-without clearing app data or changing the database format.
+and caches article content when you open it. Each article, state and feed
+object has its own row, and the cursor, positions and unsent actions share one
+small row, so an action saves only the rows it changed instead of the whole
+account. Reads page through the rows and read the small row, and any single
+row too large to read at once, in bounded chunks, so neither a large account
+nor one oversized article exceeds Android's SQLite cursor window. The first
+launch after upgrading from a version that kept the whole snapshot in one row
+converts it once, keeping unsent actions and without clearing app data.
 If the cache still cannot be restored, for example after a storage error,
 the app says so instead of reporting that sign-in is in progress. Its error
 banner offers Refresh on every screen, including Settings and Search, which
@@ -308,9 +312,11 @@ That menu item appears only while permission is missing.
 ## Verification
 
 `:core:test` runs the shared sync vectors and the OpenAPI contract test;
-`:app:testDebugUnitTest` covers snapshot replacement failure, oversized snapshot
-recovery and cold reopen with unsent actions and multibyte text, transactional
-chunk reads, concurrent foreground/background writes, account isolation,
+`:app:testDebugUnitTest` covers snapshot replacement failure, per-row saves
+that write only what changed, deleted rows, an article too large for a
+cursor window, a store behind another writer, the widget reading the rows,
+conversion of oversized single-row snapshots and of a version 3 database,
+cold reopen with unsent actions and multibyte text, transactional reads, concurrent foreground/background writes, account isolation,
 offline cadence restoration, Today session membership, scrolling and rotation without read marks, links and
 notifications that open once, missing notification metadata,
 agent-change retrieval, WebView error fallback, deep-link parsing, brief labels,

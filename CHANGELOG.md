@@ -110,6 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The front page loads its entries, excerpts and feature images in batches
   instead of one query per story, so a refresh costs a handful of queries
   rather than several per story.
+- The Android app stores its offline cache one article, state and feed
+  object per row and saves only the rows an action changed. Marking an
+  article read used to rewrite the whole cache, over 20 MB on a large
+  account. The first launch after the update converts the existing
+  cache once, keeping unsent actions.
 
 ### Fixed
 

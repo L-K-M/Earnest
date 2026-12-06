@@ -44,9 +44,7 @@ import ch.lkmc.earnest.core.SyncSnapshot
 import ch.lkmc.earnest.db.AppDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 /**
  * The home-screen widget: the newest headlines and nothing else. It shows no
@@ -129,15 +127,20 @@ class EarnestWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 internal object WidgetData {
-    private val json = Json { ignoreUnknownKeys = true }
-
     /** Reads the cached snapshot once; the widget has no network access. */
     fun headlines(context: Context): List<CachedEntry> {
         val session = Secrets(context).current() ?: return emptyList()
-        val row = runBlocking { AppDatabase.get(context, session.identity.cacheKey).snapshot().load() } ?: return emptyList()
-        val snapshot = runCatching { json.decodeFromString(SyncSnapshot.serializer(), row.json) }
-            .getOrNull() ?: return emptyList()
+        val cached = cachedHeadlines(AppDatabase.get(context, session.identity.cacheKey))
         if (Secrets(context).current() != session) return emptyList()
+        return cached
+    }
+
+    /**
+     * The newest headlines in an account's cache, or none when it cannot be
+     * read. Reads through the store, which owns the row layout.
+     */
+    internal fun cachedHeadlines(db: AppDatabase): List<CachedEntry> {
+        val snapshot = runCatching { RoomSyncStore(db).load() }.getOrNull() ?: return emptyList()
         return headlines(snapshot)
     }
 
