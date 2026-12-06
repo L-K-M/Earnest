@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 class SettingsNavigationTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun openSettings(dirty: Boolean) {
+    private fun openSettings(dirty: Boolean, error: String? = null, restoreFailed: Boolean = false) {
         val sessions = object : SessionStore {
             override fun current(): AuthenticatedSession? = null
             override fun clearToken() = Unit
@@ -43,6 +43,8 @@ class SettingsNavigationTest {
         }
         val loaded = ReaderSettings()
         val state = UiState(
+            error = error,
+            restoreFailed = restoreFailed,
             snapshot = SyncSnapshot(Revision("navigation-test", 1)),
             llmSettingsUi = LlmSettingsUi(loaded = LlmSettings()),
             readerSettingsUi = ReaderSettingsUi(
@@ -69,6 +71,19 @@ class SettingsNavigationTest {
         compose.onAllNodesWithContentDescription("Back").onLast().performClick()
         compose.onNode(hasText("Discard") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithContentDescription("Folders and feeds").assertIsDisplayed()
+    }
+
+    @Test fun aFailedCacheRestoreOffersARefreshInSettings() {
+        // Settings has no refresh control of its own, so the error banner carries one.
+        openSettings(dirty = false, error = "Could not restore the account cache. Refresh to try again.", restoreFailed = true)
+        compose.onNodeWithText("Could not restore the account cache. Refresh to try again.").assertIsDisplayed()
+        compose.onNodeWithText("Refresh").assertIsDisplayed()
+    }
+
+    @Test fun anOrdinaryErrorOffersNoRefreshInSettings() {
+        openSettings(dirty = false, error = "Could not save the action.")
+        compose.onNodeWithText("Could not save the action.").assertIsDisplayed()
+        compose.onNodeWithText("Refresh").assertDoesNotExist()
     }
 
     @Test fun changingSectionsBringsTheNewSectionsFirstControlsIntoView() {

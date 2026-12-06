@@ -71,6 +71,8 @@ data class UiState(
     val listVisit: Long = 0,
     val accountKey: String? = null,
     val cacheNotice: String? = null,
+    /** The account cache failed to restore; the error banner offers a refresh, which retries it. */
+    val restoreFailed: Boolean = false,
     val agentChanges: List<Activity> = emptyList(),
     val sessionAgentChanges: List<Activity> = emptyList(),
     val agentChangesError: String? = null,
@@ -361,7 +363,7 @@ class AppViewModel internal constructor(
             val cache = SessionCache(getApplication(), session.identity)
             try {
                 cache.withEngine { syncEngine ->
-                    if (sessions.current() != session) return@withEngine
+                    if (sessions.current() != session || restoreAttempt.get() != attempt) return@withEngine
                     account = cache
                     activeSession = session
                     sessionStartedAt = Instant.now()
@@ -397,13 +399,23 @@ class AppViewModel internal constructor(
                 // A newer sign-in or retry owns the state now; its own restore reports.
                 if (restoreAttempt.get() != attempt) return@launch
                 if (sessions.current() == session) {
-                    failedRestore.set(session)
+                    // A failure after the handles were set (a later read or the
+                    // flush) must not leave a half-restored account live: the
+                    // retry only runs while no account is.
+                    if (account === cache) {
+                        account = null
+                        activeSession = null
+                    }
                     _state.value = UiState(
                         error = "${failureText("Could not restore the account cache", error).removeSuffix(".")}. $RESTORE_RETRY_HINT",
+                        restoreFailed = true,
                         readerSettingsUi = ReaderSettingsUi(epoch = epoch),
                         llmSettingsUi = LlmSettingsUi(epoch = llmEpochValue),
                         frontPage = FrontPageUi(error = "Refresh to try loading the front page again."),
                     )
+                    // Marked only after publishing, so a retry claimed from it
+                    // cannot be overwritten by this failure.
+                    failedRestore.set(session)
                     _loggedIn.value = true
                 } else if (sessions.current() == null) {
                     sessionExpired()
@@ -456,6 +468,7 @@ class AppViewModel internal constructor(
     }
 
     fun logout() {
+        failedRestore.set(null)
         search.reset()
         frontPageEpoch.incrementAndGet()
         clearFrontPageCache()
@@ -2401,6 +2414,7 @@ class AppViewModel internal constructor(
 
     /** The stored session is gone: drop the account state and show sign-in. */
     private fun sessionExpired() {
+        failedRestore.set(null)
         search.reset()
         frontPageEpoch.incrementAndGet()
         clearFrontPageCache()

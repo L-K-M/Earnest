@@ -150,9 +150,10 @@ so a large account does not exceed Android's SQLite cursor window. This also
 restores oversized caches written by older versions, including unsent actions,
 without clearing app data or changing the database format.
 If the cache still cannot be restored, for example after a storage error,
-the app says so instead of reporting that sign-in is in progress. Refreshing
-retries the restore, and so does the automatic refresh every few minutes
-while the app is open.
+the app says so instead of reporting that sign-in is in progress. Its error
+banner offers Refresh on every screen, including Settings and Search, which
+retries the restore; so does the automatic refresh every few minutes while
+the app is open.
 
 Lists work without a connection; the reader falls back to the cached content
 when the signed content URL cannot be fetched. Swipe a collapsed row left a
