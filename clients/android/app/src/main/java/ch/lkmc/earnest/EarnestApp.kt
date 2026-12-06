@@ -554,7 +554,16 @@ internal fun MainScaffold(
                     .widthIn(max = ReaderSpace.contentWidth)
                     .padding(horizontal = ReaderSpace.md, vertical = ReaderSpace.xxs)
                 state.cacheNotice?.let { NoticeBanner(it, bannerModifier) }
-                state.error?.let { NoticeBanner(it, bannerModifier, tone = NoticeTone.ERROR) }
+                state.error?.let {
+                    // Settings and Search have no refresh control of their own.
+                    NoticeBanner(
+                        it,
+                        bannerModifier,
+                        tone = NoticeTone.ERROR,
+                        actionLabel = "Refresh".takeIf { state.restoreFailed },
+                        onAction = model::refresh,
+                    )
+                }
                 val compactSearch = searchListFocused && directive.maxHorizontalPartitions == 1
                 val panesCovered = showSettings || compactSearch
                 Box(Modifier.weight(1f)) {

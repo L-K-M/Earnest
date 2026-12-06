@@ -57,6 +57,8 @@ internal data class SearchSession(
  */
 internal class SearchModel(
     private val scope: CoroutineScope,
+    /** Why [session] returned null, for the search error. */
+    private val unavailable: () -> String = { "Still signing in; search did not run." },
     private val session: () -> SearchSession?,
 ) {
     private val _state = MutableStateFlow(SearchUiState())
@@ -179,7 +181,7 @@ internal class SearchModel(
         if (epoch.get() != expected) return
         val context = session()
         if (context == null) {
-            publish(expected) { it.copy(error = "Still signing in; search did not run.") }
+            publish(expected) { it.copy(error = unavailable()) }
             return
         }
         val request = requestId.incrementAndGet()

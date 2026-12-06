@@ -182,6 +182,67 @@ class AppViewModelTest {
         assertEquals(0, saved.get())
     }
 
+    @Test fun aFailedCacheRestoreSaysSoAndRefreshingRetriesIt() = runBlocking(Dispatchers.IO) {
+        // An unreadable cache, as when an older build met an oversized snapshot row.
+        corruptSnapshot()
+        val model = AppViewModel(app, Sessions(AuthenticatedSession(identity, "token"))) { api() }
+        await("the restore failure") { model.state.value.error?.startsWith("Could not restore the account cache") == true }
+        assertTrue(model.state.value.error!!, model.state.value.error!!.endsWith(". Refresh to try again."))
+        assertTrue(model.state.value.restoreFailed)
+
+        // Actions name the failed restore rather than a sign-in still in progress.
+        model.loadReaderSettings()
+        assertEquals("The account cache did not load; settings did not load. Refresh to try again.", model.state.value.error)
+        model.search.setQuery("q")
+        model.search.submit()
+        assertEquals("The account cache did not load; search did not run. Refresh to try again.", model.search.state.value.error)
+        assertFalse(calls.contains("/v1/changes"))
+
+        // Once the cache reads again, refreshing restores the account and syncs it.
+        SyncAccess.mutex.withLock {
+            RoomSyncStore(SessionCache(app, identity).db).apply {
+                save(SyncSnapshot(Revision("g1", 0)))
+                flush()
+            }
+        }
+        model.refresh()
+        await("the retried restore and its refresh") {
+            model.state.value.accountKey == identity.cacheKey && !model.state.value.loading && calls.contains("/v1/changes")
+        }
+        assertNull(model.state.value.error)
+        assertFalse(model.state.value.restoreFailed)
+        model.loadReaderSettings()
+        await("settings to load") { model.state.value.readerSettingsUi.loaded != null }
+        assertNull(model.state.value.error)
+    }
+
+    @Test fun aRestoreFailingAfterItAttachedTheAccountLeavesNoAccountHalfRestored() = runBlocking(Dispatchers.IO) {
+        val cache = SessionCache(app, identity)
+        cache.withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        val database = cache.db.openHelper.writableDatabase
+        // Room's schema for the table, to put it back.
+        val briefsTable = "CREATE TABLE IF NOT EXISTS `briefs` (`principalId` INTEGER NOT NULL, " +
+            "`value` TEXT NOT NULL, `rev` INTEGER NOT NULL, PRIMARY KEY(`principalId`))"
+        // The snapshot reads, but a later read of the restore fails.
+        database.execSQL("DROP TABLE briefs")
+        try {
+            val model = AppViewModel(app, Sessions(AuthenticatedSession(identity, "token"))) { api() }
+            await("the restore failure") { model.state.value.restoreFailed }
+
+            model.loadReaderSettings()
+            assertEquals("The account cache did not load; settings did not load. Refresh to try again.", model.state.value.error)
+            assertFalse("an action ran on the half-restored account", calls.contains("/v1/settings"))
+
+            database.execSQL(briefsTable)
+            model.refresh()
+            await("the retried restore and its refresh") {
+                model.state.value.accountKey == identity.cacheKey && !model.state.value.restoreFailed && calls.contains("/v1/changes")
+            }
+        } finally {
+            database.execSQL(briefsTable)
+        }
+    }
+
     @Test fun messageLessFailuresStillNameTheFailedAction() = runBlocking(Dispatchers.IO) {
         SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
         var factory: () -> EarnestApi = { api() }
