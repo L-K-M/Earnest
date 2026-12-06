@@ -60,6 +60,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 data class UiState(
     val snapshot: SyncSnapshot = SyncSnapshot(Revision("", 0)),
@@ -279,6 +280,12 @@ class AppViewModel internal constructor(
     // before dispatch, like reader settings, but they never touch the
     // snapshot: the server is the only storage.
     private val llmEpoch = AtomicLong()
+    // The stored session whose account cache last failed to restore. Without
+    // it, a failed restore is indistinguishable from one still running, and
+    // nothing would retry it: every action would report sign-in in progress.
+    private val failedRestore = AtomicReference<AuthenticatedSession?>(null)
+    // Counts account restores, so only the latest one publishes its failure.
+    private val restoreAttempt = AtomicLong()
     private val llmLoadId = AtomicLong()
     private val llmSaveId = AtomicLong()
     private val llmDiscoveryId = AtomicLong()
@@ -290,8 +297,8 @@ class AppViewModel internal constructor(
     private val frontPageEpoch = AtomicLong()
     private val frontPageRequest = AtomicLong()
 
-    internal val search = SearchModel(viewModelScope) {
-        activeAccount("Still signing in; search did not run.")?.let { (cache, session) ->
+    internal val search = SearchModel(viewModelScope, unavailable = { accountUnavailableText("search did not run") }) {
+        activeAccount("search did not run")?.let { (cache, session) ->
             val generation = _state.value.snapshot.cursor.generation
             SearchSession(
                 api = apiFactory(session),
@@ -333,6 +340,8 @@ class AppViewModel internal constructor(
         frontPageEpoch.incrementAndGet()
         if (activeSession?.identity != sessions.current()?.identity) clearFrontPageCache()
         search.reset()
+        val attempt = restoreAttempt.incrementAndGet()
+        failedRestore.set(null)
         account = null
         activeSession = null
         mediaClient = null
@@ -385,9 +394,12 @@ class AppViewModel internal constructor(
                     _loggedIn.value = true
                 }
             } catch (error: Exception) {
+                // A newer sign-in or retry owns the state now; its own restore reports.
+                if (restoreAttempt.get() != attempt) return@launch
                 if (sessions.current() == session) {
+                    failedRestore.set(session)
                     _state.value = UiState(
-                        error = failureText("Could not restore the account cache", error),
+                        error = "${failureText("Could not restore the account cache", error).removeSuffix(".")}. $RESTORE_RETRY_HINT",
                         readerSettingsUi = ReaderSettingsUi(epoch = epoch),
                         llmSettingsUi = LlmSettingsUi(epoch = llmEpochValue),
                         frontPage = FrontPageUi(error = "Refresh to try loading the front page again."),
@@ -478,7 +490,8 @@ class AppViewModel internal constructor(
 
     private fun refresh(intentionalVisit: Long?) {
         viewModelScope.launch(Dispatchers.IO) {
-            val (cache, session) = activeAccount("Still signing in; the refresh did not run.") ?: return@launch
+            if (retryFailedRestore()) return@launch
+            val (cache, session) = activeAccount("the refresh did not run") ?: return@launch
             _state.update { current -> current.copy(loading = true, error = null) }
             try {
                 val api = apiFactory(session)
@@ -571,7 +584,7 @@ class AppViewModel internal constructor(
     fun loadReaderSettings() {
         val intent = _state.value
         val expected = intent.readerSettingsUi.epoch
-        val (cache, session) = activeAccount("Still signing in; settings did not load.") ?: return
+        val (cache, session) = activeAccount("settings did not load") ?: return
         loadReaderSettings(expected, session, cache, intent.snapshot.cursor.generation)
     }
 
@@ -683,7 +696,7 @@ class AppViewModel internal constructor(
     fun reloadReaderSettings() {
         val intent = _state.value
         val expected = intent.readerSettingsUi.epoch
-        val (cache, session) = activeAccount("Still signing in; settings did not load.") ?: return
+        val (cache, session) = activeAccount("settings did not load") ?: return
         loadReaderSettings(expected, session, cache, intent.snapshot.cursor.generation, reset = true)
     }
 
@@ -699,7 +712,7 @@ class AppViewModel internal constructor(
         val frozen = ui.frozen ?: return
         val expected = ui.epoch
         val generation = intent.snapshot.cursor.generation
-        val (cache, session) = activeAccount("Still signing in; settings did not save.") ?: return
+        val (cache, session) = activeAccount("settings did not save") ?: return
         publishReader(expected, session, cache, generation) {
             it.copy(readerSettingsUi = it.readerSettingsUi.copy(draft = frozen.settings, error = null, success = false))
         }
@@ -723,7 +736,7 @@ class AppViewModel internal constructor(
         val ui = intent.readerSettingsUi
         val expected = ui.epoch
         val generation = intent.snapshot.cursor.generation
-        val (cache, session) = activeAccount("Still signing in; settings did not save.") ?: return
+        val (cache, session) = activeAccount("settings did not save") ?: return
         if (ui.loaded == null || generation.isEmpty()) {
             publishReader(expected, session, cache, generation) {
                 it.copy(readerSettingsUi = it.readerSettingsUi.copy(error = "Sync or load your account settings before saving."))
@@ -879,7 +892,7 @@ class AppViewModel internal constructor(
     fun loadLlmSettings() {
         val intent = _state.value
         val expected = intent.llmSettingsUi.epoch
-        val (cache, session) = activeAccount("Still signing in; AI settings did not load.") ?: return
+        val (cache, session) = activeAccount("AI settings did not load") ?: return
         loadLlmSettings(expected, session, cache, reset = false)
     }
 
@@ -887,7 +900,7 @@ class AppViewModel internal constructor(
     fun reloadLlmSettings() {
         val intent = _state.value
         val expected = intent.llmSettingsUi.epoch
-        val (cache, session) = activeAccount("Still signing in; AI settings did not load.") ?: return
+        val (cache, session) = activeAccount("AI settings did not load") ?: return
         loadLlmSettings(expected, session, cache, reset = true)
     }
 
@@ -1089,7 +1102,7 @@ class AppViewModel internal constructor(
         val intent = _state.value
         val ui = intent.llmSettingsUi
         val expected = ui.epoch
-        val (cache, session) = activeAccount("Still signing in; model discovery did not run.") ?: return
+        val (cache, session) = activeAccount("model discovery did not run") ?: return
         val loaded = ui.loaded
         val draft = ui.draft ?: loaded?.toDraft()
         val provider = draft?.providers?.getOrNull(providerIndex)
@@ -1231,7 +1244,7 @@ class AppViewModel internal constructor(
         val intent = _state.value
         val ui = intent.llmSettingsUi
         val expected = ui.epoch
-        val (cache, session) = activeAccount("Still signing in; the model check did not run.") ?: return
+        val (cache, session) = activeAccount("the model check did not run") ?: return
         val loaded = ui.loaded
         val draft = ui.draft ?: loaded?.toDraft()
         val provider = draft?.providers?.getOrNull(providerIndex)
@@ -1338,7 +1351,7 @@ class AppViewModel internal constructor(
         val intent = _state.value
         val ui = intent.llmSettingsUi
         val expected = ui.epoch
-        val (cache, session) = activeAccount("Still signing in; AI settings did not save.") ?: return
+        val (cache, session) = activeAccount("AI settings did not save") ?: return
         val loaded = ui.loaded
         if (loaded == null) {
             publishLlm(expected, session, cache) {
@@ -1380,7 +1393,7 @@ class AppViewModel internal constructor(
         val frozen = ui.frozen ?: return
         val loaded = ui.loaded ?: return
         val expected = ui.epoch
-        val (cache, session) = activeAccount("Still signing in; AI settings did not save.") ?: return
+        val (cache, session) = activeAccount("AI settings did not save") ?: return
         publishLlm(expected, session, cache) {
             it.copy(llmSettingsUi = it.llmSettingsUi.copy(error = null, success = false))
         }
@@ -1510,7 +1523,7 @@ class AppViewModel internal constructor(
      * result is published only while the captured account still owns the UI.
      */
     fun importKept(document: ByteArray, subscribeMissing: Boolean) {
-        val (cache, session) = activeAccount("Still signing in; the import did not run.") ?: return
+        val (cache, session) = activeAccount("the import did not run") ?: return
         if (document.size > MAX_KEPT_IMPORT_BYTES) {
             keptImportDocument = null
             _state.update { current ->
@@ -1572,7 +1585,7 @@ class AppViewModel internal constructor(
      * outcome in the summary; a refresh picks the results up afterwards.
      */
     fun importOpml(document: ByteArray) {
-        val (cache, session) = activeAccount("Still signing in; the import did not run.") ?: return
+        val (cache, session) = activeAccount("the import did not run") ?: return
         if (document.size > MAX_OPML_IMPORT_BYTES) {
             _state.update { current -> current.copy(opml = OpmlUi(error = "The OPML file is larger than 8 MiB.")) }
             return
@@ -1611,7 +1624,7 @@ class AppViewModel internal constructor(
 
     /** The account's subscriptions as OPML, or null when the export failed. */
     suspend fun exportOpml(): String? = withContext(Dispatchers.IO) {
-        val (cache, session) = activeAccount("Still signing in; the export did not run.") ?: return@withContext null
+        val (cache, session) = activeAccount("the export did not run") ?: return@withContext null
         try {
             val xml = apiFactory(session).exportOpml()
             if (currentOrExpired(session, cache)) {
@@ -1691,10 +1704,11 @@ class AppViewModel internal constructor(
 
     /** Applies the newest revision the background fetch found. */
     fun refreshFrontPage() {
+        if (retryFailedRestore()) return
         val pending = _state.value.frontPage.pendingPage
         if (pending != null) {
             val expected = frontPageEpoch.get()
-            val (cache, session) = activeAccount("Still signing in; the front page did not refresh.") ?: return
+            val (cache, session) = activeAccount("the front page did not refresh") ?: return
             val request = frontPageRequest.get()
             publishFrontPage(expected, session, cache, request) {
                 // Identical coverage revisions can belong to different accounts.
@@ -1725,7 +1739,7 @@ class AppViewModel internal constructor(
         if (current.loading) return
         val period = current.period
         val expected = frontPageEpoch.get()
-        val (cache, session) = activeAccount("Still signing in; the front page did not refresh.") ?: return
+        val (cache, session) = activeAccount("the front page did not refresh") ?: return
         val request = frontPageRequest.incrementAndGet()
         viewModelScope.launch(Dispatchers.IO) {
             if (current.page == null) {
@@ -1785,7 +1799,7 @@ class AppViewModel internal constructor(
         if (current.loading && current.period == period) return
         if (!explicit && current.period == period && current.page != null) return
         val expected = frontPageEpoch.get()
-        val (cache, session) = activeAccount("Still signing in; the front page did not load.") ?: return
+        val (cache, session) = activeAccount("the front page did not load") ?: return
         val request = frontPageRequest.incrementAndGet()
         publishFrontPage(expected, session, cache, request) {
             it.copy(frontPage = it.frontPage.copy(
@@ -1961,7 +1975,7 @@ class AppViewModel internal constructor(
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             var saved = false
-            val active = activeAccount("Still signing in; the action was not saved.")
+            val active = activeAccount("the action was not saved")
             if (active == null) {
                 onNotSaved()
                 return@launch
@@ -2155,7 +2169,7 @@ class AppViewModel internal constructor(
      * chose (docs/research/llm.md, "Agent selection stays unobservable").
      */
     suspend fun openEntry(entryId: Long, agentSelected: Boolean = false): ContentUrlResult? = withContext(Dispatchers.IO) {
-        val (cache, session) = activeAccount("Still signing in; the entry was not loaded.") ?: return@withContext null
+        val (cache, session) = activeAccount("the entry was not loaded") ?: return@withContext null
         val api = apiFactory(session)
         val cached = cache.db.content().get(entryId)
         val content = runCatching { api.content(entryId) }.getOrNull()
@@ -2188,13 +2202,13 @@ class AppViewModel internal constructor(
 
     /** Resolves a stored notification to the entry it should open. */
     suspend fun notificationEntry(notificationId: Long): Long? = withContext(Dispatchers.IO) {
-        val (cache, session) = activeAccount("Still signing in; the entry was not loaded.") ?: return@withContext null
+        val (cache, session) = activeAccount("the entry was not loaded") ?: return@withContext null
         val entry = runCatching { apiFactory(session).notification(notificationId).entryIds?.firstOrNull() }.getOrNull()
         entry.takeIf { currentOrExpired(session, cache) }
     }
 
     internal suspend fun loadEntry(entryId: Long): ch.lkmc.earnest.core.CachedEntry? = withContext(Dispatchers.IO) {
-        val (cache, session) = activeAccount("Still signing in; the entry was not loaded.") ?: return@withContext null
+        val (cache, session) = activeAccount("the entry was not loaded") ?: return@withContext null
         val entry = cache.repository(apiFactory(session)).loadEntry(entryId)
         cache.withEngine { engine ->
             if (!currentOrExpired(session, cache)) return@withEngine null
@@ -2222,17 +2236,42 @@ class AppViewModel internal constructor(
 
     /**
      * The live account for a foreground action, or null when it cannot run. A
-     * dropped token signs the UI out; missing handles mean sign-in is still
-     * restoring and surface [pendingError] instead of a silent drop. A newer
-     * session in the store leaves its own owner to report.
+     * dropped token signs the UI out; missing handles mean the account cache
+     * is still restoring, or failed to, and report [outcome] (such as "the
+     * refresh did not run") instead of a silent drop. A newer session in the
+     * store leaves its own owner to report.
      */
-    private fun activeAccount(pendingError: String): Pair<SessionCache, AuthenticatedSession>? {
+    private fun activeAccount(outcome: String): Pair<SessionCache, AuthenticatedSession>? {
         val cache = account
         val session = activeSession
         if (cache != null && session != null && isCurrent(session, cache)) return cache to session
         if (sessions.current() == null) sessionExpired()
-        else if (cache == null || session == null) _state.update { it.copy(error = pendingError) }
+        else if (cache == null || session == null) _state.update { it.copy(error = accountUnavailableText(outcome)) }
         return null
+    }
+
+    /** Why an action found no account handles: a restore still running, or one that failed. */
+    private fun accountUnavailableText(outcome: String): String {
+        val failed = failedRestore.get()
+        return if (failed != null && failed == sessions.current()) {
+            "The account cache did not load; $outcome. $RESTORE_RETRY_HINT"
+        } else {
+            "Still signing in; $outcome."
+        }
+    }
+
+    /**
+     * Restarts a failed account restore for the stored session, which
+     * refreshes once it succeeds. A refresh you ask for retries at once; the
+     * periodic foreground refresh retries a lasting failure every few
+     * minutes. Returns false when no restore failed, so the caller runs as
+     * usual. Only one caller claims each failure.
+     */
+    private fun retryFailedRestore(): Boolean {
+        val failed = failedRestore.get() ?: return false
+        if (account != null || sessions.current() != failed || !failedRestore.compareAndSet(failed, null)) return false
+        onLoggedIn()
+        return true
     }
 
     /**
@@ -2379,7 +2418,7 @@ class AppViewModel internal constructor(
     }
 
     private fun api(): EarnestApi? =
-        activeAccount("Still signing in; the action was not saved.")?.let { apiFactory(it.second) }
+        activeAccount("the action was not saved")?.let { apiFactory(it.second) }
 
     /**
      * A stored feed icon or entry thumbnail for the live account, or null
@@ -2491,6 +2530,9 @@ class AppViewModel internal constructor(
         private const val FLUSH_DEBOUNCE_MILLIS = 1500L
     }
 }
+
+/** Refreshing retries a failed account restore (see AppViewModel.retryFailedRestore). */
+private const val RESTORE_RETRY_HINT = "Refresh to try again."
 
 /** Names the failed action; a blank message still leaves a readable error. */
 private fun failureText(action: String, error: Throwable): String =

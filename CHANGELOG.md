@@ -120,6 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inside it, matching the web client's newspaper crop.
 - The Android home-screen widget renders instead of saying it can't show
   content.
+- When the Android app cannot restore its account cache, it says so
+  instead of reporting that sign-in is still in progress, and refreshing
+  retries the restore.
 - Android article text follows the system font size, Back closes the drawer
   instead of the app, healthy feeds no longer report a failed fetch, and
   Articles on a wide screen opens with the reader pane beside the list.
