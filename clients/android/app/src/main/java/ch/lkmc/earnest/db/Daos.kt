@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 
 private const val SNAPSHOT_READ_CHUNK_BYTES = 256 * 1024
+internal const val DELETE_BATCH_ROWS = 500
 
 @Dao
 abstract class SyncSnapshotDao {
@@ -55,16 +56,17 @@ abstract class SyncSnapshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract fun save(entity: SyncSnapshotEntity)
 
-    // Rows are paged by rowid, which SQLite can seek to directly; a page stays
-    // well below the CursorWindow, and so does every single row.
-    @Query("SELECT rowid AS position, json FROM sync_entries WHERE rowid > :after ORDER BY rowid LIMIT :limit")
-    abstract fun entries(after: Long, limit: Int): List<StoredSyncRow>
+    // Rows are paged by rowid, which SQLite can seek to directly. A row larger
+    // than inlineBytes comes back without its JSON, since one row must fit a
+    // CursorWindow; the caller reads it in chunks.
+    @Query("SELECT rowid AS position, CASE WHEN length(CAST(json AS BLOB)) <= :inlineBytes THEN json END AS json FROM sync_entries WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun entries(after: Long, limit: Int, inlineBytes: Int): List<StoredSyncRow>
 
-    @Query("SELECT rowid AS position, json FROM sync_states WHERE rowid > :after ORDER BY rowid LIMIT :limit")
-    abstract fun states(after: Long, limit: Int): List<StoredSyncRow>
+    @Query("SELECT rowid AS position, CASE WHEN length(CAST(json AS BLOB)) <= :inlineBytes THEN json END AS json FROM sync_states WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun states(after: Long, limit: Int, inlineBytes: Int): List<StoredSyncRow>
 
-    @Query("SELECT rowid AS position, json FROM sync_objects WHERE rowid > :after ORDER BY rowid LIMIT :limit")
-    abstract fun objects(after: Long, limit: Int): List<StoredSyncRow>
+    @Query("SELECT rowid AS position, CASE WHEN length(CAST(json AS BLOB)) <= :inlineBytes THEN json END AS json FROM sync_objects WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun objects(after: Long, limit: Int, inlineBytes: Int): List<StoredSyncRow>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract fun putEntries(rows: List<SyncEntryRow>)
@@ -75,14 +77,16 @@ abstract class SyncSnapshotDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract fun putObjects(rows: List<SyncObjectRow>)
 
-    @Query("DELETE FROM sync_entries WHERE id = :id")
-    abstract fun deleteEntry(id: Long)
+    // Callers pass at most DELETE_BATCH_ROWS ids, below SQLite's 999 bound
+    // variables on API 29.
+    @Query("DELETE FROM sync_entries WHERE id IN (:ids)")
+    abstract fun deleteEntries(ids: List<Long>)
 
-    @Query("DELETE FROM sync_states WHERE principal = :principal AND entry_id = :entryId")
-    abstract fun deleteState(principal: Long, entryId: Long)
+    @Query("DELETE FROM sync_states WHERE principal = :principal AND entry_id IN (:entryIds)")
+    abstract fun deleteStates(principal: Long, entryIds: List<Long>)
 
-    @Query("DELETE FROM sync_objects WHERE kind = :kind AND id = :id")
-    abstract fun deleteObject(kind: String, id: Long)
+    @Query("DELETE FROM sync_objects WHERE kind = :kind AND id IN (:ids)")
+    abstract fun deleteObjects(kind: String, ids: List<Long>)
 
     @Query("DELETE FROM sync_entries")
     abstract fun clearEntries()

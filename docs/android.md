@@ -148,8 +148,9 @@ The app caches the sync snapshot (entries, subscriptions and state) in Room
 and caches article content when you open it. Each article, state and feed
 object has its own row, and the cursor, positions and unsent actions share one
 small row, so an action saves only the rows it changed instead of the whole
-account. Reads page through the rows and read the small row in bounded chunks,
-so a large account does not exceed Android's SQLite cursor window. The first
+account. Reads page through the rows and read the small row, and any single
+row too large to read at once, in bounded chunks, so neither a large account
+nor one oversized article exceeds Android's SQLite cursor window. The first
 launch after upgrading from a version that kept the whole snapshot in one row
 converts it once, keeping unsent actions and without clearing app data.
 If the cache still cannot be restored, for example after a storage error,
@@ -312,7 +313,8 @@ That menu item appears only while permission is missing.
 
 `:core:test` runs the shared sync vectors and the OpenAPI contract test;
 `:app:testDebugUnitTest` covers snapshot replacement failure, per-row saves
-that write only what changed, deleted rows, a store behind another writer,
+that write only what changed, deleted rows, an article too large for a
+cursor window, a store behind another writer, the widget reading the rows,
 conversion of oversized single-row snapshots and of a version 3 database,
 cold reopen with unsent actions and multibyte text, transactional reads, concurrent foreground/background writes, account isolation,
 offline cadence restoration, Today session membership, scrolling and rotation without read marks, links and

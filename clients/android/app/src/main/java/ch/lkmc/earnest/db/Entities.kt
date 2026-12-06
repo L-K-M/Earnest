@@ -51,8 +51,8 @@ data class SyncObjectRow(
     val json: String,
 )
 
-/** A snapshot row read in rowid order, for keyset paging. */
-data class StoredSyncRow(val position: Long, val json: String)
+/** A snapshot row read in rowid order, for keyset paging; [json] is null when the row is too large to read at once. */
+data class StoredSyncRow(val position: Long, val json: String?)
 
 /** Cached reader content, written when a view opens an entry. */
 @Entity(tableName = "contents")

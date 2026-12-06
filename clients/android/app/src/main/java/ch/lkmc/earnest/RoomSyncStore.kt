@@ -9,6 +9,7 @@ import ch.lkmc.earnest.core.SyncObject
 import ch.lkmc.earnest.core.SyncSnapshot
 import ch.lkmc.earnest.core.SyncStore
 import ch.lkmc.earnest.db.AppDatabase
+import ch.lkmc.earnest.db.DELETE_BATCH_ROWS
 import ch.lkmc.earnest.db.StoredSyncRow
 import ch.lkmc.earnest.db.SyncEntryRow
 import ch.lkmc.earnest.db.SyncObjectRow
@@ -93,24 +94,53 @@ class RoomSyncStore(private val db: AppDatabase) : SyncStore {
         val meta = json.decodeFromString(StoredMeta.serializer(), row.json)
         val snapshot = SyncSnapshot(
             cursor = meta.cursor,
-            entries = readRows(dao::entries, CachedEntry.serializer()),
-            states = readRows(dao::states, State.serializer()),
-            objects = readRows(dao::objects, SyncObject.serializer()),
+            entries = readRows("sync_entries", dao::entries, CachedEntry.serializer()),
+            states = readRows("sync_states", dao::states, State.serializer()),
+            objects = readRows("sync_objects", dao::objects, SyncObject.serializer()),
             positions = meta.positions,
             outbox = meta.outbox,
         )
         return Stored(snapshot, row.version)
     }
 
-    private fun <T> readRows(page: (after: Long, limit: Int) -> List<StoredSyncRow>, serializer: KSerializer<T>): List<T> {
+    private fun <T> readRows(
+        table: String,
+        page: (after: Long, limit: Int, inlineBytes: Int) -> List<StoredSyncRow>,
+        serializer: KSerializer<T>,
+    ): List<T> {
         val items = ArrayList<T>()
         var after = Long.MIN_VALUE
         while (true) {
-            val rows = page(after, READ_PAGE_ROWS)
-            rows.mapTo(items) { json.decodeFromString(serializer, it.json) }
+            val rows = page(after, READ_PAGE_ROWS, READ_CHUNK_BYTES)
+            rows.mapTo(items) { json.decodeFromString(serializer, it.json ?: readLargeRow(table, it.position)) }
             if (rows.size < READ_PAGE_ROWS) return items
             after = rows.last().position
         }
+    }
+
+    /**
+     * Reads one row's JSON in chunks. Feeds may be 20 MiB and their titles are
+     * not capped, so one article can outgrow a CursorWindow on its own.
+     */
+    private fun readLargeRow(table: String, rowid: Long): String {
+        val size = db.query("SELECT length(CAST(json AS BLOB)) FROM $table WHERE rowid = ?", arrayOf<Any?>(rowid)).use {
+            check(it.moveToFirst()) { "Incomplete sync snapshot read" }
+            it.getInt(0)
+        }
+        val encoded = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val length = minOf(READ_CHUNK_BYTES, size - offset)
+            val chunk = db.query("SELECT substr(CAST(json AS BLOB), ?, ?) FROM $table WHERE rowid = ?", arrayOf<Any?>(offset + 1, length, rowid)).use {
+                check(it.moveToFirst()) { "Incomplete sync snapshot read" }
+                it.getBlob(0)
+            }
+            check(chunk.size == length) { "Incomplete sync snapshot read" }
+            chunk.copyInto(encoded, offset)
+            offset += length
+        }
+        // Decode only after reassembly: a byte boundary can split UTF-8 text.
+        return encoded.decodeToString(throwOnInvalidSequence = true)
     }
 
     private fun writeAll(snapshot: SyncSnapshot, version: Long) {
@@ -127,9 +157,14 @@ class RoomSyncStore(private val db: AppDatabase) : SyncStore {
 
     private fun writeChanges(snapshot: SyncSnapshot, changes: Changes, version: Long) {
         val dao = db.snapshot()
-        changes.entries.removed.forEach(dao::deleteEntry)
-        changes.states.removed.forEach { (principal, entryId) -> dao.deleteState(principal, entryId) }
-        changes.objects.removed.forEach { (kind, id) -> dao.deleteObject(kind, id) }
+        // Batched: a bootstrap that drops most of the cache deletes tens of thousands of rows.
+        changes.entries.removed.chunked(DELETE_BATCH_ROWS, dao::deleteEntries)
+        changes.states.removed.groupBy({ it.first }, { it.second }).forEach { (principal, entryIds) ->
+            entryIds.chunked(DELETE_BATCH_ROWS) { dao.deleteStates(principal, it) }
+        }
+        changes.objects.removed.groupBy({ it.first }, { it.second }).forEach { (kind, ids) ->
+            ids.chunked(DELETE_BATCH_ROWS) { dao.deleteObjects(kind, it) }
+        }
         changes.entries.put.chunked(WRITE_SLICE_ROWS) { dao.putEntries(it.map(::entryRow)) }
         changes.states.put.chunked(WRITE_SLICE_ROWS) { dao.putStates(it.map(::stateRow)) }
         changes.objects.put.chunked(WRITE_SLICE_ROWS) { dao.putObjects(it.map(::objectRow)) }
@@ -181,6 +216,7 @@ class RoomSyncStore(private val db: AppDatabase) : SyncStore {
 
     private companion object {
         const val READ_PAGE_ROWS = 1000
+        const val READ_CHUNK_BYTES = 256 * 1024
         const val WRITE_SLICE_ROWS = 1000
     }
 }

@@ -54,6 +54,7 @@ class RoomSyncStoreTest {
             // The first load split the document into rows without bumping the version.
             assertEquals(SyncSnapshotEntity.FORMAT_ROWS, db.snapshot().header()?.format)
             assertEquals(5000L, count(db, "sync_entries"))
+            assertEquals(3L, count(db, "sync_states"))
             assertEquals(snapshot, RoomSyncStore(db).load())
             val next = snapshot.copy(cursor = Revision("g1", 43))
             store.save(next)
@@ -160,6 +161,44 @@ class RoomSyncStoreTest {
         }
     }
 
+    @Test fun anArticleTooLargeForACursorWindowStillLoads() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            // Feeds may be 20 MiB and titles are not capped; the title is also stored again in raw.
+            val title = "日本語 🐟 é ".repeat(300_000)
+            val huge = CachedEntry(id = 2, seq = 2, title = title, raw = """{"title":"$title"}""")
+            val object_ = SyncObject(kind = SyncEngine.OBJECT_ANNOTATION, id = 4, rev = 1, raw = title)
+            val snapshot = SyncSnapshot(
+                cursor = Revision("g1", 42),
+                entries = listOf(CachedEntry(id = 1, seq = 1), huge, CachedEntry(id = 3, seq = 3)),
+                states = listOf(readState(2, rev = 1)),
+                objects = listOf(object_),
+            )
+            assertTrue("fixture must exceed Android's usual 2 MiB CursorWindow", huge.raw.toByteArray().size > 4 * 1024 * 1024)
+            RoomSyncStore(db).apply { save(snapshot); flush() }
+            assertEquals(snapshot, RoomSyncStore(db).load())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun aPageLargerThanACursorWindowLoadsEveryRow() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            // Each row fits a window, but a page of them is about 6 MB.
+            val snapshot = SyncSnapshot(
+                cursor = Revision("g1", 42),
+                entries = List(1500) { index -> CachedEntry(id = index + 1L, seq = index + 1L, raw = "x".repeat(4096)) },
+            )
+            RoomSyncStore(db).apply { save(snapshot); flush() }
+            assertEquals(snapshot, RoomSyncStore(db).load())
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun aStoreBehindAnotherWriterRewritesEverythingItHolds() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
@@ -204,6 +243,7 @@ class RoomSyncStoreTest {
             assertEquals(snapshot, store.load())
             assertEquals(SyncSnapshotEntity.FORMAT_ROWS, db.snapshot().header()?.format)
             assertEquals(17L, store.version())
+            assertEquals(3L, count(db, "sync_states"))
             assertEquals(snapshot, RoomSyncStore(db).load())
 
             // The unsent action survives the upgrade and still flushes incrementally.
@@ -263,6 +303,8 @@ class RoomSyncStoreTest {
         entries = List(5000) { index ->
             CachedEntry(id = index + 1L, seq = index + 1L, title = "日本語 🐟 e\u0301 ".repeat(50))
         },
+        // Two principals' states for one entry exercise the composite state key.
+        states = listOf(readState(2, rev = 41), readState(2, rev = 41).copy(principal = 7), readState(3, rev = 40)),
         objects = listOf(SyncObject(kind = River.SETTINGS, id = 1, rev = 42, raw = """{"today_decay_days":7}""")),
         positions = listOf(CachedPosition(principal = 1, view = "today", seq = 123, rev = 40)),
         outbox = listOf(Pending(write = StateWrite("offline-later", 1, 2, "shelf", JsonPrimitive("later"), Revision("g1", 0), "2026-11-03T00:00:00Z", "explicit"))),
@@ -299,13 +341,14 @@ class RoomSyncStoreTest {
         try {
             val store = RoomSyncStore(db)
             val pending = Pending(write = StateWrite("later", 1, 2, "shelf", JsonPrimitive("later"), Revision("g1", 0), "2026-11-03T00:00:00Z", "explicit"))
-            val original = SyncSnapshot(Revision("g1", 0), outbox = listOf(pending))
+            val original = SyncSnapshot(Revision("g1", 0), entries = listOf(CachedEntry(id = 1, seq = 1)), outbox = listOf(pending))
             store.save(original)
             store.flush()
             val sql = db.openHelper.writableDatabase
             for (event in listOf("INSERT", "UPDATE")) {
                 sql.execSQL("CREATE TRIGGER fail_snapshot_$event BEFORE $event ON sync_snapshot BEGIN SELECT RAISE(ABORT, 'simulated persistence failure'); END")
             }
+            // The failing write comes after deleting entry 1, which must roll back too.
             val next = original.copy(cursor = Revision("g1", 1), entries = listOf(CachedEntry(id = 2, seq = 1)))
             store.save(next)
             try {
@@ -313,7 +356,7 @@ class RoomSyncStoreTest {
                 fail("replacement unexpectedly succeeded")
             } catch (_: android.database.sqlite.SQLiteException) {
                 assertEquals(original, RoomSyncStore(db).load())
-                assertEquals(0L, count(db, "sync_entries"))
+                assertEquals(1L, count(db, "sync_entries"))
             }
             // The failed flush kept its write and its baseline, so a retry stores it.
             listOf("INSERT", "UPDATE").forEach { sql.execSQL("DROP TRIGGER fail_snapshot_$it") }
