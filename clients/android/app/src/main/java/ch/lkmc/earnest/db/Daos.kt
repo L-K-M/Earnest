@@ -11,13 +11,14 @@ private const val SNAPSHOT_READ_CHUNK_BYTES = 256 * 1024
 @Dao
 abstract class SyncSnapshotDao {
     /**
-     * Keep each cursor result below Android's CursorWindow limit, including for
-     * oversized rows written by older versions. One transaction pins the row
-     * across all reads so a concurrent flush cannot mix snapshot revisions.
+     * Reads the meta row in chunks below Android's CursorWindow limit, which
+     * also covers a long offline outbox and the whole-snapshot rows written
+     * before database version 4. One transaction pins the row across all
+     * reads so a concurrent flush cannot mix snapshot revisions.
      */
     @Transaction
     open fun load(): SyncSnapshotEntity? {
-        val version = version() ?: return null
+        val header = header() ?: return null
         val encoded = ByteArray(checkNotNull(byteCount()))
         var offset = 0
         while (offset < encoded.size) {
@@ -28,7 +29,11 @@ abstract class SyncSnapshotDao {
             offset += length
         }
         // Decode only after reassembly: a byte boundary can split UTF-8 text.
-        return SyncSnapshotEntity(json = encoded.decodeToString(throwOnInvalidSequence = true), version = version)
+        return SyncSnapshotEntity(
+            json = encoded.decodeToString(throwOnInvalidSequence = true),
+            version = header.version,
+            format = header.format,
+        )
     }
 
     @Query("SELECT length(CAST(json AS BLOB)) FROM sync_snapshot WHERE id = 1")
@@ -37,16 +42,56 @@ abstract class SyncSnapshotDao {
     @Query("SELECT substr(CAST(json AS BLOB), :start, :length) FROM sync_snapshot WHERE id = 1")
     protected abstract fun readChunk(start: Int, length: Int): ByteArray?
 
-    /** The snapshot's monotonic write counter; callers compare it before decoding the row. */
+    /** The snapshot's monotonic write counter; callers compare it before decoding the rows. */
     @Query("SELECT version FROM sync_snapshot WHERE id = 1")
     abstract fun version(): Long?
 
-    /** Atomically rewrites the snapshot and bumps the write counter; returns rows affected. */
-    @Query("UPDATE sync_snapshot SET json = :json, version = version + 1 WHERE id = 1")
-    abstract fun rewrite(json: String): Int
+    @Query("SELECT version, format FROM sync_snapshot WHERE id = 1")
+    abstract fun header(): SyncSnapshotHeader?
+
+    @Query("UPDATE sync_snapshot SET version = :version WHERE id = 1")
+    abstract fun setVersion(version: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract fun save(entity: SyncSnapshotEntity)
+
+    // Rows are paged by rowid, which SQLite can seek to directly; a page stays
+    // well below the CursorWindow, and so does every single row.
+    @Query("SELECT rowid AS position, json FROM sync_entries WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun entries(after: Long, limit: Int): List<StoredSyncRow>
+
+    @Query("SELECT rowid AS position, json FROM sync_states WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun states(after: Long, limit: Int): List<StoredSyncRow>
+
+    @Query("SELECT rowid AS position, json FROM sync_objects WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    abstract fun objects(after: Long, limit: Int): List<StoredSyncRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putEntries(rows: List<SyncEntryRow>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putStates(rows: List<SyncStateRow>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putObjects(rows: List<SyncObjectRow>)
+
+    @Query("DELETE FROM sync_entries WHERE id = :id")
+    abstract fun deleteEntry(id: Long)
+
+    @Query("DELETE FROM sync_states WHERE principal = :principal AND entry_id = :entryId")
+    abstract fun deleteState(principal: Long, entryId: Long)
+
+    @Query("DELETE FROM sync_objects WHERE kind = :kind AND id = :id")
+    abstract fun deleteObject(kind: String, id: Long)
+
+    @Query("DELETE FROM sync_entries")
+    abstract fun clearEntries()
+
+    @Query("DELETE FROM sync_states")
+    abstract fun clearStates()
+
+    @Query("DELETE FROM sync_objects")
+    abstract fun clearObjects()
 }
 
 @Dao

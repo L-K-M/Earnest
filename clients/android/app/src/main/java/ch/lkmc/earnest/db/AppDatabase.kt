@@ -8,8 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SyncSnapshotEntity::class, ContentEntity::class, BriefEntity::class],
-    version = 3,
+    entities = [
+        SyncSnapshotEntity::class,
+        SyncEntryRow::class,
+        SyncStateRow::class,
+        SyncObjectRow::class,
+        ContentEntity::class,
+        BriefEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,13 +43,29 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Splits the sync snapshot into one row per entry, state and object.
+         * Existing snapshot rows keep the whole document and are marked as
+         * such; the store converts them on first load, where a decode failure
+         * reports like any other cache restore failure instead of failing to
+         * open the database.
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sync_snapshot ADD COLUMN format INTEGER NOT NULL DEFAULT ${SyncSnapshotEntity.FORMAT_WHOLE}")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_entries (id INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(id))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_states (principal INTEGER NOT NULL, entry_id INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(principal, entry_id))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS sync_objects (kind TEXT NOT NULL, id INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(kind, id))")
+            }
+        }
+
         fun get(context: Context, accountKey: String): AppDatabase = synchronized(this) {
             require(accountKey.matches(Regex("[0-9a-f]{64}"))) { "invalid account cache key" }
             val name = "earnest-$accountKey.db"
             val path = context.getDatabasePath(name).absolutePath
             instances.getOrPut(path) {
                 Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
             }
         }

@@ -291,9 +291,9 @@ internal class SessionCache(context: Context, val identity: AccountIdentity) {
     internal var snapshotVersion = -1L
 
     suspend fun <T> withEngine(block: suspend (SyncEngine) -> T): T = SyncAccess.mutex.withLock {
-        // Rebuilding the engine decodes the whole snapshot JSON on every call.
-        // The snapshot row carries a write counter, so an unchanged version means
-        // no writer (e.g. the sync worker) committed since the last load.
+        // Rebuilding the engine reads and decodes every cached row on every call.
+        // The snapshot's meta row carries a write counter, so an unchanged version
+        // means no writer (e.g. the sync worker) committed since the last load.
         val store = RoomSyncStore(db)
         val version = store.version()
         val cached = engine
