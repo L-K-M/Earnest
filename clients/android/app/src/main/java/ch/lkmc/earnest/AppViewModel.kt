@@ -67,8 +67,6 @@ data class UiState(
     val principalId: Long = 0,
     val states: Map<Long, State> = emptyMap(),
     val cadences: Map<Long, String> = emptyMap(),
-    val riverEntryIds: Set<Long> = initialRiverIds(snapshot, states),
-    val listVisit: Long = 0,
     val accountKey: String? = null,
     val cacheNotice: String? = null,
     /** The account cache failed to restore; the error banner offers a refresh, which retries it. */
@@ -453,7 +451,6 @@ class AppViewModel internal constructor(
                     principalId = restored.principalId,
                     states = restored.states,
                     cadences = restored.cadences,
-                    riverEntryIds = previous.riverMembersAfter(restored),
                     agentChanges = changes,
                     sessionAgentChanges = activitySince(changes, sessionStartedAt),
                     agentChangesError = agentChangesNotice(changesStatus, previous.agentChangesError),
@@ -485,23 +482,8 @@ class AppViewModel internal constructor(
         _loggedIn.value = false
     }
 
-    /** Choosing a parent list is deliberate; returning from its article is not. */
-    fun beginListVisit() {
-        _state.update { current -> current.copy(
-            listVisit = current.listVisit + 1,
-            riverEntryIds = if (current.readerSettings.showOnlyUnread) initialRiverIds(current.snapshot, current.states) else current.riverEntryIds,
-        ) }
-    }
-
-    fun reloadList() {
-        val visit = _state.updateAndGet { it.copy(listVisit = it.listVisit + 1) }.listVisit
-        refresh(visit)
-    }
-
     /** Pulls change pages, flushes the outbox and refreshes the cached briefs. */
-    fun refresh() = refresh(null)
-
-    private fun refresh(intentionalVisit: Long?) {
+    fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
             if (retryFailedRestore()) return@launch
             val (cache, session) = activeAccount("the refresh did not run") ?: return@launch
@@ -541,7 +523,6 @@ class AppViewModel internal constructor(
                         principalId = restored.principalId,
                         states = restored.states,
                         cadences = restored.cadences,
-                        riverEntryIds = current.riverMembersAfter(restored, intentionalVisit),
                         agentChanges = changes,
                         sessionAgentChanges = activitySince(changes, sessionStartedAt),
                         agentChangesError = changesResult.exceptionOrNull()?.let { failureText("Could not refresh agent changes", it) },

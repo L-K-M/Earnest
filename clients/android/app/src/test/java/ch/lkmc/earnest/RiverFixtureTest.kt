@@ -34,14 +34,12 @@ class RiverFixtureTest {
             }
             val settings = SyncObject(River.SETTINGS, 1, rev = 1,
                 raw = """{"today_decay_days":${fixture["today_decay_days"] ?: JsonPrimitive(2)}}""")
-            val snapshot = SyncSnapshot(Revision("g", 0), entries = entries, objects = objects + mutes + settings)
-            val cadences = objects.associate { it.id to Json.parseToJsonElement(it.raw).jsonObject.getValue("cadence").jsonPrimitive.content }
+            val subscriptions = objects.associateBy { it.id }
+            val resources = mutes + settings
             val now = java.time.Instant.parse(fixture.getValue("now").jsonPrimitive.content)
-            val members = initialRiverIds(snapshot, states, now)
-            val actual = members.filter { id -> cadences[entries.first { it.id == id }.subscriptionId] != "week" }.toSet()
-            val expected = fixture.getValue("expected_ids").jsonArray.map { it.jsonPrimitive.long }
-                .filter { id -> cadences[entries.first { it.id == id }.subscriptionId] != "week" }.toSet()
-            assertEquals(file.name, expected, actual)
+            val members = entries.filter { entry ->
+                River.contains(entry, states.getValue(entry.id), subscriptions[entry.subscriptionId], resources, now)
+            }.map { it.id }.toSet()
             val expectedRiver = fixture.getValue("expected_ids").jsonArray.map { it.jsonPrimitive.long }.toSet()
             assertEquals(file.name, expectedRiver, members)
         }
