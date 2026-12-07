@@ -94,7 +94,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Poll cadence while the app is visible, a gentler version of the Mac
@@ -208,7 +207,10 @@ internal fun MainScaffold(
     // destination per swipe would grow the saved Back history without limit.
     var replacement by rememberSaveable(destination?.contentKey) { mutableStateOf<Long?>(null) }
     val selected = replacement ?: destination?.contentKey
-    val readerEntry = state.snapshot.entries.firstOrNull { it.id == selected && !it.deleted }
+    val entries = state.snapshot.entries
+    val readerEntry = selected?.let { id ->
+        remember(entries, id) { entries.firstOrNull { it.id == id && !it.deleted } }
+    }
     val reader = remember { ReaderLoadState() }
     var readerRetry by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var activityGroups by remember { mutableStateOf<List<ch.lkmc.earnest.core.ActivityGroup>>(emptyList()) }
@@ -345,34 +347,32 @@ internal fun MainScaffold(
         }
     }
 
-    val entries = state.snapshot.entries
-    val entryTitles = remember(entries) { entries.associate { it.id to it.title } }
-    val subscriptionTitles = remember(state.snapshot) {
-        state.snapshot.objects
+    val entryTitles = when (section.view) {
+        View.FRONT, View.ACTIVITY -> remember(entries) { entries.associate { it.id to it.title } }
+        else -> emptyMap()
+    }
+    val objects = state.snapshot.objects
+    val subscriptionTitles = remember(objects) {
+        objects
             .filter { it.kind == SyncEngine.OBJECT_SUBSCRIPTION }
             .associate { it.id to it.name }
     }
-    val subscriptionIcons = remember(state.snapshot) {
-        state.snapshot.objects
+    val subscriptionIcons = remember(objects) {
+        objects
             .filter { it.kind == SyncEngine.OBJECT_SUBSCRIPTION }
             .mapNotNull { subscription -> subscription.iconUrl()?.let { subscription.id to it } }
             .toMap()
     }
-    // Reading an article changes its registers. The chronological feed depends
-    // only on entries and subscriptions and can keep its sorted list.
+    // Keep the sorted chronology across folder switches, shelf visits and
+    // register updates. A front-page-only visit does not need to sort it.
+    val chronology = remember(entries) { lazy(LazyThreadSafetyMode.NONE) { allArticles(entries) } }
     val listEntries = when (section.view) {
-        View.ALL -> remember(entries, state.snapshot.objects, feedSelection) {
-            feedSelection.filter(allArticles(entries), state.snapshot.objects)
+        View.ALL -> remember(chronology, objects, feedSelection) {
+            feedSelection.filter(chronology.value, objects)
         }
-        View.KEPT, View.LATER, View.DONE -> remember(entries, state.states, section.view) {
-            entries.filter { entry ->
-                val registers = state.states[entry.id]
-                !entry.deleted && when (section.view) {
-                    View.KEPT -> registers?.kept?.value == JsonPrimitive(true)
-                    View.LATER -> registers?.shelf?.value == JsonPrimitive(SyncEngine.VALUE_LATER)
-                    else -> registers?.shelf?.value == JsonPrimitive(SyncEngine.VALUE_DONE)
-                }
-            }.sortedBy { it.seq }
+        View.KEPT, View.LATER, View.DONE -> {
+            val shelves = remember(entries, state.states) { savedArticles(entries, state.states) }
+            shelves.getValue(section.view)
         }
         else -> emptyList()
     }
@@ -407,7 +407,6 @@ internal fun MainScaffold(
     }
 
     fun selectView(destination: View) {
-        model.beginListVisit()
         showSettings = false
         feedSelection = FeedSelection.All
         section = section.copy(view = destination)
@@ -416,7 +415,6 @@ internal fun MainScaffold(
     }
 
     fun selectFeed(selection: FeedSelection) {
-        model.beginListVisit()
         showSettings = false
         feedSelection = selection
         section = section.copy(view = View.ALL)
@@ -453,7 +451,7 @@ internal fun MainScaffold(
     }
     val refreshList = {
         if (section.view == View.ACTIVITY) activityRequest++
-        model.reloadList()
+        model.refresh()
     }
 
     val appOptions = AppOptions(

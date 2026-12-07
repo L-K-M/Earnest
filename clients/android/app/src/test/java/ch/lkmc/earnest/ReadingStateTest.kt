@@ -27,41 +27,38 @@ class ReadingStateTest {
         val engine = SyncEngine(Store(SyncSnapshot(Revision("g1", 0), entries = entries + CachedEntry(21, subscriptionId = 4, firstSeenAt = java.time.Instant.now().toString()), objects = objects)))
         val restored = restoredState(engine, 1)
         assertEquals(mapOf(3L to "today", 4L to "week"), restored.cadences)
-        assertEquals(21, restored.riverEntryIds.size)
         assertEquals(1, restored.snapshot.entries.count { restored.cadences[it.subscriptionId] == "week" })
     }
 
-    @Test fun refreshStartsNewMembershipFromEffectiveState() {
+    @Test fun restoreIncludesEffectiveStateWithPendingWrites() {
         val subscription = subscription(3, "today")
         val engine = SyncEngine(Store(SyncSnapshot(Revision("g1", 0), entries = entries, objects = listOf(subscription))))
-        val initial = restoredState(engine, 1)
         engine.queue(StateWrite("seen", 1, 1, "seen", JsonPrimitive("seen"), Revision("g1", 0), "2026-11-03T00:00:00Z", "passive"))
-        val refreshed = restoredState(engine, 1)
-        // The fresh membership excludes the seen row; the session that was
-        // already showing it keeps it until an intentional reload.
-        assertFalse(1L in refreshed.riverEntryIds)
-        val currentSession = initial.copy(snapshot = engine.snapshot(), states = refreshed.states)
-        assertTrue(1L in currentSession.riverEntryIds)
+        assertEquals(JsonPrimitive("seen"), restoredState(engine, 1).states.getValue(1).seen.value)
     }
 
-    @Test fun unreadVisitRetainsReadRowsAcrossBackgroundReloads() {
-        val initial = state().copy(readerSettings = ReaderSettings(showOnlyUnread = true))
-        val seen = SyncEngine.initialState(1, 1).let { it.copy(seen = it.seen.copy(value = JsonPrimitive("seen"))) }
-        val fresh = initial.copy(states = mapOf(1L to seen), riverEntryIds = initial.riverEntryIds - 1L)
-        val background = fresh.copy(riverEntryIds = initial.riverMembersAfter(fresh))
-        assertTrue(1L in background.riverEntryIds)
-        assertFalse(initial.riverMembersAfter(fresh, intentionalVisit = initial.listVisit).contains(1L))
-        // A refresh for an older list cannot prune the current visit.
-        assertTrue(initial.copy(listVisit = 1).riverMembersAfter(fresh, intentionalVisit = 0).contains(1L))
-        assertFalse(initial.riverMembersAfter(fresh.copy(snapshot = fresh.snapshot.copy(cursor = Revision("g2", 0)))).contains(1L))
-    }
-
-    @Test fun unreadVisitRetainsRowsMarkedDoneUntilTheNextVisit() {
-        val initial = state().copy(readerSettings = ReaderSettings(showOnlyUnread = true))
-        val done = SyncEngine.initialState(1, 1).let { it.copy(shelf = it.shelf.copy(value = JsonPrimitive("done"))) }
-        val fresh = initial.copy(states = mapOf(1L to done), riverEntryIds = initial.riverEntryIds - 1L)
-        val background = fresh.copy(riverEntryIds = initial.riverMembersAfter(fresh))
-        assertTrue(1L in background.riverEntryIds)
+    @Test fun shelvesKeepTheirOrderAndMayShareArticles() {
+        fun registers(id: Long, kept: Boolean, shelf: String): State {
+            val state = SyncEngine.initialState(1, id)
+            return state.copy(kept = state.kept.copy(value = JsonPrimitive(kept)), shelf = state.shelf.copy(value = JsonPrimitive(shelf)))
+        }
+        val cached = listOf(
+            CachedEntry(1, seq = 20),
+            CachedEntry(2, seq = 10),
+            CachedEntry(3, seq = 30),
+            CachedEntry(4, seq = 5, deleted = true),
+            CachedEntry(5, seq = 1),
+        )
+        val states = mapOf(
+            1L to registers(1, true, SyncEngine.VALUE_LATER),
+            2L to registers(2, true, SyncEngine.VALUE_DONE),
+            3L to registers(3, false, SyncEngine.VALUE_LATER),
+            4L to registers(4, true, SyncEngine.VALUE_LATER),
+        )
+        val shelves = savedArticles(cached, states).mapValues { (_, entries) -> entries.map { it.id } }
+        assertEquals(listOf(2L, 1L), shelves.getValue(View.KEPT))
+        assertEquals(listOf(1L, 3L), shelves.getValue(View.LATER))
+        assertEquals(listOf(2L), shelves.getValue(View.DONE))
     }
 
     @Test fun restoredSettingsIncludeUnreadVisibility() {
