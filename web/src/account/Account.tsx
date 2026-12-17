@@ -118,7 +118,7 @@ export function Tokens() {
       </li>)}
       {list.isSuccess && !list.data?.length && <li className="empty-state">No agent tokens yet.</li>}
     </ul>
-    <form onSubmit={e => {void create(e)}} onChange={e => setDraftDirty(tokenDraftDirty(e.currentTarget))}>
+    <form className="wh-controls" onSubmit={e => {void create(e)}} onChange={e => setDraftDirty(tokenDraftDirty(e.currentTarget))}>
       <h3>Create an agent token</h3>
       <p>Agents can read everything you subscribe to, including private feeds and full text.</p>
       <label>Name<input name="name" required aria-describedby="token-name-hint" /></label>
@@ -132,7 +132,7 @@ export function Tokens() {
       <button disabled={pending || Boolean(secret)}>Create agent token</button>
     </form>
     {secret && <Secret secret={secret} onClose={() => setSecret('')} />}
-    <form id="device" onSubmit={e => {e.preventDefault(); void run(async () => {await request('/v1/devices/approve', json({user_code:code.trim().toUpperCase()})); setApproved(true)})}}>
+    <form className="wh-controls" id="device" onSubmit={e => {e.preventDefault(); void run(async () => {await request('/v1/devices/approve', json({user_code:code.trim().toUpperCase()})); setApproved(true)})}}>
       <h3>Approve an app or CLI</h3>
       <p>Only approve a code shown by a device you are signing in.</p>
       <label>Device code<input id="device-code" value={code} onChange={e => {const value = e.target.value; setCode(value); setApproved(false); setDeviceDirty(value.trim() !== '' && value !== initialCode)}} required autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} placeholder="ABCD-EFGH" aria-describedby="device-code-hint" /></label>
@@ -168,7 +168,7 @@ export function Webhooks() {
       </li>)}
       {list.isSuccess && !list.data?.length && <li className="empty-state">No webhooks yet.</li>}
     </ul>
-    <form onSubmit={e => {e.preventDefault(); const form = e.currentTarget; void run(async () => {const data = new FormData(form); const result = await request<Schema['WebhookSecret']>('/v1/webhooks', json({url:String(data.get('url')), events:chosen, op_id:op()}));setSecret(result.secret); form.reset(); setChosen([]); setDraftDirty(false)})}} onChange={e => setDraftDirty(webhookDraftDirty(e.currentTarget))}>
+    <form className="wh-controls" onSubmit={e => {e.preventDefault(); const form = e.currentTarget; void run(async () => {const data = new FormData(form); const result = await request<Schema['WebhookSecret']>('/v1/webhooks', json({url:String(data.get('url')), events:chosen, op_id:op()}));setSecret(result.secret); form.reset(); setChosen([]); setDraftDirty(false)})}} onChange={e => setDraftDirty(webhookDraftDirty(e.currentTarget))}>
       <h3>Create webhook</h3>
       <label>URL<input name="url" type="url" inputMode="url" spellCheck={false} required /></label>
       <fieldset><legend>Events</legend>{events.map(event => <label key={event}><input type="checkbox" name={event} checked={chosen.includes(event)} onChange={e => setChosen(e.target.checked ? [...chosen,event] : chosen.filter(item => item !== event))} /> {event}</label>)}</fieldset>
@@ -203,7 +203,7 @@ export function Push() {
     <h2>Push notifications</h2>
     {(error || settings.error || devices.error) && <p role="alert">{error || settings.error?.message || devices.error?.message}</p>}
     {status && <p role="status">{status}</p>}
-    {settings.data && <form key={adoptedRev} onChange={() => setDirty(true)} onSubmit={e => {
+    {settings.data && <form className="wh-controls" key={adoptedRev} onChange={() => setDirty(true)} onSubmit={e => {
       e.preventDefault()
       const form = new FormData(e.currentTarget)
       const problem = zoneError(String(form.get('timezone')))
