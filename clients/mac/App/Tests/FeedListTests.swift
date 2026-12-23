@@ -109,6 +109,63 @@ import EarnestKit
         XCTAssertEqual(tree.feeds.map(\.title), ["Gone folder", "xkcd"], "a feed in a missing folder shows unfiled")
     }
 
+    func testPinCommandOnlyTargetsTheVisibleSource() throws {
+        let (model, window, session) = try makeModel([])
+        defer { model.signOut(); session.invalidateAndCancel() }
+        window.restoreScope(.folder(3))
+        XCTAssertEqual(window.pinTarget, .folder(3))
+        window.search.query = "garden"
+        window.submitSearch()
+        XCTAssertEqual(window.section, .search)
+        XCTAssertNil(window.pinTarget)
+        window.endSearch()
+        XCTAssertEqual(window.pinTarget, .folder(3))
+        window.go(to: .feeds)
+        window.selectedFeedID = 5
+        XCTAssertEqual(window.pinTarget, .feed(5))
+        model.feeds.removeAll { $0.id == 5 }
+        XCTAssertNil(window.pinTarget)
+        window.go(to: .frontPage)
+        XCTAssertNil(window.pinTarget)
+    }
+
+    func testPinsPersistInOrderForOnlyThisAccountAndGeneration() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = URL(string: "https://api.test")!
+        let first = try AccountIdentity(server: server, userID: 1, principalID: 7)
+        let other = try AccountIdentity(server: server, userID: 2, principalID: 8)
+        var pins = SidebarPins(defaults: defaults)
+        pins.bind(identity: first, generation: "g")
+        pins.toggle(.folder(4))
+        pins.toggle(.feed(4))
+        pins = SidebarPins(defaults: defaults)
+        pins.bind(identity: first, generation: "g")
+        XCTAssertEqual(pins.items, [.folder(4), .feed(4)])
+        pins.bind(identity: nil, generation: nil)
+        XCTAssertFalse(pins.available)
+        XCTAssertTrue(pins.items.isEmpty)
+        pins.bind(identity: other, generation: "g")
+        XCTAssertTrue(pins.items.isEmpty)
+        pins.bind(identity: first, generation: "restored")
+        XCTAssertTrue(pins.items.isEmpty)
+        pins.bind(identity: first, generation: "g")
+        pins.toggle(.folder(4))
+        XCTAssertEqual(pins.items, [.feed(4)])
+    }
+
+    func testPinsResolveNestedSourcesWithLiveTitlesAndSkipRemovedItems() {
+        let folders = [FolderInfo(id: 3, name: "Apple"), FolderInfo(id: 4, name: "Podcasts", parentID: 3)]
+        let tree = FeedTree.build(feeds: [feed(4, "Renamed", folder: 4)], folders: folders)
+        let nodes = SubscriptionNode.nodes(tree)
+        let shortcuts = SubscriptionNode.shortcuts([.feed(4), .folder(99), .feed(7), .folder(4)], in: nodes)
+        XCTAssertEqual(shortcuts.map(\.scope), [.feed(4), .folder(4)])
+        guard case .feed(let subscription) = shortcuts.first?.kind else { return XCTFail("Missing feed shortcut") }
+        XCTAssertEqual(subscription.displayTitle, "Renamed")
+        XCTAssertEqual(nodes.first?.children?.first?.children?.first?.scope, .feed(4))
+    }
+
     func testScopesSurviveAsSceneStorage() {
         XCTAssertEqual(ListScope(stored: ListScope.feed(12).stored), .feed(12))
         XCTAssertEqual(ListScope(stored: ListScope.folder(3).stored), .folder(3))

@@ -131,6 +131,9 @@ private struct ViewCommands: Commands {
         SidebarCommands()
         ToolbarCommands()
         CommandGroup(after: .toolbar) {
+            if let scope = window?.pinTarget {
+                sidebarPinButton(scope, model: model)
+            }
             Divider()
             Button("Refresh") { model.reloadLists() }
                 .keyboardShortcut("r", modifiers: .command)

@@ -998,6 +998,22 @@ enum ListScope: Hashable {
         }
     }
 
+    /// Search remembers the underlying list so clearing the query can
+    /// restore it. Only the source currently on screen may be pinned.
+    var pinTarget: ListScope? {
+        let target: ListScope?
+        switch section {
+        case .feeds: target = selectedFeedID.map(ListScope.feed)
+        case .allArticles: target = listScope
+        default: return nil
+        }
+        switch target {
+        case .feed(let id): return app.feedMap[id] == nil ? nil : target
+        case .folder(let id): return app.folders.contains { $0.id == id } ? target : nil
+        case nil: return nil
+        }
+    }
+
     /// The list's name: the feed's or folder's when one is open.
     var listTitle: String {
         guard section == .allArticles, let listScope else { return section.title }

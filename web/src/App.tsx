@@ -14,6 +14,7 @@ import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcuts
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
+import {useSidebarPins} from './sidebarPins'
 import {listMenu, markUpToHere, newestListed} from './menus'
 import type {FeedPrefill} from './FeedSettings'
 import {createSubfolder, moveFolder, newOp, patchSubscription, refreshSubscription, renameFolder} from './feeds'
@@ -321,6 +322,14 @@ function Session({onLogout}: {onLogout: () => void}) {
   }, [refreshResources])
   useEffect(() => () => window.clearTimeout(syncRefresh.current), [])
   const sync = useReaderSync(identity, refreshAfterSync)
+  // Browsers without Web Locks can still pin locally. Only fetch the
+  // generation separately if reading sync could not open its cursor.
+  const pinCursor = useQuery({
+    queryKey: ['pin-cursor', userID, identity?.principal_id],
+    enabled: signedIn && !sync.generation && !!sync.error,
+    queryFn: ({signal}) => request<components['schemas']['Revision']>('/v1/bootstrap', {signal}),
+  })
+  const sidebarPins = useSidebarPins(identity, sync.generation || pinCursor.data?.generation)
   const retrySync = sync.retry
   useEffect(() => {
     const online = () => retrySync()
@@ -583,7 +592,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const confirmAction = (message: string) => window.confirm(message)
   function showListMenu(event: ReactMouseEvent<HTMLElement>, target: View) {
     showMenu(event, `${target.title} actions`, listMenu(target, subs, {
-      newest: newestKnown, markRange, confirm: confirmAction, notify,
+      ...sidebarPins, newest: newestKnown, markRange, confirm: confirmAction, notify,
       go: to => {go(to)}, openTab: href => {window.open(href, '_blank', 'noopener')},
       refreshFeed: async id => {await refreshSubscription(id)},
       // The narrow layout's sidebar drawer is modal; close it so a dialog
@@ -717,7 +726,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     else await moveFolder(item.id, parentID)
     await Promise.all(['subscriptions', 'folders', 'unread-counts', 'river'].map(resource => queryClient.invalidateQueries({queryKey: [resource]})))
   }
-  const sidebar = <Sidebar route={route} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} />
+  const sidebar = <Sidebar route={route} pins={sidebarPins.pins} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} />
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />

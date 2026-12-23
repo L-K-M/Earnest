@@ -1,6 +1,7 @@
 import {useRef, useState, type DragEvent, type ReactNode, type MouseEvent as ReactMouseEvent} from 'react'
 import type {components} from './api.generated'
 import {canMove, SIDEBAR_DRAG_TYPE, type SidebarItem} from './folderMoves'
+import {pinKey} from './sidebarPins'
 import {Brand} from './Brand'
 import {MENU_ATTRIBUTE} from './ContextMenu'
 import {FeedIcon} from './EntryMedia'
@@ -44,6 +45,7 @@ function Count({value}: {value?: number}) {
 
 type Props = {
   route: Route
+  pins?: readonly SidebarItem[]
   subscriptions: Subscription[]
   folders: Folder[]
   labels: Label[]
@@ -62,7 +64,7 @@ type Props = {
   onMenu?: (event: ReactMouseEvent<HTMLElement>, view: View) => void
 }
 
-export function Sidebar({route, subscriptions, folders, labels, savedSearches, counts, askEnabled, sync, onNavigate, onPalette, onHelp, onSignOut, prefetch, onMenu, onMove}: Props) {
+export function Sidebar({route, pins = [], subscriptions, folders, labels, savedSearches, counts, askEnabled, sync, onNavigate, onPalette, onHelp, onSignOut, prefetch, onMenu, onMove}: Props) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const dragging = useRef<SidebarItem | null>(null)
   const moving = useRef(false)
@@ -144,17 +146,44 @@ export function Sidebar({route, subscriptions, folders, labels, savedSearches, c
       {props.count ? ' ' : null}<Count value={props.count} />
     </Link>
   }
-  const feedLink = (sub: Subscription) => <li key={sub.id}>{nav({to:viewHref({kind:'feed', id:sub.id}), label:sub.title || sub.url, item:{kind:'feed', id:sub.id}, feed:sub, current:current(`river:feed:${sub.id}`), count:feedCount(sub), warning:explainHealth(sub.health), menu:{kind:'feed', id:sub.id, title:sub.title || sub.url}})}</li>
+  const pinned = new Set(pins.map(pinKey))
+  function sourceCurrent(item: SidebarItem, shortcut: boolean) {
+    const key = pinKey(item)
+    return shortcut === pinned.has(key) ? current(`river:${key}`) : undefined
+  }
+  function feedLink(sub: Subscription, shortcut = false) {
+    const item: SidebarItem = {kind:'feed', id:sub.id}
+    const label = sub.title || sub.url
+    return <li key={pinKey(item)}>{nav({
+      to:viewHref(item), label, item, feed:sub, current:sourceCurrent(item, shortcut),
+      count:feedCount(sub), warning:explainHealth(sub.health), menu:{...item, title:label},
+    })}</li>
+  }
+  function folderLink(folder: Folder, members: Subscription[], shortcut = false) {
+    const item: SidebarItem = {kind:'folder', id:folder.id}
+    const count = counts ? members.reduce((sum, sub) => sum + (feedCount(sub) ?? 0), 0) : undefined
+    return nav({
+      to:viewHref(item), icon:'folder', label:folder.name, item, current:sourceCurrent(item, shortcut),
+      count, tone:'blue', menu:{...item, title:folder.name},
+    })
+  }
+  const shortcuts = pins.map(pin => {
+    if (pin.kind === 'feed') {
+      const sub = subscriptions.find(sub => sub.id === pin.id && !sub.deleted)
+      return sub && feedLink(sub, true)
+    }
+    const group = filed.find(group => group.folder?.id === pin.id)
+    return group?.folder && <li key={pinKey(pin)}>{folderLink(group.folder, group.subscriptions, true)}</li>
+  })
   const folderRows = (parentID: number): ReactNode => filed.filter(({folder}) => (folder?.parent_id || 0) === parentID).map(({folder, subscriptions: members}) => {
     if (!folder) return null
     const open = !collapsed.has(folder.id)
-    const total = counts ? members.reduce((sum, sub) => sum + (feedCount(sub) ?? 0), 0) : undefined
     return <li key={`folder-${folder.id}`} className="nav-folder">
       <div className="nav-folder-row" {...target(folder.id)}>
         <button type="button" className="disclosure" aria-expanded={open} onClick={() => toggle(folder.id)}><Icon name="chevron" size={14} /><span className="sr-only">{open ? 'Collapse' : 'Expand'} {folder.name}</span></button>
-        {nav({to:viewHref({kind:'folder', id:folder.id}), icon:'folder', label:folder.name, item:{kind:'folder', id:folder.id}, current:current(`river:folder:${folder.id}`), count:total, tone:'blue', menu:{kind:'folder', id:folder.id, title:folder.name}})}
+        {folderLink(folder, members)}
       </div>
-      {open && <ul className="nav-list nested">{folderRows(folder.id)}{members.map(feedLink)}</ul>}
+      {open && <ul className="nav-list nested">{folderRows(folder.id)}{members.map(sub => feedLink(sub))}</ul>}
     </li>
   })
   const activeLabels = labels.filter(label => !label.deleted)
@@ -170,14 +199,14 @@ export function Sidebar({route, subscriptions, folders, labels, savedSearches, c
     <div className="sidebar-body">
       <div role="group" aria-labelledby="nav-reading">
         <h2 id="nav-reading" className="nav-heading sr-only">Reading</h2>
-        <ul className="nav-list">{READING_VIEWS.map(item => <li key={item.id}>{nav({to:item.to, icon:item.icon, label:item.title, current:current(item.section), count:item.kind === 'later' ? counts?.later : item.kind === 'kept' ? counts?.kept : undefined, tone:item.tone, menu:item.kind === 'all' ? {kind:'all', title:item.title} : undefined})}</li>)}</ul>
+        <ul className="nav-list">{READING_VIEWS.map(item => <li key={item.id}>{nav({to:item.to, icon:item.icon, label:item.title, current:current(item.section), count:item.kind === 'later' ? counts?.later : item.kind === 'kept' ? counts?.kept : undefined, tone:item.tone, menu:item.kind === 'all' ? {kind:'all', title:item.title} : undefined})}</li>)}{shortcuts}</ul>
       </div>
       {(subscriptions.some(sub => !sub.deleted) || filed.length > 0) && <div role="group" aria-labelledby="nav-feeds">
         <h2 id="nav-feeds" className="nav-heading" {...target(0)} title="Drop here to move to the top level">Feeds</h2>
         {moveMessage && <p className={moveMessage === 'Moved.' ? 'sr-only' : 'nav-move-status'} role="status">{moveMessage}</p>}
         <ul className="nav-list">
           {folderRows(0)}
-          {unfiled.map(feedLink)}
+          {unfiled.map(sub => feedLink(sub))}
         </ul>
         {isDragging && <div className="nav-root-drop" {...target(0)}>Drop here to move to the top level</div>}
       </div>}

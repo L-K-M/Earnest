@@ -21,6 +21,7 @@ const syncRequest: RequestFn = async <T,>(path: string, options?: RequestInit): 
 export function useReaderSync(identity: {user_id: number; principal_id: number} | null, onChanges: (reason?: 'generation') => void) {
   const runtime = useRef<ReaderSync | null>(null)
   const [status, setStatus] = useState('Opening sync…')
+  const [generation, setGeneration] = useState('')
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -49,6 +50,7 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
       const unsubscribe=sync.subscribe(value=>{
         if (!alive) return
         setReady(value.bootstrapped)
+        setGeneration(value.cursor.generation)
         setStatus(value.bootstrapped ? (value.outboxSize ? `${value.outboxSize} reading action(s) waiting to sync.` : 'Reading actions synced.') : 'Restoring reading state…')
         const cursor=`${value.cursor.generation}:${value.cursor.rev}`
         if (cursor !== lastCursor) {
@@ -66,7 +68,7 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
     return () => {alive=false;cleanup?.();runtime.current=null}
   },[principal,userID,attempt])
   return {
-    ready,status,error,
+    ready,status,error,generation,
     deleted:(entry:Entry):boolean => entry.deleted || runtime.current?.isDeleted(BigInt(entry.id)) === true,
     state:(entry:Entry):EntryState => {
       const sync=runtime.current

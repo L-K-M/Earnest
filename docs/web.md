@@ -19,6 +19,12 @@ placeholder until the web bundle has been copied into `internal/web/dist`.
 
 ## Organize feeds
 
+Right-click a feed or folder in the sidebar and choose **Pin to navigation**.
+You can also long-press the link or focus it and press Shift+F10. The shortcut
+appears below Done, even when its parent folder is collapsed. Choose **Unpin
+from navigation** to remove the shortcut. The original stays in the feed tree.
+Pins are saved for your account in this browser.
+
 Drag a feed onto a sidebar folder to move it there. Drag a folder onto another
 folder to nest it, keeping its feeds and subfolders together. Drop on the Feeds
 heading or the top-level drop area to move an item out of its folder. Collapsed

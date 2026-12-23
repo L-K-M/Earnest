@@ -25,6 +25,8 @@ struct ReaderPreferencesScope: Equatable {
     /// The account's folders, from the synced folder objects, so renames and
     /// moves arrive with sync and the sidebar works offline.
     @Published private(set) var folders: [FolderInfo] = []
+    @Published private(set) var sidebarPins = SidebarPins()
+    private var sidebarGeneration: String?
     @Published private(set) var activityActionPending = false
     @Published var activityGroups: [ActivityGroup] = []
     @Published var briefs: [BriefItem] = []
@@ -179,6 +181,8 @@ struct ReaderPreferencesScope: Equatable {
         engine = nil
         cache = nil
         identity = nil
+        sidebarGeneration = nil
+        sidebarPins.bind(identity: nil, generation: nil)
         media = MediaStore()
         coordinator = nil
         principalID = 0
@@ -730,10 +734,18 @@ struct ReaderPreferencesScope: Equatable {
 
     // MARK: - Presentation
 
+    func togglePin(_ scope: ListScope) {
+        sidebarPins.toggle(scope)
+    }
+
     /// Shared inputs changed: every window re-derives its list from the same
     /// engine snapshot, so a write in one window shows up in the others.
     func rebuildPresentation() {
         let snapshot = try? engine?.snapshot()
+        if let snapshot, sidebarGeneration != snapshot.cursor?.generation {
+            sidebarGeneration = snapshot.cursor?.generation
+            sidebarPins.bind(identity: identity, generation: sidebarGeneration)
+        }
         pendingOps = snapshot?.outbox.count ?? 0
         let synced = (snapshot?.objects ?? []).compactMap(FolderInfo.init)
         if synced != folders { folders = synced }
