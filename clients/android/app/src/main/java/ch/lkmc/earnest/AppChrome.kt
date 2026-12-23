@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -243,6 +244,8 @@ internal fun PrimaryNavigation(
         val added = pins.size > previousCount
         previousCount = pins.size
         if (scrollBar || (rail && pins.isNotEmpty())) {
+            // The scroll range still belongs to the previous layout during recomposition.
+            withFrameNanos { }
             if (added) scroll.animateScrollTo(scroll.maxValue) else activeItem.bringIntoView()
         }
     }

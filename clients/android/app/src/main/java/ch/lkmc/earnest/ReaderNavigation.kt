@@ -209,9 +209,9 @@ internal fun ReaderDrawer(
     onView: (View) -> Unit,
     onFeed: (FeedSelection) -> Unit,
     onSettings: () -> Unit,
+    pinned: Set<FeedSelection>,
+    onTogglePin: (FeedSelection) -> Unit,
     onClose: () -> Unit = {},
-    pinned: Set<FeedSelection> = emptySet(),
-    onTogglePin: (FeedSelection) -> Unit = {},
     // Null outside unread-count mode, so river readers never see counts.
     unreadCounts: UnreadCounts? = null,
 ) {

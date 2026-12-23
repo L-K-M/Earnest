@@ -101,6 +101,7 @@ navigation. Tap the filled pin to remove the shortcut. You can also pin a
 folder from its heading in Feeds or choose **Pin to navigation** from a feed’s
 options. Pins keep their order for this account on this device. Scroll the
 bar or rail to reach more pins. Pinning leaves your folders and feeds in place.
+After a server database restore, pin your shortcuts again.
 
 The drawer also contains Kept, Later, Done and Activity, with Settings pinned
 below them. Focused search, settings and

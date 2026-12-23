@@ -39,7 +39,10 @@ class ReaderDrawerTest {
         )
         compose.setContent {
             EarnestTheme(ThemeSetting.LIGHT) {
-                ReaderDrawer(View.ALL, FeedSelection.All, objects, onView = {}, onFeed = { selections += it }, onSettings = {})
+                ReaderDrawer(
+                    View.ALL, FeedSelection.All, objects, onView = {}, onFeed = { selections += it }, onSettings = {},
+                    pinned = emptySet(), onTogglePin = {},
+                )
             }
         }
         compose.onNodeWithTag("reader-drawer").performScrollToNode(hasText("Engineering"))
@@ -62,7 +65,10 @@ class ReaderDrawerTest {
         val counts = mutableStateOf<UnreadCounts?>(null)
         compose.setContent {
             EarnestTheme(ThemeSetting.LIGHT) {
-                ReaderDrawer(View.ALL, FeedSelection.All, objects, onView = {}, onFeed = {}, onSettings = {}, unreadCounts = counts.value)
+                ReaderDrawer(
+                    View.ALL, FeedSelection.All, objects, onView = {}, onFeed = {}, onSettings = {}, unreadCounts = counts.value,
+                    pinned = emptySet(), onTogglePin = {},
+                )
             }
         }
         compose.onAllNodesWithContentDescription("unread", substring = true, useUnmergedTree = true).assertCountEquals(0)
@@ -94,7 +100,10 @@ class ReaderDrawerTest {
         )
         compose.setContent {
             EarnestTheme(ThemeSetting.LIGHT) {
-                ReaderDrawer(View.ALL, FeedSelection.All, objects, onView = {}, onFeed = {}, onSettings = {})
+                ReaderDrawer(
+                    View.ALL, FeedSelection.All, objects, onView = {}, onFeed = {}, onSettings = {},
+                    pinned = emptySet(), onTogglePin = {},
+                )
             }
         }
         compose.onNodeWithContentDescription("Expand Engineering").performClick()
@@ -106,7 +115,10 @@ class ReaderDrawerTest {
         val selected = mutableListOf<View>()
         compose.setContent {
             EarnestTheme(ThemeSetting.LIGHT) {
-                ReaderDrawer(View.ALL, FeedSelection.All, emptyList(), onView = { selected += it }, onFeed = {}, onSettings = {})
+                ReaderDrawer(
+                    View.ALL, FeedSelection.All, emptyList(), onView = { selected += it }, onFeed = {}, onSettings = {},
+                    pinned = emptySet(), onTogglePin = {},
+                )
             }
         }
         listOf("Later", "Done", "Activity").forEach {

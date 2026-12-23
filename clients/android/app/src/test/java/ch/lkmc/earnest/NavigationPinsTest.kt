@@ -51,6 +51,7 @@ class NavigationPinsTest {
     @Test fun pinsKeepTheirOrderAndBelongToOneAccountAndGeneration() {
         fun load() = NavigationPins(context, "account", "gen")
         val pins = load()
+        // A floating-point round trip would lose the last bit of this ID.
         val large = FeedSelection.Subscription(9_007_199_254_740_993L)
         pins.toggle(large)
         pins.toggle(feed)
@@ -69,11 +70,11 @@ class NavigationPinsTest {
     }
 
     @Test fun pinsFollowRenamesAndIgnoreMissingOrDeletedSources() {
-        val pins = setOf(feed, folder, FeedSelection.Folder(8), FeedSelection.Subscription(8))
+        val pins = linkedSetOf(feed, folder, FeedSelection.Folder(8), FeedSelection.Subscription(8))
         val snapshot = objects.map {
-            when (it.name) {
-                "Astronomy" -> it.copy(name = "Space", folderId = 0)
-                "Biology" -> it.copy(deleted = true)
+            when (it.kind to it.id) {
+                SyncEngine.OBJECT_SUBSCRIPTION to 7L -> it.copy(name = "Space", folderId = 0)
+                SyncEngine.OBJECT_SUBSCRIPTION to 8L -> it.copy(deleted = true)
                 else -> it
             }
         }
@@ -110,6 +111,21 @@ class NavigationPinsTest {
     private fun destination(name: String) = compose.onNode(
         hasText(name) and isSelectable() and !hasAnyAncestor(hasTestTag("reader-drawer")),
     )
+
+    @Test fun addingAPinToAnAlreadyScrollingBarRevealsIt() {
+        val pins = NavigationPins(context, "reader", "generation")
+        pins.toggle(folder)
+        pins.toggle(feed)
+        show()
+        compose.onNodeWithContentDescription("Folders and feeds").performClick()
+        compose.onNodeWithContentDescription("Expand Science").performClick()
+        compose.onNodeWithContentDescription("Pin Biology to navigation").performClick()
+        compose.onNodeWithContentDescription("Close folders").performClick()
+        destination("Biology").assertIsDisplayed().performClick()
+        destination("Biology").assertIsSelected()
+        compose.onNodeWithText("Plants").assertIsDisplayed()
+        compose.onNodeWithText("Moon").assertDoesNotExist()
+    }
 
     @Test fun drawerPinsOpenTheRightListsAndUnpinKeepsTheCurrentFeed() {
         show()

@@ -352,8 +352,8 @@ internal fun FeedRow(
     onCadence: (Long, String) -> Unit,
     onOpen: () -> Unit,
     onUnsubscribe: (Long) -> Unit,
-    pinned: Boolean = false,
-    onTogglePin: () -> Unit = {},
+    pinned: Boolean,
+    onTogglePin: () -> Unit,
     shape: Shape = MaterialTheme.shapes.large,
 ) {
     // The icon, address, pace and fetch health live in the subscription's raw
