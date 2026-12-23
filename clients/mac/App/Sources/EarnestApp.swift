@@ -131,8 +131,8 @@ private struct ViewCommands: Commands {
         SidebarCommands()
         ToolbarCommands()
         CommandGroup(after: .toolbar) {
-            if let window, let scope = window.section == .feeds ? window.selectedFeedID.map(ListScope.feed) : window.listScope {
-                SidebarPinButton(scope: scope).environmentObject(model)
+            if let scope = window?.pinTarget {
+                sidebarPinButton(scope, model: model)
             }
             Divider()
             Button("Refresh") { model.reloadLists() }

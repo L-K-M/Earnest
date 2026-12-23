@@ -219,3 +219,18 @@ it('pins from the tree and unpins from Reading without changing the open list or
   expect(location.pathname).toBe('/feeds/8')
   expect(calls('/v1/subscriptions', 'PATCH')).toHaveLength(0)
 })
+
+it('shows the storage error instead of confirming a pin that could not be saved', async () => {
+  await start('/articles')
+  const folder = await screen.findByRole('link', {name: 'News'}, {timeout: 5000})
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+  try {
+    fireEvent.contextMenu(folder)
+    fireEvent.click(await screen.findByRole('menuitem', {name: 'Pin to navigation'}))
+    expect(await screen.findByText('Could not save sidebar pins. Allow site storage and try again.')).toBeTruthy()
+    expect(screen.queryByText('Pinned to navigation.')).toBeNull()
+    expect(screen.getAllByRole('link', {name: 'News'})).toHaveLength(1)
+  } finally {
+    storage.mockRestore()
+  }
+})

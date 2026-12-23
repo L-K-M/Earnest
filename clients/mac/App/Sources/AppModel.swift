@@ -742,8 +742,8 @@ struct ReaderPreferencesScope: Equatable {
     /// engine snapshot, so a write in one window shows up in the others.
     func rebuildPresentation() {
         let snapshot = try? engine?.snapshot()
-        if sidebarGeneration != snapshot?.cursor?.generation {
-            sidebarGeneration = snapshot?.cursor?.generation
+        if let snapshot, sidebarGeneration != snapshot.cursor?.generation {
+            sidebarGeneration = snapshot.cursor?.generation
             sidebarPins.bind(identity: identity, generation: sidebarGeneration)
         }
         pendingOps = snapshot?.outbox.count ?? 0

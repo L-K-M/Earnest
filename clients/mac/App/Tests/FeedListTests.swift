@@ -109,6 +109,26 @@ import EarnestKit
         XCTAssertEqual(tree.feeds.map(\.title), ["Gone folder", "xkcd"], "a feed in a missing folder shows unfiled")
     }
 
+    func testPinCommandOnlyTargetsTheVisibleSource() throws {
+        let (model, window, session) = try makeModel([])
+        defer { model.signOut(); session.invalidateAndCancel() }
+        window.restoreScope(.folder(3))
+        XCTAssertEqual(window.pinTarget, .folder(3))
+        window.search.query = "garden"
+        window.submitSearch()
+        XCTAssertEqual(window.section, .search)
+        XCTAssertNil(window.pinTarget)
+        window.endSearch()
+        XCTAssertEqual(window.pinTarget, .folder(3))
+        window.go(to: .feeds)
+        window.selectedFeedID = 5
+        XCTAssertEqual(window.pinTarget, .feed(5))
+        model.feeds.removeAll { $0.id == 5 }
+        XCTAssertNil(window.pinTarget)
+        window.go(to: .frontPage)
+        XCTAssertNil(window.pinTarget)
+    }
+
     func testPinsPersistInOrderForOnlyThisAccountAndGeneration() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

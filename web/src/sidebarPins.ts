@@ -51,8 +51,8 @@ export function useSidebarPins(identity: {user_id: number; principal_id: number}
       if (pinned) current.push(item)
       else current.splice(index, 1)
       localStorage.setItem(key, JSON.stringify(current))
-    } catch {
-      throw new Error('Could not save sidebar pins. Allow site storage and try again.')
+    } catch (cause) {
+      throw new Error('Could not save sidebar pins. Allow site storage and try again.', {cause})
     }
     window.dispatchEvent(new Event(CHANGED))
   }

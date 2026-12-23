@@ -116,7 +116,7 @@ import EarnestKit
         switch node.kind {
         case .folder(let folder):
             FolderLabel(folder: folder, counts: counts)
-                .contextMenu { SidebarPinButton(scope: node.scope) }
+                .contextMenu { sidebarPinButton(node.scope, model: model) }
         case .feed(let feed):
             FeedNode(feed: feed, count: counts?.bySubscription[String(feed.id)])
         }
@@ -220,18 +220,13 @@ struct SubscriptionNode: Identifiable {
     }
 }
 
-@MainActor struct SidebarPinButton: View {
-    @EnvironmentObject private var model: AppModel
-    let scope: ListScope
-
-    var body: some View {
-        let pinned = model.sidebarPins.items.contains(scope)
-        Button(pinned ? "Unpin from Navigation" : "Pin to Navigation", systemImage: pinned ? "pin.slash" : "pin") {
-            model.togglePin(scope)
-        }
-        .labelStyle(.titleAndIcon)
-        .disabled(!model.sidebarPins.available)
+@MainActor func sidebarPinButton(_ scope: ListScope, model: AppModel) -> some View {
+    let pinned = model.sidebarPins.items.contains(scope)
+    return Button(pinned ? "Unpin from Navigation" : "Pin to Navigation", systemImage: pinned ? "pin.slash" : "pin") {
+        model.togglePin(scope)
     }
+    .labelStyle(.titleAndIcon)
+    .disabled(!model.sidebarPins.available)
 }
 
 /// A quiet line at the foot of the sidebar: what sync is doing, what is
