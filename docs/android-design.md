@@ -50,8 +50,10 @@ Use these before adding a screen-local style:
 
 - **Shell:** a collapsing title names the place. Short windows, two panes and
   text from 150% use a small bar, whose title shrinks before it truncates.
-  Four destinations sit in a bottom bar, or in a rail in wide and short
-  windows. Navigation labels stop growing at 130%.
+  Four built-in destinations and any pinned folders or feeds sit in a bottom
+  bar, or in a rail in wide and short windows. The rail scrolls vertically
+  and the bar scrolls horizontally when pins run out of room. Navigation
+  labels stop growing at 130%.
 - **Front page:** a dateline with the Today/This week choice, one lead with
   its picture above the headline, then ruled secondary stories in columns.
 - **Articles and Saved:** source and time, a serif headline and a thumbnail.

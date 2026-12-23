@@ -5,6 +5,8 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -14,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -35,13 +40,17 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -50,6 +59,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import ch.lkmc.earnest.core.SyncObject
+import ch.lkmc.earnest.core.iconUrl
 
 /** A large title that collapses, or one pinned row where height is scarce. */
 internal enum class BarSize { LARGE, SMALL }
@@ -206,12 +217,103 @@ internal fun AppThemeChooser(options: AppOptions, onDismiss: () -> Unit) {
     )
 }
 
+private const val MAX_FIXED_BAR_ITEMS = 5
+private val ScrollingItemWidth = 72.dp
+
+/** Keep the four built-ins and every pin reachable even in a short landscape window. */
+@Composable
+internal fun PrimaryNavigation(
+    view: View,
+    selection: FeedSelection,
+    pins: Map<FeedSelection, SyncObject>,
+    type: NavigationSuiteType,
+    onView: (View) -> Unit,
+    onFeed: (FeedSelection) -> Unit,
+) {
+    val rail = type == NavigationSuiteType.WideNavigationRailCollapsed || type == NavigationSuiteType.WideNavigationRailExpanded
+    val scrollBar = !rail && primaryDestinations.size + pins.size > MAX_FIXED_BAR_ITEMS
+    val scroll = rememberScrollState()
+    val activePin = selection.takeIf { view == View.ALL && it in pins }
+    val activeItem = remember { BringIntoViewRequester() }
+    var previousCount by remember { mutableIntStateOf(pins.size) }
+
+    // Show the result of pinning without navigating away from the current list.
+    // Selecting through the drawer should also reveal the corresponding item.
+    LaunchedEffect(view.primary, activePin, type, pins.size) {
+        val added = pins.size > previousCount
+        previousCount = pins.size
+        if (scrollBar || (rail && pins.isNotEmpty())) {
+            if (added) scroll.animateScrollTo(scroll.maxValue) else activeItem.bringIntoView()
+        }
+    }
+
+    fun itemModifier(selected: Boolean): Modifier {
+        val size = if (scrollBar) Modifier.width(ScrollingItemWidth) else Modifier
+        return if (selected) size.bringIntoViewRequester(activeItem) else size
+    }
+
+    @Composable
+    fun Destinations() {
+        for (place in primaryDestinations) {
+            val selected = view.primary == place && activePin == null
+            DestinationItem(
+                label = place.navigationLabel,
+                selected = selected,
+                type = type,
+                tone = place.tone?.invoke(LocalTones.current) ?: MaterialTheme.colorScheme.primary,
+                onClick = { onView(place) },
+                modifier = itemModifier(selected),
+            ) { Icon(place.navigationIcon(selected), contentDescription = null) }
+        }
+        pins.forEach { (pin, source) ->
+            key(pin) {
+                val selected = pin == activePin
+                val folder = pin is FeedSelection.Folder
+                DestinationItem(
+                    label = source.name.ifBlank { if (folder) "Untitled folder" else "Untitled feed" },
+                    selected = selected,
+                    type = type,
+                    tone = LocalTones.current.green,
+                    onClick = { onFeed(pin) },
+                    modifier = itemModifier(selected),
+                ) {
+                    if (folder) {
+                        Icon(if (selected) EarnestIcons.FolderSelected else EarnestIcons.Folder, contentDescription = null)
+                    } else {
+                        FeedAvatar(source.name, remember(source.raw) { source.iconUrl() }, size = 24.dp)
+                    }
+                }
+            }
+        }
+    }
+
+    when {
+        rail && pins.isNotEmpty() -> Column(
+            Modifier.verticalScroll(scroll),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ReaderSpace.xs),
+        ) { Destinations() }
+        scrollBar -> Row(
+            Modifier.fillMaxWidth().horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.Center,
+        ) { Destinations() }
+        else -> Destinations()
+    }
+}
+
 /** One destination in the bottom bar or the rail. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun DestinationItem(destination: View, selected: Boolean, type: NavigationSuiteType, onClick: () -> Unit) {
+private fun DestinationItem(
+    label: String,
+    selected: Boolean,
+    type: NavigationSuiteType,
+    tone: Color,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    icon: @Composable () -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
-    val tone = destination.tone?.invoke(LocalTones.current) ?: scheme.primary
     val colors = toneColors(scheme, tone)
     val density = LocalDensity.current
     val labelDensity = Density(density.density, density.fontScale.coerceAtMost(BAR_LABEL_MAX_FONT_SCALE))
@@ -219,10 +321,11 @@ internal fun DestinationItem(destination: View, selected: Boolean, type: Navigat
         selected = selected,
         onClick = onClick,
         navigationSuiteType = type,
-        icon = { Icon(destination.navigationIcon(selected), contentDescription = null) },
+        modifier = modifier,
+        icon = icon,
         label = {
             CompositionLocalProvider(LocalDensity provides labelDensity) {
-                Text(destination.navigationLabel, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(label, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         },
         colors = ShortNavigationBarItemDefaults.colors(

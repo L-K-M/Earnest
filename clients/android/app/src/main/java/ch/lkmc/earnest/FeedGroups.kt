@@ -4,7 +4,9 @@ import ch.lkmc.earnest.core.FeedHealth
 import ch.lkmc.earnest.core.SyncObject
 
 /** A folder section of the Feeds list; the unfiled section has no title when the account has no folders. */
-internal data class FeedGroup(val key: String, val title: String?, val subscriptions: List<SyncObject>)
+internal data class FeedGroup(val key: String, val title: String?, val subscriptions: List<SyncObject>) {
+    val selection = FeedSelection.Folder(key.removePrefix("folder-").toLongOrNull() ?: 0L)
+}
 
 /**
  * Groups subscriptions by folder for the Feeds list: the unfiled ones first,

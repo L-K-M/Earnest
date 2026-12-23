@@ -44,7 +44,7 @@ import ch.lkmc.earnest.core.SyncObject
 import ch.lkmc.earnest.core.UnreadCounts
 import ch.lkmc.earnest.core.iconUrl
 
-/** Four destinations; the drawer keeps every shelf one tap away as well. */
+/** Built-in destinations precede any pinned folders and feeds. */
 internal val primaryDestinations = listOf(View.FRONT, View.ALL, View.KEPT, View.FEEDS)
 
 /** The shelves behind the Saved destination, which opens on Kept. */
@@ -124,23 +124,25 @@ internal fun FeedSelection.filter(entries: List<CachedEntry>, objects: List<Sync
     return entries.filter { it.subscriptionId in ids }
 }
 
+internal fun FeedSelection.encoded(): String = when (this) {
+    FeedSelection.All -> "all"
+    is FeedSelection.Folder -> "folder:$id"
+    is FeedSelection.Subscription -> "feed:$id"
+}
+
+internal fun decodeFeedSelection(encoded: String): FeedSelection? {
+    if (encoded == "all") return FeedSelection.All
+    val id = encoded.substringAfter(':', "").toLongOrNull()?.takeIf { it >= 0 } ?: return null
+    return when {
+        encoded.startsWith("folder:") -> FeedSelection.Folder(id)
+        encoded.startsWith("feed:") && id > 0 -> FeedSelection.Subscription(id)
+        else -> null
+    }
+}
+
 internal val FeedSelectionSaver: Saver<MutableState<FeedSelection>, String> = Saver(
-    save = { state ->
-        when (val selection = state.value) {
-            FeedSelection.All -> "all"
-            is FeedSelection.Folder -> "folder:${selection.id}"
-            is FeedSelection.Subscription -> "feed:${selection.id}"
-        }
-    },
-    restore = { encoded ->
-        val id = encoded.substringAfter(':', "").toLongOrNull()?.takeIf { it >= 0 }
-        val selection = when {
-            encoded.startsWith("folder:") && id != null -> FeedSelection.Folder(id)
-            encoded.startsWith("feed:") && id != null && id > 0 -> FeedSelection.Subscription(id)
-            else -> FeedSelection.All
-        }
-        mutableStateOf(selection)
-    },
+    save = { it.value.encoded() },
+    restore = { mutableStateOf(decodeFeedSelection(it) ?: FeedSelection.All) },
 )
 
 @Composable
@@ -208,6 +210,8 @@ internal fun ReaderDrawer(
     onFeed: (FeedSelection) -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit = {},
+    pinned: Set<FeedSelection> = emptySet(),
+    onTogglePin: (FeedSelection) -> Unit = {},
     // Null outside unread-count mode, so river readers never see counts.
     unreadCounts: UnreadCounts? = null,
 ) {
@@ -247,7 +251,7 @@ internal fun ReaderDrawer(
             }
             groups.forEach { group ->
                 val open = group.key in expanded
-                val folder = FeedSelection.Folder(group.key.removePrefix("folder-").toLongOrNull() ?: 0L)
+                val folder = group.selection
                 item(key = group.key) {
                     DrawerFolder(
                         group = group,
@@ -255,6 +259,8 @@ internal fun ReaderDrawer(
                         open = open,
                         unread = unreadCounts?.let { group.unreadCount(it) },
                         onClick = { onFeed(folder) },
+                        pinned = folder in pinned,
+                        onTogglePin = { onTogglePin(folder) },
                         onToggle = { expanded = if (open) expanded - group.key else expanded + group.key },
                     )
                 }
@@ -266,6 +272,8 @@ internal fun ReaderDrawer(
                         selected = view == View.ALL && selection == feed,
                         unread = unreadCounts?.bySubscription?.get(subscription.id),
                         onClick = { onFeed(feed) },
+                        pinned = feed in pinned,
+                        onTogglePin = { onTogglePin(feed) },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -336,6 +344,8 @@ private fun DrawerFolder(
     unread: Long?,
     onClick: () -> Unit,
     onToggle: () -> Unit,
+    pinned: Boolean,
+    onTogglePin: () -> Unit,
 ) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     NavigationDrawerItem(
@@ -354,6 +364,7 @@ private fun DrawerFolder(
         badge = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 UnreadBadge(unread)
+                if (group.selection.id > 0) PinButton(group.title.orEmpty(), pinned, onTogglePin)
                 IconButton(onClick = onToggle) {
                     Icon(
                         if (open) EarnestIcons.ChevronUp else EarnestIcons.ChevronDown,
@@ -369,13 +380,36 @@ private fun DrawerFolder(
 }
 
 @Composable
-private fun DrawerFeed(subscription: SyncObject, selected: Boolean, unread: Long?, onClick: () -> Unit, modifier: Modifier) {
+internal fun PinButton(name: String, pinned: Boolean, onClick: () -> Unit) {
+    ActionIconButton(
+        if (pinned) EarnestIcons.PinSelected else EarnestIcons.Pin,
+        if (pinned) "Unpin $name from navigation" else "Pin $name to navigation",
+        onClick,
+    )
+}
+
+@Composable
+private fun DrawerFeed(
+    subscription: SyncObject,
+    selected: Boolean,
+    unread: Long?,
+    onClick: () -> Unit,
+    pinned: Boolean,
+    onTogglePin: () -> Unit,
+    modifier: Modifier,
+) {
+    val name = subscription.name.ifBlank { "Untitled feed" }
     val iconUrl = remember(subscription.raw) { subscription.iconUrl() }
     NavigationDrawerItem(
-        label = { Text(subscription.name.ifBlank { "Untitled feed" }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        label = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         selected = selected,
         icon = { FeedAvatar(subscription.name, iconUrl, size = DrawerFeedMark) },
-        badge = { UnreadBadge(unread) },
+        badge = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UnreadBadge(unread)
+                PinButton(name, pinned, onTogglePin)
+            }
+        },
         onClick = onClick,
         modifier = modifier.padding(start = DrawerEdge + ReaderSpace.md, end = DrawerEdge),
     )
