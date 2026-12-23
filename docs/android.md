@@ -88,12 +88,21 @@ HTTP stays disabled in every build.
 
 ## Navigation and reading layouts
 
-The bottom bar, a side rail in wide or short windows, has four destinations:
+The bottom bar becomes a side rail in wide or short windows. It starts with
 Front page, Articles, Saved and Feeds. Saved opens on Kept and switches
 between Kept, Later and Done.
+
 Open **Folders and feeds** at the top left to browse your folders. Tap a
 folder to read its articles, or expand its arrow to choose a single feed.
 Empty folders stay visible. **No folder** includes feeds whose folder was removed.
+
+Tap the pin beside a folder or feed to add it after Feeds in the main
+navigation. Tap the filled pin to remove the shortcut. You can also pin a
+folder from its heading in Feeds or choose **Pin to navigation** from a feed’s
+options. Pins keep their order for this account on this device. Scroll the
+bar or rail to reach more pins. Pinning leaves your folders and feeds in place.
+After a server database restore, pin your shortcuts again.
+
 The drawer also contains Kept, Later, Done and Activity, with Settings pinned
 below them. Focused search, settings and
 phone-reader screens hide the main navigation. Back from search restores the

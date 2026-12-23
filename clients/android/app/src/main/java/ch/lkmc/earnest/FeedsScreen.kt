@@ -91,6 +91,8 @@ import kotlinx.serialization.json.jsonPrimitive
 internal fun FeedsScreen(
     model: AppViewModel,
     state: UiState,
+    pinned: Set<FeedSelection>,
+    onTogglePin: (FeedSelection) -> Unit,
     unreadCounts: UnreadCounts?,
     unreadSyncedAt: Long?,
     unreadMode: Boolean,
@@ -222,16 +224,22 @@ internal fun FeedsScreen(
                     if (title == null) {
                         Spacer(Modifier.height(ReaderSpace.sm))
                     } else {
+                        val folder = group.selection
                         FolderHeading(
                             title,
                             group.subscriptions.size,
-                            onOpen = { onFolder(group.key.removePrefix("folder-").toLongOrNull() ?: 0L) },
+                            onOpen = { onFolder(folder.id) },
+                            pinned = folder in pinned,
+                            onTogglePin = { onTogglePin(folder) }.takeIf { folder.id > 0 },
                         )
                     }
                 }
                 itemsIndexed(group.subscriptions, key = { _, feed -> feed.id }) { index, subscription ->
                     if (index > 0) Spacer(Modifier.height(GroupGap))
+                    val feed = FeedSelection.Subscription(subscription.id)
                     FeedRow(
+                        pinned = feed in pinned,
+                        onTogglePin = { onTogglePin(feed) },
                         subscription = subscription,
                         unreadMode = unreadMode,
                         unreadCount = unreadCounts?.bySubscription?.get(subscription.id),
@@ -287,7 +295,7 @@ private fun UnreadSyncNote(counts: UnreadCounts?, syncedAt: Long?) {
 }
 
 @Composable
-private fun FolderHeading(title: String, feeds: Int, onOpen: () -> Unit) {
+private fun FolderHeading(title: String, feeds: Int, onOpen: () -> Unit, pinned: Boolean, onTogglePin: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().padding(top = ReaderSpace.sm)
@@ -301,7 +309,11 @@ private fun FolderHeading(title: String, feeds: Int, onOpen: () -> Unit) {
         Icon(EarnestIcons.FolderSelected, contentDescription = null, tint = toneColors(scheme, LocalTones.current.green).ink)
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
         Text(feedCount(feeds), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-        Icon(EarnestIcons.ChevronForward, contentDescription = null, tint = scheme.onSurfaceVariant)
+        if (onTogglePin == null) {
+            Icon(EarnestIcons.ChevronForward, contentDescription = null, tint = scheme.onSurfaceVariant)
+        } else {
+            PinButton(title, pinned, onTogglePin)
+        }
     }
 }
 
@@ -340,6 +352,8 @@ internal fun FeedRow(
     onCadence: (Long, String) -> Unit,
     onOpen: () -> Unit,
     onUnsubscribe: (Long) -> Unit,
+    pinned: Boolean,
+    onTogglePin: () -> Unit,
     shape: Shape = MaterialTheme.shapes.large,
 ) {
     // The icon, address, pace and fetch health live in the subscription's raw
@@ -382,6 +396,14 @@ internal fun FeedRow(
                     ActionIconButton(EarnestIcons.More, "Feed options for $name", onClick = { menuOpen = true })
                     AppMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
                         AppMenuItem("Read", onClick = { menuOpen = false; onOpen() }, icon = EarnestIcons.Book)
+                        AppMenuItem(
+                            if (pinned) "Unpin from navigation" else "Pin to navigation",
+                            onClick = {
+                                menuOpen = false
+                                onTogglePin()
+                            },
+                            icon = if (pinned) EarnestIcons.PinSelected else EarnestIcons.Pin,
+                        )
                         AppMenuItem(
                             "Unsubscribe",
                             onClick = { menuOpen = false; confirmUnsubscribe = true },

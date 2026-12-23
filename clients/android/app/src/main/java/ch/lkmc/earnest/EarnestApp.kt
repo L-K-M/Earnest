@@ -222,6 +222,12 @@ internal fun MainScaffold(
     val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     var feedSelection by rememberFeedSelection(state.accountKey)
+    val pins = remember(state.accountKey, state.snapshot.cursor.generation) {
+        NavigationPins(context, state.accountKey, state.snapshot.cursor.generation)
+    }
+    val sources = remember(pins.items, state.snapshot.objects) {
+        pinnedSources(pins.items, state.snapshot.objects)
+    }
     var unreadFilterOverride by key(state.accountKey, state.readerSettings.showOnlyUnread) {
         rememberSaveable { mutableStateOf<Boolean?>(null) }
     }
@@ -480,6 +486,8 @@ internal fun MainScaffold(
                     view = section.view,
                     selection = feedSelection,
                     objects = state.snapshot.objects,
+                    pinned = sources.keys,
+                    onTogglePin = pins::toggle,
                     onView = ::selectView,
                     onFeed = ::selectFeed,
                     onClose = { scope.launch { drawerState.close() } },
@@ -497,13 +505,8 @@ internal fun MainScaffold(
     NavigationSuiteScaffold(
         navigationSuiteType = navigationType,
         navigationItems = {
-            primaryDestinations.forEach { destination ->
-                DestinationItem(
-                    destination = destination,
-                    selected = section.view.primary == destination,
-                    type = navigationType,
-                    onClick = { selectView(destination) },
-                )
+            key(state.accountKey, state.snapshot.cursor.generation) {
+                PrimaryNavigation(section.view, feedSelection, sources, navigationType, ::selectView, ::selectFeed)
             }
         },
         navigationItemVerticalArrangement = Arrangement.Center,
@@ -609,6 +612,8 @@ internal fun MainScaffold(
                                 )
                                 View.SEARCH -> SearchContent()
                                 View.FEEDS -> FeedsScreen(
+                                    pinned = sources.keys,
+                                    onTogglePin = pins::toggle,
                                     model = model,
                                     state = state,
                                     unreadCounts = state.unreadCounts,

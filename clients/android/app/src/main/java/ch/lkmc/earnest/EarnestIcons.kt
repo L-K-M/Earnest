@@ -108,6 +108,16 @@ internal object EarnestIcons {
     }
     val Activity = icon("Activity", mirror = true) { timeline(filled = false) }
     val ActivitySelected = icon("ActivitySelected", mirror = true) { timeline(filled = true) }
+    val Pin = icon("Pin") {
+        line {
+            pinHead()
+            segment(12f, 15f, 12f, 22f)
+        }
+    }
+    val PinSelected = icon("PinSelected") {
+        shape { pinHead() }
+        line { segment(12f, 15f, 12f, 22f) }
+    }
     val Folder = icon("Folder") { line { folder() } }
     val FolderSelected = icon("FolderSelected") { shape { folder() } }
 
@@ -513,6 +523,18 @@ internal object EarnestIcons {
             val y = (12.6 + radius * sin(angle)).toFloat()
             if (point == 0) moveTo(x, y) else lineTo(x, y)
         }
+        close()
+    }
+
+    private fun PathBuilder.pinHead() {
+        moveTo(7f, 3f)
+        lineTo(17f, 3f)
+        lineTo(16f, 10f)
+        lineTo(19f, 13f)
+        lineTo(19f, 15f)
+        lineTo(5f, 15f)
+        lineTo(5f, 13f)
+        lineTo(8f, 10f)
         close()
     }
 

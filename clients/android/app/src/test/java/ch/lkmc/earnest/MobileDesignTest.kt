@@ -326,6 +326,7 @@ class MobileDesignTest {
     @Test fun theCadenceMenuShowsEveryOptionOnANarrowPhone() {
         content(2f) {
             FeedRow(
+                pinned = false, onTogglePin = {},
                 subscription = SyncObject(SyncEngine.OBJECT_SUBSCRIPTION, 1, name = "A thoughtful publication", raw = """{"url":"https://example.test/feed","cadence":"day"}""", rev = 1),
                 unreadMode = false, unreadCount = null, onCadence = { _, _ -> }, onOpen = {}, onUnsubscribe = {},
             )
@@ -346,6 +347,7 @@ class MobileDesignTest {
     @Test fun aFeedWithoutANameIsUntitledInItsMenuLabel() {
         content {
             FeedRow(
+                pinned = false, onTogglePin = {},
                 subscription = SyncObject(SyncEngine.OBJECT_SUBSCRIPTION, 1, name = "", raw = """{"url":"https://example.test/feed"}""", rev = 1),
                 unreadMode = false, unreadCount = null, onCadence = { _, _ -> }, onOpen = {}, onUnsubscribe = {},
             )
@@ -426,6 +428,7 @@ class MobileDesignTest {
         var opened = 0
         content {
             FeedRow(
+                pinned = false, onTogglePin = {},
                 subscription = SyncObject(SyncEngine.OBJECT_SUBSCRIPTION, 1, name = "A source", raw = """{"url":"https://example.test/feed"}""", rev = 1),
                 unreadMode = false, unreadCount = null, onCadence = { _, _ -> }, onOpen = { opened++ }, onUnsubscribe = {},
             )
