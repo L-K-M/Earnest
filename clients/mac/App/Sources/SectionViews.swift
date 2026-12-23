@@ -197,6 +197,7 @@ extension FeedInfo {
             ForEach(Cadence.allCases) { Text($0.title).tag($0) }
         }
         Button("Refresh Feed", systemImage: "arrow.clockwise") { model.refreshFeed(feed.id) }
+        SidebarPinButton(scope: .feed(feed.id))
         Divider()
         Button("Unsubscribe…", systemImage: "minus.circle", role: .destructive) { window.unsubscribing = feed }
     }

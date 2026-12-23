@@ -10,14 +10,14 @@ const subscriptions = [
 ] as Subscription[]
 
 function services(overrides: Partial<ListMenuServices> = {}): ListMenuServices {
-  return {newest: () => 120, markRange: vi.fn().mockResolvedValue(undefined), confirm: vi.fn(() => true), notify: vi.fn(), go: vi.fn(), openTab: vi.fn(), refreshFeed: vi.fn().mockResolvedValue(undefined), renameFolder: vi.fn(), newSubfolder: vi.fn(), addFeed: vi.fn(), ...overrides}
+  return {pins: [], setPinned: vi.fn(), newest: () => 120, markRange: vi.fn().mockResolvedValue(undefined), confirm: vi.fn(() => true), notify: vi.fn(), go: vi.fn(), openTab: vi.fn(), refreshFeed: vi.fn().mockResolvedValue(undefined), renameFolder: vi.fn(), newSubfolder: vi.fn(), addFeed: vi.fn(), ...overrides}
 }
 const ids = (items: MenuItem[]) => items.map(item => item === SEPARATOR ? '-' : item.id)
 const item = (items: MenuItem[], id: string) => items.find((value): value is MenuAction => value !== SEPARATOR && value.id === id)!
 
 describe('listMenu', () => {
   it('offers a feed its bulk, refresh and settings actions', () => {
-    expect(ids(listMenu({kind: 'feed', id: 8, title: 'Rust'}, subscriptions, services()))).toEqual(['mark-all-read', '-', 'refresh-feed', 'feed-settings', 'open-tab'])
+    expect(ids(listMenu({kind: 'feed', id: 8, title: 'Rust'}, subscriptions, services()))).toEqual(['mark-all-read', '-', 'pin', 'refresh-feed', 'feed-settings', 'open-tab'])
   })
 
   it('marks a feed read through the newest article known when it runs', async () => {
@@ -48,7 +48,7 @@ describe('listMenu', () => {
   it('offers folder management only for a folder', async () => {
     const deps = services()
     const folder = listMenu({kind: 'folder', id: 3, title: 'News'}, subscriptions, deps)
-    expect(ids(folder)).toEqual(['mark-all-read', '-', 'rename-folder', 'add-feed-in-folder', 'new-subfolder', 'open-tab'])
+    expect(ids(folder)).toEqual(['mark-all-read', '-', 'pin', 'rename-folder', 'add-feed-in-folder', 'new-subfolder', 'open-tab'])
     await item(folder, 'rename-folder').run()
     await item(folder, 'add-feed-in-folder').run()
     await item(folder, 'new-subfolder').run()

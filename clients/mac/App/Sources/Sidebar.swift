@@ -15,35 +15,39 @@ import EarnestKit
     enum Item: Hashable {
         case place(Section)
         case saved(Int64)
-        case feed(Int64)
-        case folder(Int64)
+        case source(ListScope)
+        case pin(ListScope)
     }
 
     private var selection: Binding<Item?> {
         Binding(get: {
             if window.section == .search { return window.search.selectedSavedID.map(Item.saved) }
-            switch window.listScope {
-            case .feed(let id) where window.section == .allArticles: return .feed(id)
-            case .folder(let id) where window.section == .allArticles: return .folder(id)
-            default: return .place(window.section)
+            if window.section == .allArticles, let scope = window.listScope {
+                return model.sidebarPins.items.contains(scope) ? .pin(scope) : .source(scope)
             }
+            return .place(window.section)
         }, set: { item in
             switch item {
             case .place(let section): window.go(to: section)
             case .saved(let id):
                 if let saved = window.search.savedSearches.first(where: { $0.id == id }) { window.openSavedSearch(saved) }
-            case .feed(let id): window.go(to: .feed(id))
-            case .folder(let id): window.go(to: .folder(id))
+            case .source(let scope), .pin(let scope): window.go(to: scope)
             case nil: break
             }
         })
     }
 
     var body: some View {
+        let tree = FeedTree.build(feeds: model.feeds, folders: model.folders)
+        let nodes = SubscriptionNode.nodes(tree)
+        let shortcuts = SubscriptionNode.shortcuts(model.sidebarPins.items, in: nodes)
         List(selection: selection) {
             SwiftUI.Section("Reading") {
                 place(.frontPage)
                 place(.allArticles)
+                ForEach(shortcuts, id: \.scope) { node in
+                    source(node).tag(Item.pin(node.scope))
+                }
             }
             SwiftUI.Section("Shelves") {
                 place(.later, count: counts?.later)
@@ -74,17 +78,13 @@ import EarnestKit
                 place(.feeds)
                 place(.activity)
             }
-            let tree = FeedTree.build(feeds: model.feeds, folders: model.folders)
             if !tree.isEmpty {
                 SwiftUI.Section("Subscriptions") {
                     // The outline view owns which folders are open; a
                     // DisclosureGroup's own state was overwritten as rows
                     // loaded, closing folders at random.
-                    OutlineGroup(SubscriptionNode.nodes(tree), children: \.children) { node in
-                        switch node.kind {
-                        case .folder(let folder): FolderLabel(folder: folder, counts: counts)
-                        case .feed(let feed): FeedNode(feed: feed, count: counts?.bySubscription[String(feed.id)])
-                        }
+                    OutlineGroup(nodes, children: \.children) { node in
+                        source(node).tag(Item.source(node.scope))
                     }
                 }
             }
@@ -109,6 +109,16 @@ import EarnestKit
             }
         } message: { _ in
             Text("Only the saved search is removed. Your articles stay in Earnest.")
+        }
+    }
+
+    @ViewBuilder private func source(_ node: SubscriptionNode) -> some View {
+        switch node.kind {
+        case .folder(let folder):
+            FolderLabel(folder: folder, counts: counts)
+                .contextMenu { SidebarPinButton(scope: node.scope) }
+        case .feed(let feed):
+            FeedNode(feed: feed, count: counts?.bySubscription[String(feed.id)])
         }
     }
 
@@ -138,11 +148,26 @@ struct SubscriptionNode: Identifiable {
     let kind: Kind
     let children: [SubscriptionNode]?
 
-    var id: String {
+    var id: String { scope.stored }
+
+    var scope: ListScope {
         switch kind {
-        case .folder(let folder): return "folder:\(folder.id)"
-        case .feed(let feed): return "feed:\(feed.id)"
+        case .folder(let folder): return .folder(folder.id)
+        case .feed(let feed): return .feed(feed.id)
         }
+    }
+
+    static func shortcuts(_ pins: [ListScope], in nodes: [SubscriptionNode]) -> [SubscriptionNode] {
+        guard !pins.isEmpty else { return [] }
+        var live: [ListScope: SubscriptionNode] = [:]
+        func visit(_ nodes: [SubscriptionNode]) {
+            for node in nodes {
+                live[node.scope] = node
+                if let children = node.children { visit(children) }
+            }
+        }
+        visit(nodes)
+        return pins.compactMap { live[$0] }
     }
 
     static func nodes(_ tree: FeedTree) -> [SubscriptionNode] {
@@ -169,7 +194,6 @@ struct SubscriptionNode: Identifiable {
     var body: some View {
         Label(folder.info.name, systemImage: "folder")
             .badge(count)
-            .tag(SidebarView.Item.folder(folder.id))
     }
 }
 
@@ -192,8 +216,21 @@ struct SubscriptionNode: Identifiable {
         }
         .badge(Int(count ?? 0))
         .help(feed.issue.map { "Failing: \($0)" } ?? feed.displayTitle)
-        .tag(SidebarView.Item.feed(feed.id))
         .contextMenu { FeedMenu(feed: feed) }
+    }
+}
+
+@MainActor struct SidebarPinButton: View {
+    @EnvironmentObject private var model: AppModel
+    let scope: ListScope
+
+    var body: some View {
+        let pinned = model.sidebarPins.items.contains(scope)
+        Button(pinned ? "Unpin from Navigation" : "Pin to Navigation", systemImage: pinned ? "pin.slash" : "pin") {
+            model.togglePin(scope)
+        }
+        .labelStyle(.titleAndIcon)
+        .disabled(!model.sidebarPins.available)
     }
 }
 

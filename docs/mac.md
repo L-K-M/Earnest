@@ -184,7 +184,7 @@ and article. Agent text remains plain SwiftUI text.
 
 ## Windows, menus and keyboard
 
-Each window has three columns. The sidebar lists Today and Edition under
+Each window has three columns. The sidebar lists Front page and All articles under
 Reading, Later, Kept and Done under Shelves, any saved searches, Feeds and
 Activity under Library, and every subscription under Subscriptions: folders,
 nested as on the web, then the feeds in no folder, each with its icon and, in
@@ -195,6 +195,13 @@ name. The sidebar's foot says what sync is doing, what is waiting and when
 the account last caught up. The middle column lists the section's articles,
 and the right column shows the open article, or the selected subscription in
 Feeds.
+
+Control-click a feed or folder and choose **Pin to Navigation** to add a
+shortcut under Reading. You can also open the feed or folder and choose
+**View > Pin to Navigation**. Choose **Unpin from Navigation** to remove
+the shortcut. The original stays in Subscriptions. Pins are saved for your
+account on this Mac and appear in all its windows.
+
 Each window restores its section, feed or folder and open article, and keeps
 its frame, across launches. Closing the last window leaves Earnest running; click its Dock icon or
 choose File > New Window to open another.

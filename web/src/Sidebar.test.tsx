@@ -134,3 +134,30 @@ it('shows empty folders and prevents another move until the current save finishe
   finish()
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Moved.'))
 })
+
+it('keeps live pins in Reading when the original folder tree is collapsed', () => {
+  localStorage.clear()
+  const props = {
+    route: {name:'river', view:{kind:'folder', id:2}} as Route,
+    folders, labels: [], savedSearches: [], askEnabled: false,
+    sync: {text:'Synced', tone:'quiet'} as const,
+    onPalette: vi.fn(), onHelp: vi.fn(), onSignOut: vi.fn(), prefetch: vi.fn(),
+    counts: {bySubscription: {'2':4, '10':5}, later:0, kept:0},
+  }
+  const pins = [{kind:'feed', id:2}, {kind:'folder', id:2}, {kind:'folder', id:1}] as const
+  const subscriptions = [...feeds, {...feeds[0], id:2, title:'Letters'}]
+  const {rerender} = render(<Sidebar {...props} subscriptions={subscriptions} pins={pins} />)
+  const reading = within(screen.getByRole('group', {name:'Reading'}))
+  const tree = within(screen.getByRole('group', {name:'Feeds'}))
+  expect(reading.getAllByRole('link').slice(-3).map(link => link.getAttribute('href'))).toEqual(['/feeds/2', '/folders/2', '/folders/1'])
+  expect(reading.getByRole('link', {name:/Child.*9.*unread/}).getAttribute('aria-current')).toBe('page')
+  expect(reading.getByRole('link', {name:'Parent'})).toBeTruthy()
+  expect(tree.getByRole('link', {name:/Child/}).hasAttribute('aria-current')).toBe(false)
+  fireEvent.click(tree.getByRole('button', {name:'Collapse Parent'}))
+  expect(tree.queryByRole('link', {name:/Letters/})).toBeNull()
+  expect(reading.getByRole('link', {name:/Letters.*4.*unread/})).toBeTruthy()
+  rerender(<Sidebar {...props} pins={pins} subscriptions={[{...subscriptions[1], title:'Renamed'}]} />)
+  expect(reading.getByRole('link', {name:/Renamed/})).toBeTruthy()
+  rerender(<Sidebar {...props} pins={pins} subscriptions={[{...subscriptions[1], deleted:true}]} folders={[{...folders[1], deleted:true}]} />)
+  expect(reading.queryByRole('link', {name:/Renamed|Parent|Child/})).toBeNull()
+})

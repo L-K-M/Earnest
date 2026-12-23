@@ -1,5 +1,7 @@
 import {SEPARATOR, tidy, type MenuAction, type MenuItem} from './ContextMenu'
 import {viewScope, type Entry, type EntryState, type RangeScope, type Register, type Subscription, type Value, type View} from './reader'
+import type {SidebarItem} from './folderMoves'
+import {pinKey} from './sidebarPins'
 import {viewHref} from './routes'
 
 export type MarkRange = (scope: RangeScope, throughSeq: number) => Promise<void>
@@ -30,6 +32,8 @@ export type ListMenuServices = {
   notify: (message: string) => void
   go: (to: string) => void
   openTab: (href: string) => void
+  pins: SidebarItem[]
+  setPinned?: (item: SidebarItem, pinned: boolean) => void
   refreshFeed: (id: number) => Promise<void>
   renameFolder: (folder: FolderMenuTarget) => void
   newSubfolder: (parent: FolderMenuTarget) => void
@@ -42,6 +46,8 @@ export type ListMenuServices = {
 export function listMenu(view: View, subscriptions: Subscription[], services: ListMenuServices): MenuItem[] {
   const scope = viewScope(view, subscriptions)
   const feedID = view.kind === 'feed' ? view.id : undefined
+  const source = (view.kind === 'feed' || view.kind === 'folder') && view.id !== undefined ? {kind: view.kind, id: view.id} : null
+  const pinned = source && services.pins.some(item => pinKey(item) === pinKey(source))
   const folder = view.kind === 'folder' && view.id !== undefined ? {id: view.id, title: view.title} : undefined
   return tidy([
     scope && {id: 'mark-all-read', label: 'Mark all as read', icon: 'check', disabled: services.newest() <= 0, run: async () => {
@@ -50,6 +56,11 @@ export function listMenu(view: View, subscriptions: Subscription[], services: Li
       services.notify(`Marked everything in ${view.title} read.`)
     }},
     SEPARATOR,
+    source && {id: 'pin', label: pinned ? 'Unpin from navigation' : 'Pin to navigation', icon: 'pin', disabled: !services.setPinned, run: () => {
+      if (!services.setPinned) return
+      services.setPinned(source, !pinned)
+      services.notify(pinned ? 'Removed shortcut from navigation.' : 'Pinned to navigation.')
+    }},
     folder !== undefined && {id: 'rename-folder', label: 'Rename folder', icon: 'folder', run: () => services.renameFolder({id: folder.id, title: folder.title})},
     folder !== undefined && {id: 'add-feed-in-folder', label: 'Add feed inside this folder', icon: 'feeds', run: () => services.addFeed({id: folder.id, title: folder.title})},
     folder !== undefined && {id: 'new-subfolder', label: 'New subfolder', icon: 'folder', run: () => services.newSubfolder({id: folder.id, title: folder.title})},
