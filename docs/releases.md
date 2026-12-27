@@ -19,6 +19,13 @@ unfinished code merely to test the workflow.
 3. The tag workflow calls the server/web, image, Mac and Android workflows for
    the same revision. Only after they pass does it create a **draft** GitHub
    release. A failed platform gate must not produce a published release.
+   The tag job requires the repository secrets `EARNEST_ANDROID_KEYSTORE_BASE64`,
+   `EARNEST_ANDROID_STORE_PASSWORD`, `EARNEST_ANDROID_KEY_ALIAS` and
+   `EARNEST_ANDROID_KEY_PASSWORD`. It uses the same packaging script as a
+   local build and attaches the verified APK, receipt and checksums to the
+   draft. Download and verify these files before acceptance. The local
+   Android command below is available for independent reproduction.
+   Mac signing and notarization still require a prepared Mac.
 4. Check out that exact tag in a clean checkout with complete Git history.
    Packaging refuses a missing/mismatched tag, shallow history or tracked edits.
    It exports the committed tree into a private temporary directory before
