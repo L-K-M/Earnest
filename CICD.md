@@ -1,12 +1,16 @@
 # CI/CD — Earnest
 
+**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
+when started by hand (`gh workflow run mac.yml --ref <branch>`). On pull requests and
+pushes to `main` they are skipped.
+
 ## Workflows (`.github/workflows/`)
 
 | Workflow | Trigger | Jobs |
 |---|---|---|
 | `ci.yml` | push to `main`, PRs, reusable call | Go checks, database tests, script tests, web checks and Compose validation |
 | `images.yml` | push to `main`, PRs, reusable call | Builds the Dockerfile for `linux/amd64` and `linux/arm64` without publishing |
-| `mac.yml` | relevant PRs, reusable call | Portable package tests and macOS app build/tests |
+| `mac.yml` | relevant PRs (without the app job), manual, reusable call | Portable package tests and macOS app build/tests |
 | `android.yml` | relevant PRs, reusable call | Core/app tests, debug build, lint and signed-release fixture validation |
 | `release.yml` | `v*` tags, manual validation | Calls every platform gate; only a tag push prepares a draft release |
 | `zai-code-review.yml` | PRs | automated GLM review: deep tier `glm-5.3`, fast tier StepFun `step-5` |
