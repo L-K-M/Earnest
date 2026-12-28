@@ -25,33 +25,101 @@ jobs:
   android:
     uses: ./.github/workflows/android.yml
 
-  release:
+  signed-android:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: [server-and-web, image, mac, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a version tag on main
+        id: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.1.0
+      - name: Build and verify the signed client
+        env:
+          KEYSTORE_DATA: ${{ secrets.EARNEST_ANDROID_KEYSTORE_BASE64 }}
+          EARNEST_ANDROID_STORE_PASSWORD: ${{ secrets.EARNEST_ANDROID_STORE_PASSWORD }}
+          EARNEST_ANDROID_KEY_ALIAS: ${{ secrets.EARNEST_ANDROID_KEY_ALIAS }}
+          EARNEST_ANDROID_KEY_PASSWORD: ${{ secrets.EARNEST_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export EARNEST_ANDROID_KEYSTORE="$RUNNER_TEMP/earnest.keystore"
+          trap 'rm -f -- "$EARNEST_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "${KEYSTORE_DATA:?Missing signing keystore}" | base64 -d > "$EARNEST_ANDROID_KEYSTORE"
+          unset KEYSTORE_DATA
+          scripts/package-client.sh android "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-android
+          path: dist/clients/${{ github.ref_name }}/android/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: signed-android
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Prepare the release draft
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          draft: true
-          generate_release_notes: true
-          body: |
-            Source tag: `${{ github.ref_name }}`
-            Source revision: `${{ github.sha }}`
+          name: signed-android
+          path: client
+      - name: Verify the package and complete the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ needs.signed-android.outputs.revision }}
+        run: |
+          set -euo pipefail
+          cd client
+          tag="$GITHUB_REF_NAME"
+          apk="Earnest-$tag-android.apk"
+          [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" == "$REVISION" ]]
+          sha256sum -c SHA256SUMS-android
+          jq -e --arg sha "$REVISION" --arg tag "$tag" --arg file "$apk" \
+            --arg digest "$(sha256sum "$apk" | cut -d ' ' -f1)" \
+            '.revision == $sha and .tag == $tag and .platform == "android" and
+             .artifact == $file and .sha256 == $digest' release-android.json
 
-            This is a draft, not a finished three-platform release. Server,
-            web, Mac and Android CI have passed for this tag. Before publishing,
-            attach both signed client packages, their release receipts and
-            checksums, and record the device/deployment acceptance results.
-
-            Build the clients from the tagged checkout with:
-            `scripts/package-client.sh mac ${{ github.ref_name }}`
-            `scripts/package-client.sh android ${{ github.ref_name }}`
-
-            See `docs/releases.md` for signing prerequisites and the final gate.
-            The server image is built locally on your host, never pulled from
-            a registry. See `compose.yaml` and `docs/operations.md`.
+          # Resume a partial upload without replacing a different build or
+          # touching the operator's Mac package and acceptance notes.
+          if ! gh release view "$tag" --json isDraft,assets > ../draft.json; then
+            gh release create "$tag" --draft --verify-tag --generate-notes \
+              --title "Earnest $tag" \
+              --notes "Source $REVISION. Attach the notarized Mac client, receipt and checksum and record deployment and device acceptance per docs/releases.md before publication. Build the server image locally from the tag."
+            gh release view "$tag" --json isDraft,assets > ../draft.json
+          fi
+          jq -e '.isDraft == true' ../draft.json
+          missing=()
+          for file in "$apk" release-android.json SHA256SUMS-android; do
+            if jq -e --arg file "$file" 'any(.assets[]; .name == $file)' ../draft.json; then
+              digest="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+              jq -e --arg file "$file" --arg digest "$digest" \
+                'any(.assets[]; .name == $file and .digest == $digest)' ../draft.json
+            else
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$tag" "${missing[@]}"
+          fi
