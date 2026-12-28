@@ -9,6 +9,7 @@ on:
       - 'api/openapi.json'
       - 'scripts/package-client.sh'
       - '.github/workflows/mac.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,6 +32,9 @@ jobs:
       - run: swift test -j 2
 
   app:
+    # GitHub has few Mac machines. Only releases and runs started by hand use
+    # them: gh workflow run mac.yml --ref <branch>
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
     # Xcode 27 and its macOS 27 SDK, which the app needs and releases are
     # built with. The image is a GitHub public preview and may queue longer.
     runs-on: xcode-27
