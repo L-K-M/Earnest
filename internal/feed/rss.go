@@ -158,13 +158,25 @@ func guidAttrFold(n *node, want string) string {
 	return ""
 }
 
-// rssItemURL prefers a plain link, falls back to an atom:link alternate and
-// finally to a GUID that is itself a permalink URL.
-func rssItemURL(n *node, guid string, permalink *bool, feedLink, feedURL string) string {
-	if ln := n.child("link"); ln != nil {
+// rssPlainLink looks past Atom links with the same local name. An atom:link
+// can precede the RSS link and carries its URL in href instead of text.
+func rssPlainLink(n *node, feedLink, feedURL string) string {
+	for _, ln := range n.children("link") {
+		if ln.name.Space == nsAtom || ln.name.Space == nsAtom03 {
+			continue
+		}
 		if text := cleanText(textContent(ln)); text != "" {
 			return absURL(effectiveBase(ln, feedLink, feedURL), text)
 		}
+	}
+	return ""
+}
+
+// rssItemURL prefers a plain link, falls back to an atom:link alternate and
+// finally to a GUID that is itself a permalink URL.
+func rssItemURL(n *node, guid string, permalink *bool, feedLink, feedURL string) string {
+	if link := rssPlainLink(n, feedLink, feedURL); link != "" {
+		return link
 	}
 	for _, ln := range n.children("link") {
 		rel := strings.ToLower(strings.TrimSpace(ln.attrAny("rel")))
@@ -183,10 +195,8 @@ func rssItemURL(n *node, guid string, permalink *bool, feedLink, feedURL string)
 // rssSiteURL finds the channel's HTML link, falling back to an atom:link
 // alternate. rel=self is the feed address, not the site, so it is skipped.
 func rssSiteURL(channel *node, feedURL string) string {
-	if ln := channel.child("link"); ln != nil {
-		if text := cleanText(textContent(ln)); text != "" {
-			return absURL(effectiveBase(ln, "", feedURL), text)
-		}
+	if link := rssPlainLink(channel, "", feedURL); link != "" {
+		return link
 	}
 	for _, ln := range channel.children("link") {
 		rel := strings.ToLower(strings.TrimSpace(ln.attrAny("rel")))
