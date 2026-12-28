@@ -30,16 +30,20 @@ jobs:
     needs: [server-and-web, image, mac, android]
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Require a version tag on main
+        id: source
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           git merge-base --is-ancestor HEAD origin/main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -80,17 +84,42 @@ jobs:
         with:
           name: signed-android
           path: client
-      - name: Verify the package and create a new draft
+      - name: Verify the package and complete the draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          REVISION: ${{ needs.signed-android.outputs.revision }}
         run: |
           set -euo pipefail
           cd client
+          tag="$GITHUB_REF_NAME"
+          apk="Earnest-$tag-android.apk"
+          [[ "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" == "$REVISION" ]]
           sha256sum -c SHA256SUMS-android
-          jq -e --arg sha "$GITHUB_SHA" --arg tag "$GITHUB_REF_NAME" \
-            '.revision == $sha and .tag == $tag and .platform == "android"' release-android.json
-          gh release create "$GITHUB_REF_NAME" "Earnest-$GITHUB_REF_NAME-android.apk" \
-            release-android.json SHA256SUMS-android --draft --verify-tag --generate-notes \
-            --title "Earnest $GITHUB_REF_NAME" \
-            --notes "Source $GITHUB_SHA. Attach the notarized Mac client, receipt and checksum and record deployment and device acceptance per docs/releases.md before publication. Build the server image locally from the tag."
+          jq -e --arg sha "$REVISION" --arg tag "$tag" --arg file "$apk" \
+            --arg digest "$(sha256sum "$apk" | cut -d ' ' -f1)" \
+            '.revision == $sha and .tag == $tag and .platform == "android" and
+             .artifact == $file and .sha256 == $digest' release-android.json
+
+          # Resume a partial upload without replacing a different build or
+          # touching the operator's Mac package and acceptance notes.
+          if ! gh release view "$tag" --json isDraft,assets > ../draft.json; then
+            gh release create "$tag" --draft --verify-tag --generate-notes \
+              --title "Earnest $tag" \
+              --notes "Source $REVISION. Attach the notarized Mac client, receipt and checksum and record deployment and device acceptance per docs/releases.md before publication. Build the server image locally from the tag."
+            gh release view "$tag" --json isDraft,assets > ../draft.json
+          fi
+          jq -e '.isDraft == true' ../draft.json
+          missing=()
+          for file in "$apk" release-android.json SHA256SUMS-android; do
+            if jq -e --arg file "$file" 'any(.assets[]; .name == $file)' ../draft.json; then
+              digest="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+              jq -e --arg file "$file" --arg digest "$digest" \
+                'any(.assets[]; .name == $file and .digest == $digest)' ../draft.json
+            else
+              missing+=("$file")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$tag" "${missing[@]}"
+          fi

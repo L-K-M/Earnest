@@ -155,14 +155,17 @@ Before removing a debug installation, reconnect and confirm every queued reading
 action has synced. Uninstalling deletes that installation's private cache and
 outbox; do not uninstall while it contains unsent actions.
 
-Only after all gates pass, upload both platform directories' package, receipt
-and checksum files to the existing draft. Set `tag` to the exact tag you packaged, and use your chosen output
-directory. For the default layout:
+Verify the Android package, receipt and checksums already on the draft.
+Retrying the release job fills in missing Android files and stops if an
+existing file differs. Investigate any mismatch before continuing.
+
+Once all gates pass, attach the Mac package, receipt and checksums. Set
+`tag` to the exact tag you packaged and adjust the output directory as needed.
 
 ```sh
 tag=vX.Y.Z
 out="dist/clients/$tag"
-gh release upload "$tag" "$out"/mac/* "$out"/android/*
+gh release upload "$tag" "$out"/mac/*
 ```
 
 Confirm the upload succeeded, then inspect the attachments, acceptance record
