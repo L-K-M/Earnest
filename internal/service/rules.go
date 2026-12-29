@@ -203,22 +203,39 @@ func matchesRule(p RulePredicate, e ruleEntry) bool {
 	return false
 }
 
-func (s *Service) ruleEntries(ctx context.Context, user int64, since time.Time, ids []int64) ([]ruleEntry, error) {
+// eachRuleEntry streams matching entries one row at a time, so a dry run
+// over a large window holds one article body in memory instead of the whole
+// window. The callback runs on the rows' connection's pool siblings; pool
+// queries inside it are fine, and returning an error stops the scan.
+func (s *Service) eachRuleEntry(ctx context.Context, user int64, since time.Time, ids []int64, fn func(ruleEntry) error) error {
 	rows, err := s.store.Pool().Query(ctx, `SELECT e.id,e.feed_id,coalesce(s.folder_id,0),e.title,e.author,e.first_seen_at,coalesce(c.text,''),e.content_hash FROM entries e JOIN subscriptions s ON s.feed_id=e.feed_id AND s.user_id=$1 AND s.deleted_at IS NULL LEFT JOIN LATERAL (SELECT text FROM contents WHERE entry_id=e.id AND content_hash=e.content_hash ORDER BY (source='extracted') DESC,sanitizer_version DESC LIMIT 1) c ON true WHERE e.deleted_at IS NULL AND e.first_seen_at >= $2 AND ($3::bigint[] IS NULL OR e.id=ANY($3)) ORDER BY e.seq DESC`, user, since, ids)
 	if err != nil {
-		return nil, fmt.Errorf("load rule entries: %w", err)
+		return fmt.Errorf("load rule entries: %w", err)
 	}
 	defer rows.Close()
-	result := []ruleEntry{}
 	for rows.Next() {
 		var e ruleEntry
 		if err := rows.Scan(&e.ID, &e.FeedID, &e.FolderID, &e.Title, &e.Author, &e.FirstSeen, &e.Body, &e.ContentHash); err != nil {
-			return nil, fmt.Errorf("scan rule entry: %w", err)
+			return fmt.Errorf("scan rule entry: %w", err)
 		}
-		result = append(result, e)
+		if err := fn(e); err != nil {
+			return err
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read rule entries: %w", err)
+		return fmt.Errorf("read rule entries: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) ruleEntries(ctx context.Context, user int64, since time.Time, ids []int64) ([]ruleEntry, error) {
+	result := []ruleEntry{}
+	err := s.eachRuleEntry(ctx, user, since, ids, func(e ruleEntry) error {
+		result = append(result, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -238,23 +255,20 @@ func (s *Service) DryRunRule(ctx context.Context, a Actor, p RulePredicate, acti
 	if err := s.checkRuleReferences(ctx, a.UserID, p, actions); err != nil {
 		return nil, 0, err
 	}
-	entries, err := s.ruleEntries(ctx, a.UserID, s.now().UTC().Add(-7*24*time.Hour), nil)
-	if err != nil {
-		return nil, 0, err
-	}
 	ids := []int64{}
 	total := 0
-	for _, e := range entries {
+	err := s.eachRuleEntry(ctx, a.UserID, s.now().UTC().Add(-7*24*time.Hour), nil, func(e ruleEntry) error {
 		var ready bool
+		var err error
 		e, ready, err = s.prepareModelPredicates(ctx, a.UserID, p, e)
 		if err != nil {
 			if pipelineWaiting(err) {
-				continue
+				return nil
 			}
-			return nil, 0, err
+			return err
 		}
 		if !ready {
-			continue
+			return nil
 		}
 		if matchesRule(p, e) {
 			total++
@@ -262,6 +276,10 @@ func (s *Service) DryRunRule(ctx context.Context, a Actor, p RulePredicate, acti
 				ids = append(ids, e.ID)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	return ids, total, nil
 }
