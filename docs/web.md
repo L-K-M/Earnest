@@ -66,6 +66,8 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    the pane scrolls it in one place. Space, Page Down and the arrow keys move
    through the whole article, and after a click inside it the frame passes
    those keys and the single-key shortcuts back to the reader. The pane takes the article's theme.
+   Space scrolls the article; pressed again at its end, it opens the next one.
+   `n` opens the next unread article (in the list it selects the next unread).
    Settings control palette, font and a 62–72 character measure; the reader's
    Typography popover saves a per-feed override keyed by feed ID. Click the
    title to open the original in a new tab. Configure **Article integrations**

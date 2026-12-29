@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest'
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {River} from './River'
+import {ArticleFrame} from './ArticleFrame'
 import type {Entry, ReaderActions, Subscription} from './reader'
 import {request} from './request'
 vi.mock('./request', () => ({request:vi.fn()}))
@@ -20,7 +21,7 @@ const entries = [1,2,3].map(id => ({id,seq:4-id,title:`Article ${id}`,blurb:'A c
 function withShelf(entry: Entry, value: 'none' | 'later' | 'done'): Entry {
   return {...entry, state: {...entry.state, shelf: {...entry.state.shelf, value}}}
 }
-afterEach(() => {cleanup();vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();virtualItems.items=[0,1];observers.length=0;observed.length=0})
+afterEach(() => {cleanup();vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();virtualItems.items=[0,1];observers.length=0;observed.length=0;document.querySelectorAll('[data-test-pane]').forEach(node => node.remove())})
 function mount(shortcuts=true, blurbStatus="disabled", selected: Entry | null = entries[0], rows=entries, subscriptions: Subscription[]=[], reading=false) {
   vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? {blurb:blurbStatus} : path.startsWith('/v1/positions') ? {seq:0} : {entries:rows})
   const act = vi.fn().mockResolvedValue(undefined)
@@ -532,4 +533,156 @@ it('leaves Enter on a brief summary to the summary instead of opening the select
   summary.dispatchEvent(event)
   expect(event.defaultPrevented).toBe(false)
   expect(vi.mocked(request).mock.calls.length).toBe(onOpenCalls)
+})
+
+describe('reading flow keys', () => {
+  function mountRows(rows: Entry[], reading: boolean, selected: Entry | null = rows[0]) {
+    vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? {blurb:'disabled'} : path.startsWith('/v1/positions') ? {seq:0} : {entries:rows})
+    const onSelect = vi.fn()
+    const onOpen = vi.fn()
+    render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><River view={{kind:'feed',id:9,title:'Rust'}} subscriptions={[]} actions={{act:vi.fn().mockResolvedValue(undefined),state:entry=>entry.state}} selected={selected} onSelect={onSelect} onOpen={onOpen} reading={reading} shortcuts counts={false} summary={{seen:0,done:0,later:0,kept:0}} /></QueryClientProvider>)
+    return {onSelect, onOpen}
+  }
+  // A stand-in for the reading pane: the handler measures the real pane's
+  // scroll position and requires the article frame to have reported a height.
+  function readerPane({top = 0, clientHeight = 800, scrollHeight = 5000, sized = true} = {}) {
+    const pane = document.createElement('div')
+    pane.className = 'reader-scroll'
+    pane.setAttribute('data-test-pane', '')
+    let scrollTop = top
+    Object.defineProperty(pane, 'scrollTop', {get: () => scrollTop, set: value => { scrollTop = value }, configurable: true})
+    Object.defineProperty(pane, 'clientHeight', {value: clientHeight, configurable: true})
+    Object.defineProperty(pane, 'scrollHeight', {value: scrollHeight, configurable: true})
+    if (sized) {
+      const body = document.createElement('div')
+      body.className = 'article-body'
+      const frame = document.createElement('iframe')
+      frame.style.height = '4000px'
+      body.appendChild(frame)
+      pane.appendChild(body)
+    }
+    document.body.appendChild(pane)
+    return pane
+  }
+  const markRead = (entry: Entry) => ({...entry, state: {...entry.state, seen: {value: 'seen', rev: 1}}} as Entry)
+
+  async function mountWithFrame(rows: Entry[]) {
+    const {onOpen} = mountRows(rows, true)
+    await screen.findByText('Article 1')
+    const pane = document.createElement('div')
+    pane.className = 'reader-scroll'
+    pane.setAttribute('data-test-pane', '')
+    const body = document.createElement('div')
+    body.className = 'article-body'
+    pane.appendChild(body)
+    document.body.appendChild(pane)
+    let top = 4200
+    Object.defineProperty(pane, 'scrollTop', {get: () => top, set: value => { top = value }, configurable: true})
+    Object.defineProperty(pane, 'clientHeight', {value: 800, configurable: true})
+    Object.defineProperty(pane, 'scrollHeight', {value: 5000, configurable: true})
+    const holder = document.createElement('div')
+    body.appendChild(holder)
+    const view = render(<ArticleFrame src="https://content.test/content/1" />, {container: holder})
+    const frame = view.container.querySelector('iframe')!
+    const nonce = new URL(frame.src).searchParams.get('frame_nonce')!
+    act(() => { window.dispatchEvent(new MessageEvent('message', {data: {nonce, earnest: 'height', height: 4000}, source: frame.contentWindow})) })
+    const key = (key: string, repeat: boolean) => {
+      act(() => { window.dispatchEvent(new MessageEvent('message', {data: {nonce, earnest: 'key', key, shift: false, repeat}, source: frame.contentWindow})) })
+    }
+    return {onOpen, key}
+  }
+
+  it('ignores a held Space from inside the article frame, while one press opens the next', async () => {
+    const {onOpen, key} = await mountWithFrame(entries)
+    key(' ', true)
+    expect(onOpen).not.toHaveBeenCalled()
+    key(' ', false)
+    expect(onOpen).toHaveBeenCalledWith(entries[1], 'replace')
+  })
+
+  it('ignores a held n from inside the article frame, while one press opens the next unread', async () => {
+    const {onOpen, key} = await mountWithFrame([entries[0], markRead(entries[1]), entries[2]])
+    key('n', true)
+    expect(onOpen).not.toHaveBeenCalled()
+    key('n', false)
+    expect(onOpen).toHaveBeenCalledWith(entries[2], 'replace')
+  })
+
+  it('opens the next article when Space is pressed at the end while reading', async () => {
+    const {onOpen} = mountRows(entries, true)
+    await screen.findByText('Article 1')
+    readerPane({top: 4200})
+    fireEvent.keyDown(document.body, {key: ' '})
+    expect(onOpen).toHaveBeenCalledWith(entries[1], 'replace')
+  })
+
+  it('leaves Space to its native scroll before the end of the article', async () => {
+    const {onOpen} = mountRows(entries, true)
+    await screen.findByText('Article 1')
+    readerPane({top: 1000})
+    const event = new KeyboardEvent('keydown', {key: ' ', bubbles: true, cancelable: true})
+    document.body.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(false)
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('never opens the next article while the body is still loading', async () => {
+    const {onOpen} = mountRows(entries, true)
+    await screen.findByText('Article 1')
+    readerPane({top: 4200, sized: false})
+    fireEvent.keyDown(document.body, {key: ' '})
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('ignores a held Space at the end instead of running through articles', async () => {
+    const {onOpen} = mountRows(entries, true)
+    await screen.findByText('Article 1')
+    readerPane({top: 4200})
+    fireEvent.keyDown(document.body, {key: ' ', repeat: true})
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('leaves Space on a focused control to that control', async () => {
+    const {onOpen} = mountRows(entries, true)
+    await screen.findByText('Article 1')
+    readerPane({top: 4200})
+    const button = document.createElement('button')
+    button.setAttribute('data-test-pane', '')
+    document.body.appendChild(button)
+    fireEvent.keyDown(button, {key: ' '})
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('ignores a held n instead of skipping past unread articles', async () => {
+    const rows = [entries[0], markRead(entries[1]), entries[2]]
+    const {onOpen} = mountRows(rows, true)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body, {key: 'n', repeat: true})
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('opens the next unread article with n, skipping read ones', async () => {
+    const rows = [entries[0], markRead(entries[1]), entries[2]]
+    const {onOpen} = mountRows(rows, true)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body, {key: 'n'})
+    expect(onOpen).toHaveBeenCalledWith(entries[2], 'replace')
+  })
+
+  it('stops at the end of the list instead of wrapping around to an unread', async () => {
+    const rows = [entries[0], markRead(entries[1]), markRead(entries[2])]
+    const {onOpen} = mountRows(rows, true)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body, {key: 'n'})
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('moves the selection to the next unread in the list without opening it', async () => {
+    const rows = [entries[0], markRead(entries[1]), entries[2]]
+    const {onSelect, onOpen} = mountRows(rows, false)
+    await screen.findByText('Article 1')
+    fireEvent.keyDown(document.body, {key: 'n'})
+    expect(onSelect).toHaveBeenCalledWith(entries[2])
+    expect(onOpen).not.toHaveBeenCalled()
+  })
 })

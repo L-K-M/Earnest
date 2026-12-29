@@ -172,7 +172,7 @@ func frameScript(appOrigin, nonce string) string {
 		`if(k===" "&&e.target instanceof Element&&e.target.closest("summary"))return;` +
 		`if(e.shiftKey&&k!==" "&&scroll.has(k))return;` +
 		`if(scroll.has(k))e.preventDefault();else if(k!=="Escape"&&k.length!==1)return;` +
-		`parent.postMessage({earnest:"key",nonce:n,key:k,shift:e.shiftKey},app)})})()`
+		`parent.postMessage({earnest:"key",nonce:n,key:k,shift:e.shiftKey,repeat:e.repeat},app)})})()`
 }
 
 // frameNoncePattern bounds the host-chosen token the page echoes back.

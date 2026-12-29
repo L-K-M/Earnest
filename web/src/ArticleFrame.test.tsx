@@ -26,10 +26,12 @@ describe('frameMessage', () => {
   it('accepts heights and keys carrying the load nonce, clamping the height', () => {
     expect(frameMessage({nonce: 'n', earnest: 'height', height: 1234.2}, 'n')).toEqual({earnest: 'height', height: 1235})
     expect(frameMessage({nonce: 'n', earnest: 'height', height: 5e9}, 'n')).toEqual({earnest: 'height', height: 1_000_000})
-    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'j', shift: false}, 'n')).toEqual({earnest: 'key', key: 'j', shift: false})
-    expect(frameMessage({nonce: 'n', earnest: 'key', key: ' ', shift: 'yes'}, 'n')).toEqual({earnest: 'key', key: ' ', shift: false})
-    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'Escape', shift: false}, 'n')).toEqual({earnest: 'key', key: 'Escape', shift: false})
-    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'PageDown', shift: false}, 'n')).toEqual({earnest: 'key', key: 'PageDown', shift: false})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'j', shift: false}, 'n')).toEqual({earnest: 'key', key: 'j', shift: false, repeat: false})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: ' ', shift: 'yes'}, 'n')).toEqual({earnest: 'key', key: ' ', shift: false, repeat: false})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'Escape', shift: false}, 'n')).toEqual({earnest: 'key', key: 'Escape', shift: false, repeat: false})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: 'PageDown', shift: false}, 'n')).toEqual({earnest: 'key', key: 'PageDown', shift: false, repeat: false})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: ' ', shift: false, repeat: true}, 'n')).toEqual({earnest: 'key', key: ' ', shift: false, repeat: true})
+    expect(frameMessage({nonce: 'n', earnest: 'key', key: ' ', shift: false, repeat: 'yes'}, 'n')).toEqual({earnest: 'key', key: ' ', shift: false, repeat: false})
   })
   it('ignores anything else', () => {
     for (const data of [null, 'height', 4, {earnest: 'height', height: -1}, {earnest: 'height', height: Number.NaN}, {earnest: 'height'}, {earnest: 'other'}, {nonce: 'n', earnest: 'key', key: ''}, {nonce: 'n', earnest: 'key', key: 'x'.repeat(17)}, {nonce: 'n', earnest: 'key', key: 'Enter'}, {nonce: 'n', earnest: 'key', key: 'F5'}]) {
@@ -167,6 +169,36 @@ describe('ArticleFrame', () => {
     expect(keys).not.toHaveBeenCalled()
   })
 
+  it('passes a Space that cannot scroll further down to the app, and scrolls the rest', () => {
+    const {frame, pane, nonce} = mount()
+    Object.defineProperty(pane, 'clientHeight', {value: 800, configurable: true})
+    Object.defineProperty(pane, 'scrollHeight', {value: 5000, configurable: true})
+    let top = 4200
+    Object.defineProperty(pane, 'scrollTop', {get: () => top, configurable: true})
+    const scrollBy = vi.fn()
+    pane.scrollBy = scrollBy as typeof pane.scrollBy
+    const keys = vi.fn()
+    window.addEventListener('keydown', keys)
+    // At the end (4200 + 800 >= 5000 - 2): Space goes to the app's shortcuts.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false})
+    expect(scrollBy).not.toHaveBeenCalled()
+    expect(keys).toHaveBeenCalledTimes(1)
+    expect(keys.mock.calls[0][0].key).toBe(' ')
+    // Page Down at the end still scrolls (a no-op) instead of reaching the app.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: 'PageDown', shift: false})
+    expect(scrollBy).toHaveBeenCalledWith({top: 700})
+    expect(keys).toHaveBeenCalledTimes(1)
+    // Shift+Space scrolls back up, away from the end.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: true})
+    expect(scrollBy).toHaveBeenCalledWith({top: -700})
+    // Before the end, Space scrolls like any other key.
+    top = 1000
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false})
+    expect(scrollBy).toHaveBeenCalledWith({top: 700})
+    expect(keys).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', keys)
+  })
+
   it('hands other keys to the app as if pressed beside the frame', () => {
     const {frame, nonce} = mount()
     const keys = vi.fn((event: KeyboardEvent) => [event.key, event.shiftKey, event.target])
@@ -175,5 +207,16 @@ describe('ArticleFrame', () => {
     post(frame.contentWindow, {nonce, earnest: 'key', key: 'Escape', shift: false})
     window.removeEventListener('keydown', keys)
     expect(keys.mock.results.map(result => result.value)).toEqual([['j', false, frame], ['Escape', false, frame]])
+  })
+
+  it('forwards whether a key is held, so a held key does not repeat shortcuts', () => {
+    const {frame, nonce} = mount()
+    const keys = vi.fn((event: KeyboardEvent) => event.repeat)
+    window.addEventListener('keydown', keys)
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false, repeat: true})
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false})
+    post(frame.contentWindow, {nonce, earnest: 'key', key: 'n', shift: false, repeat: true})
+    window.removeEventListener('keydown', keys)
+    expect(keys.mock.results.map(result => result.value)).toEqual([true, false, true])
   })
 })
