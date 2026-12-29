@@ -230,6 +230,17 @@ func (c *Content) URLHandler(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"url": u})
 }
 
+// frameAncestors returns the CSP frame-ancestors directive naming the app
+// origin, so no other site can frame a content page — not even the static
+// notice pages. Without a usable app origin it is empty and omitted.
+func (c *Content) frameAncestors() string {
+	u, err := url.Parse(c.appOrigin)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return "; frame-ancestors " + c.appOrigin
+}
+
 // framePolicy returns the CSP directive and element for frameScript, or
 // nothing when no app origin is configured. Every page the frame can show
 // carries it, so the reader never keeps an earlier article's height.
@@ -250,7 +261,7 @@ func (c *Content) framePolicy(nonce string) (directive, element string) {
 // can tell the reader what to do but cannot refresh the ticket itself.
 func (c *Content) notice(w http.ResponseWriter, r *http.Request, status int, heading, text string) {
 	directive, script := c.framePolicy(frameNonce(r))
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'"+directive+"; base-uri 'none'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'"+directive+"; base-uri 'none'; form-action 'none'"+c.frameAncestors())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	palette := articlePalette(r.URL.Query().Get("theme"))
@@ -356,7 +367,7 @@ func (c *Content) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		measure, font, palette.bg, palette.fg, spacing, palette.codeBG, palette.muted, palette.muted, palette.muted, palette.muted)
 	hash := sha256.Sum256([]byte(css))
 	directive, script := c.framePolicy(frameNonce(r))
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src "+c.signer.origin+"; style-src 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'"+directive+"; base-uri 'none'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src "+c.signer.origin+"; style-src 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"'"+directive+"; base-uri 'none'; form-action 'none'"+c.frameAncestors())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>%s</style>%s</head><body>%s</body></html>", css, script, fragment)
 }
