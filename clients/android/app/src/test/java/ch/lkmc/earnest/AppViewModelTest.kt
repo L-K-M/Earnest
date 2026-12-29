@@ -691,6 +691,34 @@ class AppViewModelTest {
         assertEquals("Your session expired. Sign in again.", model.sessionNotice.value)
     }
 
+    @Test fun signingOutRefreshesTheWidgetSoPrivateHeadlinesDisappear() = runBlocking(Dispatchers.IO) {
+        val sessions = Sessions(AuthenticatedSession(identity, "token"))
+        SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        val refreshed = java.util.concurrent.atomic.AtomicInteger()
+        val model = AppViewModel(app, sessions, widgetRefresh = { refreshed.incrementAndGet() }) { api() }
+        withTimeout(15000) { model.state.first { !it.loading && calls.contains("/v1/tokens") } }
+
+        model.logout()
+        withTimeout(15000) { while (refreshed.get() == 0) delay(10) }
+        assertFalse(model.loggedIn.value)
+    }
+
+    @Test fun anExpiredSessionRefreshesTheWidgetToo() = runBlocking(Dispatchers.IO) {
+        val sessions = Sessions(AuthenticatedSession(identity, "token"))
+        SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        val refreshed = java.util.concurrent.atomic.AtomicInteger()
+        val model = AppViewModel(app, sessions, widgetRefresh = { refreshed.incrementAndGet() }) { api() }
+        withTimeout(15000) { model.state.first { !it.loading && calls.contains("/v1/tokens") } }
+
+        // The store loses the token, as a background 401 leaves it; the next
+        // refresh notices and expires the session.
+        sessions.clearToken()
+        model.refresh()
+        withTimeout(15000) { model.loggedIn.first { !it } }
+        withTimeout(15000) { while (refreshed.get() == 0) delay(10) }
+        assertEquals("Your session expired. Sign in again.", model.sessionNotice.value)
+    }
+
     @Test fun cancelledMetadataDoesNotContinueTheRefresh() = runBlocking(Dispatchers.IO) {
         val sessions = Sessions(AuthenticatedSession(identity, "token"))
         SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
