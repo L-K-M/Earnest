@@ -545,6 +545,13 @@ func (s *Service) through(ctx context.Context, a Actor, request ThroughRequest, 
 				return err
 			}
 			if r.Status == syncmodel.Applied {
+				// Postgres timestamptz keeps microseconds and pgx truncates the
+				// rest, so normalise the in-memory result the same way. Otherwise
+				// the range event and response differ from the stored row and its
+				// replay in the last nanosecond digits.
+				r.State.Seen.OccurredAt = r.State.Seen.OccurredAt.Truncate(time.Microsecond)
+				r.State.Shelf.OccurredAt = r.State.Shelf.OccurredAt.Truncate(time.Microsecond)
+				r.State.Kept.OccurredAt = r.State.Kept.OccurredAt.Truncate(time.Microsecond)
 				applied = append(applied, r.State)
 				states[int64(id)] = r.State
 				if record {
