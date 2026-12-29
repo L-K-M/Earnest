@@ -533,3 +533,19 @@ it('leaves Enter on a brief summary to the summary instead of opening the select
   expect(event.defaultPrevented).toBe(false)
   expect(vi.mocked(request).mock.calls.length).toBe(onOpenCalls)
 })
+
+describe('row positions', () => {
+  it('exposes each row’s position in the loaded set', async () => {
+    mount()
+    await screen.findByText('Article 1')
+    const rows = document.querySelectorAll('.virtual-row')
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) {
+      const index = Number(row.getAttribute('data-index'))
+      expect(row.getAttribute('aria-posinset')).toBe(String(index + 1))
+      expect(row.getAttribute('aria-setsize')).toBe(String(entries.length))
+    }
+    // The set size is the loaded count, and the list says so.
+    expect(document.querySelector('[role="list"]')?.getAttribute('aria-label')).toBe('Loaded articles')
+  })
+})

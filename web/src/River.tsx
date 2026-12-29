@@ -412,7 +412,9 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       {view.kind === 'today' && <TodayAgents since={since} onOpen={onOpen}/>}
       {loading && <div className="skeleton-rows" aria-hidden="true">{Array.from({length: SKELETON_ROWS}, (_, index) => <div key={index} className="skeleton-row"><div className="skeleton line" /><div className="skeleton line short" /></div>)}</div>}
       {loading && <p role="status" className="sr-only">Loading articles…</p>}
-      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list">
+      {/* The set size is what this visit has loaded, not the server's total,
+          and the label says so; older pages join the set as they load. */}
+      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list" aria-label="Loaded articles">
         {visible.map(row => {
           const entry = entries[row.index]
           const state = actions.state(entry)
@@ -423,7 +425,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
           const isUnread = state.seen.value !== 'seen' && state.shelf.value !== 'done'
           const shelf = shelfLabel(state)
           const date = entry.published_at || entry.first_seen_at
-          return <div className="virtual-row" key={entry.id} role="listitem" data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
+          return <div className="virtual-row" key={entry.id} role="listitem" aria-posinset={row.index + 1} aria-setsize={entries.length} data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
             {group && <h3 className="feed-group">{source}</h3>}
             <a className="entry" href={viewHref({kind: view.kind, id: view.id}, entry.id)} tabIndex={entry.id === tabStop ? 0 : -1} data-unread={isUnread || undefined} data-selected={selected?.id === entry.id || undefined} aria-current={reading && selected?.id === entry.id ? 'page' : undefined} onFocus={() => onSelect(entry)} onClick={event => { if (newTabClick(event)) return; event.preventDefault(); open(entry) }} onContextMenu={onMenu ? event => rowMenu(event, entry) : undefined} {...(onMenu ? {[MENU_ATTRIBUTE]: ''} : {})}>
               <span className="entry-body">
