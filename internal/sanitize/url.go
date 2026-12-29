@@ -248,6 +248,28 @@ func cleanDir(val string) (string, bool) {
 	}
 }
 
+// cleanAnchorName accepts a bounded ASCII anchor name: a leading letter
+// followed by letters, digits, underscore, hyphen, dot or colon, at most 64
+// characters. It is used for ids and same-document #fragment links.
+func cleanAnchorName(val string) (string, bool) {
+	if val == "" || len(val) > 64 {
+		return "", false
+	}
+	leader := val[0]
+	if !(leader >= 'a' && leader <= 'z' || leader >= 'A' && leader <= 'Z') {
+		return "", false
+	}
+	for i := 1; i < len(val); i++ {
+		c := val[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		digit := c >= '0' && c <= '9'
+		if !letter && !digit && c != '_' && c != '-' && c != '.' && c != ':' {
+			return "", false
+		}
+	}
+	return val, true
+}
+
 // cleanLang accepts a BCP 47-shaped language tag: hyphen-separated
 // alphanumeric subtags of at most eight characters. The value is inert, but
 // a bounded shape keeps stored content from carrying arbitrary attribute
