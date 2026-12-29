@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "two-devices-week-offline",
+  "decision": "Two clients queue intent while offline for a week while the server keeps committing. When they return, an old offline deliberate write loses to a newer deliberate server write by normalized time (05), a wrong future clock is clamped to receipt (02), a repeated op_id replays with replay=true (15), and an unread on a Done item queues a retained shelf-none intent (32). Each flush is one atomic batch with one revision; server and both devices end on identical state.",
+  "setup": [
+    { "op": "ingest", "entry": { "id": 1, "subscription_id": 1 }, "expect": { "id": 1, "seq": 1, "rev": 1 } },
+    { "op": "ingest", "entry": { "id": 2, "subscription_id": 1 }, "expect": { "id": 2, "seq": 2, "rev": 2 } },
+    { "op": "ingest", "entry": { "id": 3, "subscription_id": 1 }, "expect": { "id": 3, "seq": 3, "rev": 3 } },
+    { "op": "bootstrap_begin", "device": "mac", "expect": { "generation": "g1", "rev": 3 } },
+    { "op": "bootstrap_page", "device": "mac", "expect": {} },
+    { "op": "client_pull", "device": "mac", "expect": { "generation": "g1", "rev": 3 } },
+    { "op": "bootstrap_begin", "device": "phone", "expect": { "generation": "g1", "rev": 3 } },
+    { "op": "bootstrap_page", "device": "phone", "expect": {} },
+    { "op": "client_pull", "device": "phone", "expect": { "generation": "g1", "rev": 3 } }
+  ],
+  "operations": [
+    { "op": "write", "at": "2026-11-02T12:00:00Z", "write": { "op_id": "web-seen-1", "entry_id": 1, "register": "seen", "value": "seen" }, "expect": { "status": "applied", "state": { "seen": { "value": "seen", "rev": 4 }, "state_rev": 4 } } },
+    { "op": "write", "at": "2026-11-02T12:00:00Z", "write": { "op_id": "web-done-3", "entry_id": 3, "register": "shelf", "value": "done" }, "expect": { "status": "applied", "state": { "shelf": { "value": "done", "rev": 5 }, "state_rev": 5 } } },
+    { "op": "client_queue", "device": "mac", "at": "2026-11-02T12:00:00Z", "write": { "op_id": "mac-unseen-1", "entry_id": 1, "register": "seen", "value": "unseen", "occurred_at": "2026-10-26T12:00:00Z" }, "expect": {} },
+    { "op": "client_queue", "device": "mac", "at": "2026-11-02T12:00:00Z", "write": { "op_id": "mac-seen-2", "entry_id": 2, "register": "seen", "value": "seen" }, "expect": {} },
+    { "op": "write", "at": "2026-11-09T12:00:00Z", "write": { "op_id": "web-star-3", "entry_id": 3, "register": "kept", "value": true }, "expect": { "status": "applied", "state": { "kept": { "value": true, "rev": 6 }, "state_rev": 6 } } },
+    { "op": "client_flush", "device": "mac", "at": "2026-11-09T12:00:00Z", "expect": [ { "op_id": "mac-unseen-1", "status": "superseded" }, { "op_id": "mac-seen-2", "status": "applied", "state": { "seen": { "value": "seen", "rev": 7 }, "state_rev": 7 } } ] },
+    { "op": "assert_state", "entry_id": 1, "expect": { "state": { "seen": { "value": "seen", "rev": 4 }, "state_rev": 4 }, "unread": false } },
+    { "op": "client_pull", "device": "phone", "at": "2026-11-09T12:00:00Z", "expect": { "rev": 7 } },
+    { "op": "client_queue", "device": "phone", "at": "2026-11-09T12:00:00Z", "write": { "op_id": "phone-seen-2", "entry_id": 2, "register": "seen", "value": "seen", "occurred_at": "2026-11-11T12:00:00Z" }, "expect": {} },
+    { "op": "client_queue", "device": "phone", "at": "2026-11-09T12:00:00Z", "write": { "op_id": "phone-star-3", "entry_id": 3, "register": "kept", "value": true }, "expect": {} },
+    { "op": "client_flush", "device": "phone", "at": "2026-11-09T12:00:00Z", "expect": [ { "op_id": "phone-seen-2", "status": "applied", "state": { "seen": { "value": "seen", "rev": 8 }, "state_rev": 8 } }, { "op_id": "phone-star-3", "status": "applied" } ] },
+    { "op": "write", "at": "2026-11-09T12:00:00Z", "write": { "op_id": "phone-star-3", "entry_id": 3, "register": "kept", "value": true }, "expect": { "op_id": "phone-star-3", "status": "applied", "replay": true, "state": { "kept": { "value": true, "rev": 8 }, "state_rev": 8 } } },
+    { "op": "client_queue", "device": "phone", "at": "2026-11-09T12:00:00Z", "write": { "op_id": "phone-unread-3", "entry_id": 3, "register": "seen", "value": "unseen" }, "expect": {} },
+    { "op": "assert_client", "device": "phone", "expect": { "outbox_size": 2 } },
+    { "op": "client_flush", "device": "phone", "at": "2026-11-09T12:00:00Z", "expect": [ { "op_id": "phone-unread-3/clear-done", "status": "applied" }, { "op_id": "phone-unread-3", "status": "applied" } ] },
+    { "op": "client_pull", "device": "mac", "at": "2026-11-09T12:00:00Z", "expect": { "rev": 9 } }
+  ],
+  "final": [
+    { "op": "assert_state", "entry_id": 1, "expect": { "state": { "seen": { "value": "seen", "rev": 4 }, "shelf": { "value": "none" }, "kept": { "value": false }, "state_rev": 4 }, "unread": false, "google_read": true } },
+    { "op": "assert_state", "entry_id": 2, "expect": { "state": { "seen": { "value": "seen", "rev": 8 }, "state_rev": 8 }, "unread": false, "google_read": true } },
+    { "op": "assert_state", "entry_id": 3, "expect": { "state": { "seen": { "value": "unseen", "rev": 9 }, "shelf": { "value": "none", "rev": 9 }, "kept": { "value": true, "rev": 8 }, "state_rev": 9 }, "unread": true, "google_read": false } },
+    { "op": "assert_state", "device": "mac", "entry_id": 3, "expect": { "state": { "seen": { "value": "unseen" }, "shelf": { "value": "none" }, "kept": { "value": true } }, "unread": true } },
+    { "op": "assert_state", "device": "phone", "entry_id": 2, "expect": { "state": { "seen": { "value": "seen", "rev": 8 } }, "unread": false } },
+    { "op": "assert_client", "device": "mac", "expect": { "outbox_size": 0 } },
+    { "op": "assert_client", "device": "phone", "expect": { "outbox_size": 0 } },
+    { "op": "assert_log", "expect": { "rev": 9, "seq": 3, "count": 9, "gapless": true, "types": [ "entry.created", "entry.created", "entry.created", "state.updated", "state.updated", "state.updated", "state.updated", "state.updated", "state.updated" ] } }
+  ]
+}
