@@ -155,7 +155,7 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 			return err
 		}
 		if current.Generation != generation {
-			return staleGeneration()
+			return staleRevertGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "RevertTriage", opID)
 		if err != nil {

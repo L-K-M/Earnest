@@ -46,9 +46,23 @@ func PublicDetail(err error) string {
 	return detail
 }
 
-// staleGeneration reports a request bound to an old database generation, as
-// after a restore or rotation. Callers should tell the actor where to get a
-// fresh generation and to keep the same operation id on the retry.
+// staleGeneration reports a triage request bound to an old database
+// generation, as after a restore or rotation. The same request can never be
+// retried under the old generation, so a fresh decision is needed.
 func staleGeneration() error {
-	return fmt.Errorf("stale database generation: fetch the current generation (GET /v1/bootstrap, or get_briefing over MCP) and retry with the same operation id: %w", ErrGone)
+	return fmt.Errorf("stale database generation: the server's database was restored or its generation rotated, so this request cannot be retried; if it is still wanted, send a new request with a new operation id and the current generation (from GET /v1/bootstrap, or get_briefing over MCP): %w", ErrGone)
+}
+
+// staleNotificationGeneration is the notification variant: the earlier
+// attempt may already have reached the transport even though its outcome is
+// unknown after a restore or rotation.
+func staleNotificationGeneration() error {
+	return fmt.Errorf("stale database generation: the server's database was restored or its generation rotated, so this request cannot be retried; the earlier notification attempt may already have been delivered. If the notification is still wanted, send a new request with a new operation id and the current generation (from GET /v1/bootstrap, or get_briefing over MCP): %w", ErrGone)
+}
+
+// staleRevertGeneration reports a revert handle minted before a restore or
+// rotation. The generation is carried by the handle itself, so fetching a
+// current generation cannot make it valid again.
+func staleRevertGeneration() error {
+	return fmt.Errorf("revert handle dates from before a restore or generation rotation and can no longer be used: %w", ErrGone)
 }

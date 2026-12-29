@@ -107,7 +107,7 @@ func (s *Service) SendNotification(ctx context.Context, a Actor, r SendNotificat
 		}
 		// This must precede op-id lookup: a restore can forget acceptance entirely.
 		if r.Generation != current.Generation {
-			return staleGeneration()
+			return staleNotificationGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "SendNotification", r.OpID)
 		if err != nil {

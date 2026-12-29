@@ -50,7 +50,9 @@ func TestPublicDetail(t *testing.T) {
 		{"double transaction wrap", fmt.Errorf("transaction: %w", fmt.Errorf("transaction: %w", fmt.Errorf("unknown revert handle: %w", ErrNotFound))), "unknown revert handle"},
 		{"budget error", &NotificationBudgetError{Budget: NotificationBudget{UsedToday: 3, LimitToday: 3}}, "notification budget 3/3"},
 		{"scope error", fmt.Errorf("token lacks scope %s: %w", ScopeFeedsWrite, ErrForbidden), "token lacks scope feeds:write"},
-		{"stale generation", staleGeneration(), "stale database generation: fetch the current generation (GET /v1/bootstrap, or get_briefing over MCP) and retry with the same operation id"},
+		{"stale generation", staleGeneration(), "stale database generation: the server's database was restored or its generation rotated, so this request cannot be retried; if it is still wanted, send a new request with a new operation id and the current generation (from GET /v1/bootstrap, or get_briefing over MCP)"},
+		{"stale notification generation", staleNotificationGeneration(), "stale database generation: the server's database was restored or its generation rotated, so this request cannot be retried; the earlier notification attempt may already have been delivered. If the notification is still wanted, send a new request with a new operation id and the current generation (from GET /v1/bootstrap, or get_briefing over MCP)"},
+		{"stale revert generation", staleRevertGeneration(), "revert handle dates from before a restore or generation rotation and can no longer be used"},
 		{"non-domain error passes through", errors.New("database unreachable"), "database unreachable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +60,14 @@ func TestPublicDetail(t *testing.T) {
 				t.Fatalf("PublicDetail(%v) = %q, want %q", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStaleGenerationErrorsKeepGone(t *testing.T) {
+	for _, err := range []error{staleGeneration(), staleNotificationGeneration(), staleRevertGeneration()} {
+		if !errors.Is(err, ErrGone) {
+			t.Fatalf("%v lost ErrGone", err)
+		}
 	}
 }
 
