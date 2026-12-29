@@ -112,6 +112,13 @@ data class ThroughBody(
 )
 
 @Serializable
+data class Enclosure(
+    val url: String,
+    val type: String? = null,
+    val length: Long? = null,
+)
+
+@Serializable
 data class Entry(
     val id: Long,
     @SerialName("subscription_id") val subscriptionId: Long,
@@ -127,6 +134,7 @@ data class Entry(
     val rev: Long,
     val deleted: Boolean,
     val state: State? = null,
+    val enclosures: List<Enclosure>? = null,
     @SerialName("thumbnail_url") val thumbnailUrl: String? = null,
 )
 

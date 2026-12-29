@@ -49,6 +49,11 @@ public struct APIState: Codable, Sendable {
     public let stateRev: Int64
     enum CodingKeys: String, CodingKey { case principal, entryID = "entry_id", seen, shelf, kept, stateRev = "state_rev" }
 }
+public struct APIEnclosure: Codable, Sendable {
+    public let url: String
+    public let type: String?
+    public let length: Int64?
+}
 public struct APIEntry: Codable, Sendable, Identifiable {
     public let id, subscriptionID, feedID, seq: Int64
     public let firstSeenAt, title, url, author: String
@@ -57,11 +62,12 @@ public struct APIEntry: Codable, Sendable, Identifiable {
     public let rev: Int64
     public let deleted: Bool
     public let state: APIState
+    public let enclosures: [APIEnclosure]?
     /// Server path of the thumbnail stored at ingest; the app does not show it yet.
     public let thumbnailURL: String?
     enum CodingKeys: String, CodingKey {
         case id, subscriptionID = "subscription_id", feedID = "feed_id", seq, firstSeenAt = "first_seen_at"
-        case title, url, author, publishedAt = "published_at", updatedAt = "updated_at", blurb, rev, deleted, state
+        case title, url, author, publishedAt = "published_at", updatedAt = "updated_at", blurb, rev, deleted, state, enclosures
         case thumbnailURL = "thumbnail_url"
     }
 }

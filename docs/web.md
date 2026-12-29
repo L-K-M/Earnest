@@ -71,6 +71,7 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    those keys and the single-key shortcuts back to the reader. The pane takes the article's theme.
    Space scrolls the article; pressed again at its end, it opens the next one.
    `n` opens the next unread article (in the list it selects the next unread).
+   Attachments are loaded from the publisher only when you play or open them.
    Settings control palette, font and a 62–72 character measure; the reader's
    Typography popover saves a per-feed override keyed by feed ID. Click the
    title to open the original in a new tab. Configure **Article integrations**
