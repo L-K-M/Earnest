@@ -126,7 +126,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
-		outages := 0
+		var pass pipelinePass
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -147,17 +147,15 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 					break
 				}
 				if err != nil {
-					if deferErr := s.deferEmbedding(ctx, entry, model, err); deferErr != nil {
+					if deferErr := s.deferEmbedding(ctx, &pass, entry, model, err); deferErr != nil {
 						return processed, deferErr
 					}
-					if articleFault(err) {
-						outages = 0
-					} else if outages++; outages == pipelineOutageStop {
+					if pass.failed(err) {
 						break
 					}
 					continue
 				}
-				outages = 0
+				pass.succeeded()
 				dims, values = vector.SourceDimensions, vector.Values
 			}
 			if err := s.store.EmbedSave(ctx, entry, model, hash[:], dims, values); err != nil {
@@ -167,6 +165,9 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				return processed, fmt.Errorf("clear embedding retry: %w", err)
 			}
 			processed++
+		}
+		if err := s.endPipelinePass(ctx, pass); err != nil {
+			return processed, err
 		}
 		if _, err := s.ClusterPending(ctx, model, limit); err != nil {
 			return processed, err
@@ -178,7 +179,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
-		outages := 0
+		var pass pipelinePass
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -193,17 +194,15 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				break
 			}
 			if err != nil {
-				if deferErr := s.deferClassifier(ctx, entry, model, err); deferErr != nil {
+				if deferErr := s.deferClassifier(ctx, &pass, entry, model, err); deferErr != nil {
 					return processed, deferErr
 				}
-				if articleFault(err) {
-					outages = 0
-				} else if outages++; outages == pipelineOutageStop {
+				if pass.failed(err) {
 					break
 				}
 				continue
 			}
-			outages = 0
+			pass.succeeded()
 			hash := content.Hash()
 			if err := s.store.ClassifySave(ctx, entry, model, pipeline.ClassifierPromptVersion, hash[:], labels); err != nil {
 				return processed, err
@@ -212,6 +211,9 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				return processed, fmt.Errorf("clear classifier retry: %w", err)
 			}
 			processed++
+		}
+		if err := s.endPipelinePass(ctx, pass); err != nil {
+			return processed, err
 		}
 	}
 	return processed, nil
