@@ -78,7 +78,7 @@ describe('Onboarding', () => {
 
     fireEvent.click(screen.getByRole('button', {name: /Skip/}))
     await screen.findByText('How do you like to read?')
-    fireEvent.click(screen.getByLabelText(/Unread counts/))
+    fireEvent.click(screen.getByLabelText(/Keep unread counts/))
     fireEvent.click(screen.getByRole('button', {name: 'Start reading'}))
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
 
