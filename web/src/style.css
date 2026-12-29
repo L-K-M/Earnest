@@ -609,12 +609,12 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front {display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; background: var(--paper)}
 .front-masthead {padding: var(--s4) var(--s4) var(--s3); border-bottom: 1px solid var(--line); background: var(--surface)}
 .front-title {margin: 0; font-family: var(--font-read); font-size: var(--step-3); font-weight: 600; letter-spacing: -.02em}
-.front-date {margin: var(--s1) 0 0; font-size: var(--step--1); color: var(--ink-muted); text-transform: uppercase; letter-spacing: .06em}
+.front-date {margin: var(--s1) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-tools {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2)}
 .front-updated {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
-.front-updating, .front-available {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
+.front-updating {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
+button.front-refresh-waiting {color: var(--brand); border-color: color-mix(in oklab, var(--brand) 45%, transparent)}
 .front-updating {min-height: calc(var(--step--1) * 1.5)}
-.front-available {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2)}
 .front-offline {font-weight: 600}
 .front-tabs {display: inline-flex; gap: 2px; width: max-content; max-width: 100%; margin-top: var(--s3); padding: 2px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface-2)}
 .front-tab {display: inline-flex; flex-direction: column; gap: .1rem; padding: .45rem .8rem; border: 1px solid transparent; border-radius: calc(var(--r2) - 2px); color: var(--ink-muted); text-decoration: none}
@@ -642,7 +642,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-read {display: inline-flex; align-items: center; gap: .2rem; color: var(--green); font-weight: 600}
 .front-claim, .front-excerpt {margin: 0; font-family: var(--font-read); font-size: var(--step-0); line-height: 1.5}
 .front-excerpt {color: var(--ink)}
-.front-attribution, .front-provenance, .front-notice {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
+.front-provenance, .front-notice {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-citations {display: grid; gap: var(--s1); justify-items: start}
 .front-passages {margin: 0; padding-left: var(--s4); display: grid; gap: var(--s1)}
 .front-passages li {font-size: var(--step--1); color: var(--ink-muted)}
