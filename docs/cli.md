@@ -169,7 +169,7 @@ body.
 ```sh
 earnest triage done 1234 1235    # agent writes human state, gets a handle
 earnest revert <handle>
-earnest activity [--limit 100] [--grouped]
+earnest activity [--limit 100] [--grouped] [--newest] [--before-id n]
 ```
 
 `triage` is the agent-only path that changes your state through the service's
@@ -180,7 +180,9 @@ plus the 128-bit revert handle and its expiry. `revert` posts
 the affected registers are unchanged; it needs the same principal that created
 the handle. `activity` lists the immutable provenance log (who acted, on what,
 and whether a revert or cancel is still available); `--grouped` reads the
-API's per-principal groups.
+API's per-principal groups. Rows come oldest-first; `--newest` reads them
+newest-first (`order=desc`) and `--before-id` pages further back, which is the
+end where reverts are still available.
 
 ## Changes
 
@@ -247,7 +249,7 @@ Rules an agent must respect:
 | `notify` | `GET /v1/bootstrap`, `POST /v1/notifications` |
 | `triage` | `GET /v1/bootstrap`, `POST /v1/triage` |
 | `revert` | `POST /v1/triage:revert` |
-| `activity` | `GET /v1/activity` |
+| `activity` | `GET /v1/activity` (`order`, `before_id`) |
 | `changes` | `GET /v1/changes`, `GET /v1/bootstrap` when no cursor |
 
 Errors over HTTP are `application/problem+json` (RFC 9457); the CLI prints the

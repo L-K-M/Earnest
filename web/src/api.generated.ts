@@ -2489,6 +2489,8 @@ export interface operations {
                 action?: string;
                 since?: string;
                 after_id?: number;
+                before_id?: number;
+                order?: "asc" | "desc";
                 limit?: number;
                 grouped?: boolean;
             };
