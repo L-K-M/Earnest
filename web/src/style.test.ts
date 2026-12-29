@@ -190,3 +190,15 @@ it('keeps card shadows off the borderless front story', () => {
   expect(css).not.toMatch(/\.front-story:hover/)
   expect(css).not.toMatch(/\.front-story\s*\{[^}]*box-shadow/)
 })
+
+// A lead that spans two grid rows is stretched to the height of the two
+// stories stacked beside it; a text-only lead then leaves a measured hole
+// of blank paper before the next row. Only a lead with a picture is tall
+// enough to earn the second row, and a text lead hugs its content so its
+// hairline rule marks where the story actually ends.
+it('spans the lead across two rows only when it carries a picture', () => {
+  const wide = frontCSS.slice(frontCSS.indexOf('@container newspaper (min-width: 62rem)'))
+  expect(wide).toMatch(/\.front-story\.lead:has\(\.front-image\)\s*\{[^}]*grid-row:\s*span 2/)
+  expect(wide).not.toMatch(/\.front-story\.lead\s*\{[^}]*grid-row/)
+  expect(wide).toMatch(/\.front-story\.lead\s*\{[^}]*align-self:\s*start/)
+})
