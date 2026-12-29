@@ -167,6 +167,36 @@ describe('ArticleFrame', () => {
     expect(keys).not.toHaveBeenCalled()
   })
 
+  it('passes a Space that cannot scroll further down to the app, and scrolls the rest', () => {
+    const {frame, pane, nonce} = mount()
+    Object.defineProperty(pane, 'clientHeight', {value: 800, configurable: true})
+    Object.defineProperty(pane, 'scrollHeight', {value: 5000, configurable: true})
+    let top = 4200
+    Object.defineProperty(pane, 'scrollTop', {get: () => top, configurable: true})
+    const scrollBy = vi.fn()
+    pane.scrollBy = scrollBy as typeof pane.scrollBy
+    const keys = vi.fn()
+    window.addEventListener('keydown', keys)
+    // At the end (4200 + 800 >= 5000 - 2): Space goes to the app's shortcuts.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false})
+    expect(scrollBy).not.toHaveBeenCalled()
+    expect(keys).toHaveBeenCalledTimes(1)
+    expect(keys.mock.calls[0][0].key).toBe(' ')
+    // Page Down at the end still scrolls (a no-op) instead of reaching the app.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: 'PageDown', shift: false})
+    expect(scrollBy).toHaveBeenCalledWith({top: 700})
+    expect(keys).toHaveBeenCalledTimes(1)
+    // Shift+Space scrolls back up, away from the end.
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: true})
+    expect(scrollBy).toHaveBeenCalledWith({top: -700})
+    // Before the end, Space scrolls like any other key.
+    top = 1000
+    post(frame.contentWindow, {nonce, earnest: 'key', key: ' ', shift: false})
+    expect(scrollBy).toHaveBeenCalledWith({top: 700})
+    expect(keys).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', keys)
+  })
+
   it('hands other keys to the app as if pressed beside the frame', () => {
     const {frame, nonce} = mount()
     const keys = vi.fn((event: KeyboardEvent) => [event.key, event.shiftKey, event.target])

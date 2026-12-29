@@ -98,9 +98,20 @@ export function ArticleFrame({src}: {src: string}) {
       const pane = node.closest<HTMLElement>('.reader-scroll')
       const move = pane ? scrollMove(message.key, message.shift, pane.clientHeight) : null
       if (pane && move) {
-        if ('by' in move) pane.scrollBy({top: move.by})
-        else pane.scrollTo({top: move.to === 'top' ? 0 : pane.scrollHeight})
-        return
+        if ('by' in move) {
+          // A Space that cannot scroll any further down goes on to the app's
+          // shortcuts as if pressed beside the frame, so one more press at
+          // the end of an article opens the next one. Every other key, and
+          // Space anywhere else, keeps scrolling inside the pane.
+          const atEnd = move.by > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2
+          if (message.key !== ' ' || !atEnd) {
+            pane.scrollBy({top: move.by})
+            return
+          }
+        } else {
+          pane.scrollTo({top: move.to === 'top' ? 0 : pane.scrollHeight})
+          return
+        }
       }
       // Other keys reach the app's shortcuts as if pressed beside the frame.
       // The page forwards only keys pressed without Ctrl, Alt or Meta (Shift

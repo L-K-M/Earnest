@@ -344,6 +344,43 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         return
       }
       if (!entry) return
+      // Space scrolls the article being read. Pressed when the reading pane
+      // cannot scroll any further, it goes on to the next article instead:
+      // one more press at the end, never an automatic jump. A Space pressed
+      // inside the article frame reaches here only when the frame could not
+      // scroll it (ArticleFrame passes that one on); any other Space keeps
+      // its native scroll. A held key repeats, and a repeat must not run
+      // through articles, so repeats are ignored.
+      if (event.key === ' ' && reading && !event.shiftKey && !event.repeat) {
+        const pane = document.querySelector<HTMLElement>('.reader-scroll')
+        const frame = pane?.querySelector<HTMLElement>('.article-body iframe')
+        // Only an article whose frame has reported its height can be at its
+        // end; while the body is still loading, a Space must never open the
+        // next article without anyone having seen this one.
+        const atEnd = pane !== null && Boolean(frame?.style.height) && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2
+        const inControl = event.target instanceof Element && Boolean(event.target.closest('button, a, summary, label, input, textarea, select, [contenteditable]'))
+        if (atEnd && !inControl) {
+          event.preventDefault()
+          if (advancePastEnd(index, false)) return
+          move(Math.min(entries.length - 1, index + 1), index, false)
+        }
+        return
+      }
+      // n goes on to the next unread article, skipping what was already
+      // read. It stops at the end of the loaded list rather than wrapping
+      // around, so a press never opens something unexpected.
+      if (event.key === 'n' && !event.repeat) {
+        let next = -1
+        for (let at = index + 1; at < entries.length; at++) {
+          const state = actions.state(entries[at])
+          if (state.seen.value !== 'seen' && state.shelf.value !== 'done') { next = at; break }
+        }
+        if (next < 0) return
+        event.preventDefault()
+        const inList = event.target instanceof Node && Boolean(scroller.current?.contains(event.target))
+        move(next, index, inList)
+        return
+      }
       // Enter belongs to whatever control has focus (a link, a button, the
       // summary of a brief); it opens the selection only from plain content.
       if (event.key === 'o' || event.key === 'Enter') { if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return; event.preventDefault(); open(entry); return }
