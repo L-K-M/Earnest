@@ -556,6 +556,28 @@ struct WindowAccessor: NSViewRepresentable {
         }
     }
 
+    private var entryList: some View {
+        VStack(spacing: 0) {
+            EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions,
+                       takeFocusRequest: window.takeListFocusRequest, media: model.media)
+            if window.hasMoreEntries {
+                Divider()
+                HStack(spacing: 6) {
+                    if window.loadingMoreEntries {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
+                    Button(window.loadingMoreEntries ? "Loading…" : (window.section == .allArticles ? "Load Older" : "Load More")) {
+                        window.requestMoreEntries()
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(window.loadingMoreEntries)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+        }
+    }
+
     private var emptyTitle: String {
         switch window.section {
         case .later: return "Nothing for Later"

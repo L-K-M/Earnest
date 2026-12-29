@@ -36,7 +36,7 @@ import EarnestKit
     func testAFeedListsOnlyItsOwnArticles() async throws {
         let (model, window, session) = try makeModel([
             .init(path: "/v1/entries", body: #"{"entries":[\#(entryJSON(43, subscription: 5, "Fireball newest")),\#(entryJSON(41, subscription: 5, "Fireball older"))]}"#,
-                  query: "view=all&subscription_id=5&unread_only=false&direction=backward"),
+                  query: "view=all&subscription_id=5&unread_only=false&limit=200&direction=backward"),
         ])
         defer { model.signOut(); session.invalidateAndCancel() }
         window.restoreScope(.feed(5))
@@ -51,7 +51,7 @@ import EarnestKit
     func testAFolderListsTheFeedsFiledInIt() async throws {
         let (model, window, session) = try makeModel([
             .init(path: "/v1/entries", body: #"{"entries":[\#(entryJSON(44, subscription: 6, "Six Colors")),\#(entryJSON(43, subscription: 5, "Fireball"))]}"#,
-                  query: "view=all&folder_id=3&unread_only=false&direction=backward"),
+                  query: "view=all&folder_id=3&unread_only=false&limit=200&direction=backward"),
         ])
         defer { model.signOut(); session.invalidateAndCancel() }
         window.restoreScope(.folder(3))
@@ -62,12 +62,46 @@ import EarnestKit
         ContentHTTP.assertFinished()
     }
 
+    func testInitialListFetchesOnePageAndLoadMoreAppendsTheNext() async throws {
+        let firstPage = #"{"entries":[\#(entryJSON(46, subscription: 5, "Newest")),\#(entryJSON(45, subscription: 5, "Older"))],"next_cursor":"c1"}"#
+        let secondPage = #"{"entries":[\#(entryJSON(44, subscription: 5, "Oldest")),\#(entryJSON(43, subscription: 5, "Last"))],"next_cursor":null}"#
+        let (model, window, session) = try makeModel([
+            .init(path: "/v1/entries", body: firstPage,
+                  query: "view=all&unread_only=false&limit=200&direction=backward"),
+            .init(path: "/v1/entries", body: secondPage,
+                  query: "view=all&unread_only=false&limit=200&direction=backward&cursor=c1"),
+            .init(path: "/v1/entries", body: firstPage,
+                  query: "view=all&unread_only=false&limit=200&direction=backward"),
+            .init(path: "/v1/entries", body: secondPage,
+                  query: "view=all&unread_only=false&limit=200&direction=backward&cursor=c1"),
+        ])
+        defer { model.signOut(); session.invalidateAndCancel() }
+
+        await window.refreshEntries()
+        model.rebuildPresentation()
+        XCTAssertEqual(window.rows.map(\.id), [46, 45], "The first visit fetches one bounded page")
+        XCTAssertTrue(window.hasMoreEntries)
+        XCTAssertEqual(window.nextPageCursor, "c1")
+
+        await window.loadMoreEntries()
+        model.rebuildPresentation()
+        XCTAssertEqual(window.rows.map(\.id), [46, 45, 44, 43], "Load More appends the next page")
+        XCTAssertFalse(window.hasMoreEntries)
+        XCTAssertNil(window.nextPageCursor)
+
+        await window.refreshEntries()
+        model.rebuildPresentation()
+        XCTAssertEqual(window.rows.map(\.id), [46, 45, 44, 43],
+                       "Refresh keeps the two pages the reader had loaded")
+        ContentHTTP.assertFinished()
+    }
+
     /// Articles another list already loaded stay out of a feed's list until
     /// its own fetch arrives, and leaving the feed brings them back.
     func testRowsFollowTheScopeAndAllArticlesLeavesIt() async throws {
         let (model, window, session) = try makeModel([
             .init(path: "/v1/entries", body: #"{"entries":[\#(entryJSON(45, subscription: 7, "xkcd")),\#(entryJSON(43, subscription: 5, "Fireball"))]}"#,
-                  query: "view=all&unread_only=false&direction=backward"),
+                  query: "view=all&unread_only=false&limit=200&direction=backward"),
         ])
         defer { model.signOut(); session.invalidateAndCancel() }
         await window.refreshEntries()
