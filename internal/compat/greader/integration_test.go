@@ -1,20 +1,25 @@
 package greader
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/L-K-M/Earnest/internal/httpgzip"
 	"github.com/L-K-M/Earnest/internal/service"
+	"github.com/L-K-M/Earnest/internal/store"
 	"github.com/L-K-M/Earnest/internal/store/storetest"
 	"github.com/L-K-M/Earnest/internal/syncmodel"
 )
@@ -727,4 +732,262 @@ func TestStreamFilters(t *testing.T) {
 			t.Fatalf("item %d categories %v, want %v", i, item.Categories, wantCats[i])
 		}
 	}
+}
+
+type contentsTestFixture struct {
+	db      *store.Store
+	svc     *service.Service
+	auth    *service.Auth
+	token   string
+	entries []int64
+}
+
+func newContentsTestFixture(t *testing.T, template *storetest.Template, count int) contentsTestFixture {
+	t.Helper()
+	ctx := context.Background()
+	db := template.New(t)
+	key := []byte(strings.Repeat("c", 32))
+	auth := service.NewAuth(db, nil, key)
+	actor, err := auth.CreateUser(ctx, "reader", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := auth.SetCompatPassword(ctx, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := service.New(db, service.Deps{SecretKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feedID int64
+	if err = db.Pool().QueryRow(ctx, "INSERT INTO feeds(url,title) VALUES('https://example.com/feed','Feed') RETURNING id").Scan(&feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, "INSERT INTO subscriptions(user_id,feed_id) VALUES($1,$2)", actor.UserID, feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, fmt.Sprintf(`INSERT INTO entries(feed_id,seq,identity_hash,title,content_hash) SELECT $1,n,decode(md5(n::text)||md5(n::text),'hex'),'Item '||n,decode(md5('b'||n::text)||md5('b'||n::text),'hex') FROM generate_series(1,%d) n`, count), feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, `INSERT INTO contents(entry_id,content_hash,sanitizer_version,source,html,text) SELECT e.id,e.content_hash,1,'feed','<p>body '||e.seq||'</p>','body '||e.seq FROM entries e WHERE e.feed_id=$1`, feedID); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(svc, auth, nil)
+	loginRec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodPost, prefix+"accounts/ClientLogin", strings.NewReader(url.Values{"Email": {"reader"}, "Passwd": {password}}.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(loginRec, loginReq)
+	var token string
+	for _, line := range strings.Split(loginRec.Body.String(), "\n") {
+		if v, ok := strings.CutPrefix(line, "Auth="); ok {
+			token = v
+		}
+	}
+	if token == "" {
+		t.Fatalf("login: %s", loginRec.Body.String())
+	}
+	rows, err := db.Pool().Query(ctx, "SELECT id FROM entries ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	entries := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return contentsTestFixture{db: db, svc: svc, auth: auth, token: token, entries: entries}
+}
+
+func contentsTestForm(ids []int64) url.Values {
+	form := url.Values{}
+	for _, id := range ids {
+		form.Add("i", strconv.FormatInt(id, 10))
+	}
+	return form
+}
+
+// lockedBuffer lets a test read logs written by the server goroutine
+// without a data race under -race.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+func postContents(client *http.Client, baseURL, token string, form url.Values) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, baseURL+prefix+api+"stream/items/contents", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "GoogleLogin auth="+token)
+	return client.Do(req)
+}
+
+// TestContentsStreamsInBatches checks that stream/items/contents answers a
+// large id list with one streamed JSON document: valid end to end, flushed
+// per batch, unknown ids omitted, and a rejected request fails before any
+// byte is written.
+func TestContentsStreamsInBatches(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := newContentsTestFixture(t, template, 450)
+	handler := New(f.svc, f.auth, nil)
+	call := func(form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, prefix+api+"stream/items/contents", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", "GoogleLogin auth="+f.token)
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	form := contentsTestForm(f.entries)
+	for i := 1; i <= 10; i++ { // unknown ids are omitted
+		form.Add("i", strconv.Itoa(900000+i))
+	}
+	rec := call(form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !rec.Flushed {
+		t.Fatal("response was buffered, not streamed per batch")
+	}
+	var body struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Content struct {
+				Content string `json:"content"`
+			} `json:"content"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("streamed body is not valid JSON: %v", err)
+	}
+	if len(body.Items) != 450 {
+		t.Fatalf("items = %d, want 450 (unknown ids omitted)", len(body.Items))
+	}
+	if body.Items[0].Content.Content != "<p>body 1</p>" {
+		t.Fatalf("first item content = %q", body.Items[0].Content.Content)
+	}
+	if !strings.HasPrefix(body.Items[0].ID, itemPrefix) {
+		t.Fatalf("first item id = %q", body.Items[0].ID)
+	}
+	bad := call(url.Values{"i": {"zzz"}})
+	if bad.Code != http.StatusBadRequest || strings.Contains(bad.Body.String(), `"items"`) {
+		t.Fatalf("bad id: status %d body %q, want 400 with no streamed JSON", bad.Code, bad.Body.String())
+	}
+}
+
+// TestContentsEmptyItems keeps the empty result shape when every requested
+// id is unknown or inaccessible.
+func TestContentsEmptyItems(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := newContentsTestFixture(t, template, 3)
+	handler := New(f.svc, f.auth, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, prefix+api+"stream/items/contents", strings.NewReader(contentsTestForm([]int64{999999}).Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "GoogleLogin auth="+f.token)
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("empty body = %q, want an empty items array", rec.Body.String())
+	}
+}
+
+// TestContentsStreamFailures checks both failure positions: before the first
+// byte a store error is an ordinary 500 with no JSON prefix; after the first
+// batch the response must abort so a reader cannot mistake missing entries
+// for gone or empty ones.
+func TestContentsStreamFailures(t *testing.T) {
+	template := storetest.NewTemplate(t)
+
+	t.Run("first_batch_error", func(t *testing.T) {
+		f := newContentsTestFixture(t, template, 450)
+		if _, err := f.db.Pool().Exec(context.Background(), "ALTER TABLE contents RENAME TO contents_unavailable"); err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(httpgzip.JSON(New(f.svc, f.auth, slog.New(slog.NewTextHandler(io.Discard, nil)))))
+		defer server.Close()
+		client := server.Client()
+		client.Timeout = 10 * time.Second
+		resp, err := postContents(client, server.URL, f.token, contentsTestForm(f.entries))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusInternalServerError {
+			t.Fatalf("status %d, want 500: %s", resp.StatusCode, body)
+		}
+		if strings.Contains(string(body), `"items"`) || strings.Contains(string(body), `{"id"`) {
+			t.Fatalf("error response carries a JSON prefix: %q", body)
+		}
+	})
+
+	t.Run("second_batch_error_aborts", func(t *testing.T) {
+		f := newContentsTestFixture(t, template, 450)
+		target := f.entries[250] // the second batch is entries 201..400
+		ctx := context.Background()
+		for _, stmt := range []string{
+			fmt.Sprintf(`CREATE FUNCTION reject_contents(id bigint, body text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN IF id = %d THEN RAISE EXCEPTION 'simulated contents failure'; END IF; RETURN body; END $$`, target),
+			"ALTER TABLE contents RENAME TO contents_backing",
+			"CREATE VIEW contents AS SELECT entry_id, content_hash, sanitizer_version, source, reject_contents(entry_id, html) AS html, text, created_at FROM contents_backing",
+		} {
+			if _, err := f.db.Pool().Exec(ctx, stmt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var logs lockedBuffer
+		logger := slog.New(slog.NewTextHandler(&logs, nil))
+		server := httptest.NewServer(httpgzip.JSON(New(f.svc, f.auth, logger)))
+		defer server.Close()
+		client := server.Client()
+		client.Timeout = 10 * time.Second
+		resp, err := postContents(client, server.URL, f.token, contentsTestForm(f.entries))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr == nil {
+			t.Fatalf("aborted stream read cleanly: %s", body)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d, want 200 before abort: %s", resp.StatusCode, body)
+		}
+		if !strings.Contains(string(body), `"items":[`) {
+			t.Fatalf("first batch was not written before the abort: %q", body)
+		}
+		if strings.Contains(string(body), `],"updated"`) {
+			t.Fatalf("truncated stream was closed as valid JSON: %q", body)
+		}
+		if !strings.Contains(logs.String(), "failed mid-stream") {
+			t.Fatalf("mid-stream failure was not logged: %q", logs.String())
+		}
+	})
 }

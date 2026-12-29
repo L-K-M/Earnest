@@ -388,6 +388,43 @@ func (s *Service) Content(ctx context.Context, a Actor, id int64) (EntryContent,
 	}, nil
 }
 
+// ContentBodies is the batch form of Content: the stored body for every
+// visible, not-deleted id in one query, for surfaces that render many bodies
+// at once. Callers that stream a large id list should page through it in
+// batches rather than load every body at once.
+func (s *Service) ContentBodies(ctx context.Context, a Actor, ids []int64) (map[int64]EntryContent, error) {
+	if err := s.checkActor(ctx, a, ScopeEntriesRead); err != nil {
+		return nil, err
+	}
+	out := map[int64]EntryContent{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	if len(ids) > maxEntryIDs {
+		return nil, fmt.Errorf("more than %d entry ids: %w", maxEntryIDs, ErrInvalid)
+	}
+	rows, err := store.LoadEntryRows(ctx, s.store.Pool(), a.UserID, ids)
+	if err != nil {
+		return nil, domainError(err)
+	}
+	visible := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		if !r.Deleted {
+			visible = append(visible, r.ID)
+		}
+	}
+	content, err := store.LoadContentMap(ctx, s.store.Pool(), visible)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range visible {
+		if c, ok := content[id]; ok {
+			out[id] = EntryContent{EntryID: id, HTML: sanitize.DropUnusableSrcsets(c.HTML), Text: c.Text, SanitizerVersion: c.Version, Source: ContentSource(c.Source)}
+		}
+	}
+	return out, nil
+}
+
 func entryFromRow(r store.EntryRow) Entry {
 	return Entry{
 		ID:             r.ID,
