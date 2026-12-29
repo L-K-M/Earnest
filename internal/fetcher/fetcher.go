@@ -2,6 +2,7 @@
 package fetcher
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -579,6 +580,36 @@ func sameOrigin(a, b string) bool {
 	return ok && left == right
 }
 
+// looksLikeHTMLPage reports whether data is an HTML or XHTML page even when
+// it is served as text/xml or application/xml: skip a BOM, whitespace, a
+// leading XML declaration and a doctype, then look for an <html> root. An
+// XHTML page mis-served as text/xml otherwise looks like a broken feed and
+// its declared <link> feeds are never discovered.
+func looksLikeHTMLPage(data []byte) bool {
+	s := bytes.TrimLeft(data, " \t\r\n")
+	s = bytes.TrimPrefix(s, []byte{0xEF, 0xBB, 0xBF})
+	for {
+		s = bytes.TrimLeft(s, " \t\r\n")
+		lower := bytes.ToLower(s)
+		switch {
+		case bytes.HasPrefix(lower, []byte("<?xml")):
+			i := bytes.Index(lower, []byte("?>"))
+			if i < 0 {
+				return false
+			}
+			s = s[i+2:]
+		case bytes.HasPrefix(lower, []byte("<!doctype")):
+			i := bytes.IndexByte(lower, '>')
+			if i < 0 {
+				return false
+			}
+			s = s[i+1:]
+		default:
+			return bytes.HasPrefix(bytes.ToLower(s), []byte("<html"))
+		}
+	}
+}
+
 // Probe discovers a feed and returns its parsed, sanitised contents.
 func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedCredentials) (string, service.FeedMeta, []service.IngestItem, error) {
 	urls := []string{rawURL}
@@ -622,7 +653,7 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedC
 			return r.FinalURL.String(), *metadata(parsed), items, nil
 		}
 		last = err
-		if strings.Contains(strings.ToLower(r.Response.Header.Get("Content-Type")), "html") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(data))), "<!doctype html") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(data))), "<html") {
+		if strings.Contains(strings.ToLower(r.Response.Header.Get("Content-Type")), "html") || looksLikeHTMLPage(data) {
 			candidates, e := feed.Discover(data, r.FinalURL.String())
 			if e == nil {
 				for _, c := range candidates {
