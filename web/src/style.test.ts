@@ -181,3 +181,13 @@ it('keeps the read label legible on the front page card', () => {
     expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+it('keeps a one-line front-page headline link at least 24px tall', () => {
+  // A headline link is only as tall as its line-height (~20px) unless the
+  // rule gives it a block size; 24px is the WCAG 2.2 target minimum.
+  const rule = frontCSS.match(/\n\.front-headline a\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(rule).toMatch(/display:\s*inline-block/)
+  expect(rule).toMatch(/min-block-size:\s*1\.5rem/)
+  const coarse = frontCSS.match(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.front-headline a\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(coarse).toMatch(/min-block-size:\s*var\(--control\)/)
+})
