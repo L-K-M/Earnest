@@ -7,10 +7,6 @@ import {request} from '../request'
 import {navigate} from '../router'
 vi.mock('../request', () => ({request:vi.fn()}))
 
-// jsdom does not implement the dialog API; stub it for the ConfirmDialog.
-HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
-
 // confirmAction clicks the named button, waits for the dialog, then clicks
 // the dialog button with the given name (default: the confirm action).
 async function confirmAction(trigger: string | RegExp, dialogButton?: string | RegExp) {

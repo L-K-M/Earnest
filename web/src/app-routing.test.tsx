@@ -30,8 +30,6 @@ vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,onOpen,settings,hints =
 
 let queryClient: QueryClient
 beforeEach(async () => {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
   localStorage.setItem('earnest.csrf','token')
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/me') return {user_id:1,principal_id:1}

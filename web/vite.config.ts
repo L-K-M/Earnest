@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import {readdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {brotliCompressSync, constants, gzipSync} from 'node:zlib'
@@ -25,4 +26,4 @@ function precompress(): Plugin {
   }
 }
 
-export default defineConfig({plugins: [react(), precompress()], server: {proxy: {'/v1': 'http://localhost:8080', '/web': 'http://localhost:8080'}}, build: {rollupOptions: {input: {app:'index.html', offline:'src/offline/worker.ts'}, output: {entryFileNames: chunk => chunk.name === 'offline' ? 'offline-worker.js' : 'assets/[name]-[hash].js'}}}})
+export default defineConfig({plugins: [react(), precompress()], server: {proxy: {'/v1': 'http://localhost:8080', '/web': 'http://localhost:8080'}}, build: {rollupOptions: {input: {app:'index.html', offline:'src/offline/worker.ts'}, output: {entryFileNames: chunk => chunk.name === 'offline' ? 'offline-worker.js' : 'assets/[name]-[hash].js'}}}, test: {setupFiles: ['./src/test-setup.ts']}})

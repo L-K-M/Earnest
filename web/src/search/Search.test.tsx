@@ -6,10 +6,6 @@ import {request} from '../request'
 import {MoreLikeThis,Search} from './Search'
 vi.mock('../request',() => ({request:vi.fn()}))
 
-// jsdom does not implement the dialog API; stub it for the ConfirmDialog.
-HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
-
 afterEach(() => {cleanup();vi.resetAllMocks()})
 const article = {kind:'entry',entry_id:4,title:'Funding news',snippet:'Publisher text'}
 const note = {kind:'agent_note',entry_id:4,annotation_id:9,title:'Funding news',agent_name:'Morning Agent',snippet:'<img src=x onerror=alert(1)> https://evil.example'}

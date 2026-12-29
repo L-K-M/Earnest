@@ -11,10 +11,6 @@ vi.mock('../request', async importOriginal => {
   return {...actual, request: vi.fn()}
 })
 
-// jsdom does not implement the dialog API; stub it for the ConfirmDialog.
-HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
-
 // confirmDialog clicks the dialog's confirm button. Call it after clicking
 // the trigger that opens the dialog.
 async function confirmDialog(button: string | RegExp = /^(Remove|Discard)$/) {

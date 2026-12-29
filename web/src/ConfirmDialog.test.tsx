@@ -6,9 +6,6 @@ import {ConfirmDialog, type ConfirmOptions} from './ConfirmDialog'
 afterEach(() => {cleanup()})
 
 function mount(options: ConfirmOptions, onClose = vi.fn()) {
-  // jsdom does not implement showModal; stub it like the app tests do.
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
   return {...render(<ConfirmDialog options={options} onClose={onClose} />), onClose}
 }
 

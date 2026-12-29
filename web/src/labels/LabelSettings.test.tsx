@@ -15,8 +15,6 @@ const fixture: Label[] = [
 ]
 
 function mount(labels: Label[] = fixture) {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
   vi.mocked(request).mockImplementation(async (path, options) => {
     if (path === '/v1/labels' && !options?.method) return labels
