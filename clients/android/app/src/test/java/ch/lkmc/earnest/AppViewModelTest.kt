@@ -1304,6 +1304,37 @@ class AppViewModelTest {
         assertTrue("a reordered passive seen overrode the explicit mark unread in $overridden", overridden.isEmpty())
         Unit
     }
+
+    @Test fun queueingAnActionReadsNoSessionOnTheCallingThread() = runBlocking(Dispatchers.IO) {
+        // The real store decrypts the token with the Keystore on every read,
+        // and actions are queued from the main thread.
+        val stored = Sessions(AuthenticatedSession(identity, "token"))
+        val readers = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+        val sessions = object : SessionStore by stored {
+            override fun current(): AuthenticatedSession? {
+                readers += Thread.currentThread()
+                return stored.current()
+            }
+        }
+        val cache = SessionCache(app, identity)
+        cache.withEngine { engine ->
+            engine.beginBootstrap(Revision("g1", 0))
+            engine.mergeEntry(CachedEntry(id = 2, seq = 2, title = "Two"))
+        }
+        val model = AppViewModel(app, sessions) { api() }
+        withTimeout(15000) { model.state.first { !it.loading && it.accountKey != null } }
+
+        val saved = java.util.concurrent.atomic.AtomicInteger()
+        val caller = Thread.currentThread()
+        readers.clear()
+        model.markSeen(2) { saved.incrementAndGet() }
+        assertFalse("queueing read the session store on the calling thread", caller in readers)
+
+        withTimeout(15000) { while (saved.get() == 0) delay(10) }
+        assertTrue("the session was not checked before writing", readers.isNotEmpty())
+        assertEquals(JsonPrimitive(SyncEngine.VALUE_SEEN), cache.withEngine { it.state(1, 2).seen.value })
+        Unit
+    }
 }
 
 /**
