@@ -326,6 +326,9 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
+      // A held key repeats keydown. Only movement may repeat, so one press
+      // cannot toggle an action several times before the state settles.
+      if (event.repeat && event.key !== 'j' && event.key !== 'k') return
       // An empty list has no end to start from; j and k are no-ops too.
       if (entries.length === 0) return
       const index = entries.findIndex(entry => entry.id === selected?.id)

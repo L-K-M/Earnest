@@ -227,3 +227,17 @@ it('keeps the mobile top bar free of an empty heading on a river list',async () 
     vi.unstubAllGlobals()
   }
 })
+
+it('ignores key repeat for the open article shortcuts',async () => {
+  history.replaceState(null,'','/front/articles/7')
+  render(app)
+  await screen.findByText('Notification article')
+  sync.act.mockClear()
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'c',repeat:true})
+  expect(sync.act).not.toHaveBeenCalled()
+  expect(location.pathname).toBe('/front/articles/7')
+  fireEvent.keyDown(document.body,{key:'u'})
+  await waitFor(() => expect(sync.act).toHaveBeenCalledWith(expect.objectContaining({id:7}),'seen','unseen','explicit'))
+})

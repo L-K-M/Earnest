@@ -309,6 +309,19 @@ describe('river interactions', () => {
     expect(onSelect).toHaveBeenCalledWith(entries[1])
     expect(screen.getByText('Article 1')).toBeTruthy()
   })
+  it('ignores key repeat for discrete actions but lets movement keys repeat', async () => {
+    const {act,onOpen,onSelect}=mount()
+    await screen.findByText('Article 1')
+    // A held key repeats keydown; none of these may fire more than once.
+    for (const key of ['e','s','f','m','u','o','Enter']) fireEvent.keyDown(document.body,{key,repeat:true})
+    expect(act).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body,{key:'e'})
+    await waitFor(()=>expect(act).toHaveBeenCalledWith(entries[0],'shelf','done'))
+    expect(act).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(document.body,{key:'j',repeat:true})
+    expect(onSelect).toHaveBeenCalledWith(entries[1])
+  })
   it('does not open a blank tab for an article without a publisher URL', async () => {
     mount(true,'disabled',entries[0])
     const open = vi.spyOn(window,'open').mockReturnValue(null)
