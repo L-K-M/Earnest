@@ -321,51 +321,89 @@ func (h *handler) contents(w http.ResponseWriter, r *http.Request, a service.Act
 			members[id] = names
 		}
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	flusher, _ := w.(http.Flusher)
-	fmt.Fprintf(w, `{"id":%q,"items":[`, statePrefix+"reading-list")
-	wrote := false
-	// Only a database-level failure can happen after the first flush; it
-	// closes the array as valid JSON and is logged, never hidden.
-batch:
-	for start := 0; start < len(visible); start += contentsBatch {
-		end := start + contentsBatch
-		if end > len(visible) {
-			end = len(visible)
-		}
-		batch := make([]int64, 0, end-start)
-		for _, e := range visible[start:end] {
+	if len(visible) == 0 {
+		writeJSON(w, map[string]any{"id": statePrefix + "reading-list", "items": []any{}, "updated": time.Now().Unix()})
+		return nil
+	}
+	loadItems := func(entries []service.Entry) ([][]byte, error) {
+		batch := make([]int64, 0, len(entries))
+		for _, e := range entries {
 			batch = append(batch, e.ID)
 		}
 		bodies, err := h.svc.ContentBodies(r.Context(), a, batch)
 		if err != nil {
-			if !wrote {
-				return err
-			}
-			h.logger.Error("google reader contents batch failed mid-stream", "error", err)
-			break batch
+			return nil, err
 		}
-		for _, e := range visible[start:end] {
+		items := make([][]byte, 0, len(entries))
+		for _, e := range entries {
 			item, err := json.Marshal(contentItem(e, subMap, folderMap, members, bodies))
 			if err != nil {
-				if !wrote {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		return items, nil
+	}
+	// Load and encode the first batch before the status line and opening
+	// bytes, so a failure here still gets an ordinary error response rather
+	// than an error written into an answer that has already begun.
+	firstEnd := contentsBatch
+	if firstEnd > len(visible) {
+		firstEnd = len(visible)
+	}
+	firstItems, err := loadItems(visible[:firstEnd])
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	flusher, _ := w.(http.Flusher)
+	// Once the first byte is written, a failure must leave the response
+	// visibly truncated. Closing the JSON array would make a missing suffix
+	// look like gone or empty entries; aborting the connection makes the
+	// client see a failed read instead.
+	abort := func(err error) {
+		h.logger.Error("google reader contents failed mid-stream", "error", err)
+		panic(http.ErrAbortHandler)
+	}
+	if _, err := fmt.Fprintf(w, `{"id":%q,"items":[`, statePrefix+"reading-list"); err != nil {
+		abort(err)
+	}
+	first := true
+	writeItems := func(items [][]byte) error {
+		for _, item := range items {
+			if !first {
+				if _, err := w.Write([]byte{','}); err != nil {
 					return err
 				}
-				h.logger.Error("google reader contents item failed mid-stream", "error", err)
-				break batch
-			}
-			if wrote {
-				fmt.Fprint(w, ",")
 			}
 			if _, err := w.Write(item); err != nil {
 				return err
 			}
-			wrote = true
+			first = false
 		}
 		if flusher != nil {
 			flusher.Flush()
 		}
+		return nil
 	}
-	fmt.Fprintf(w, `],"updated":%d}`, time.Now().Unix())
+	if err := writeItems(firstItems); err != nil {
+		abort(err)
+	}
+	for start := firstEnd; start < len(visible); start += contentsBatch {
+		end := start + contentsBatch
+		if end > len(visible) {
+			end = len(visible)
+		}
+		items, err := loadItems(visible[start:end])
+		if err != nil {
+			abort(err)
+		}
+		if err := writeItems(items); err != nil {
+			abort(err)
+		}
+	}
+	if _, err := fmt.Fprintf(w, `],"updated":%d}`, time.Now().Unix()); err != nil {
+		abort(err)
+	}
 	return nil
 }
