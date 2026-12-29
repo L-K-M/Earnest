@@ -149,3 +149,37 @@ func storedPublication(t *testing.T, f *coreFixture, item IngestItem) *time.Time
 	}
 	return at
 }
+
+// A feed that stops sending <pubDate>/<published> on a later edit must not
+// null the stored publication date: the article keeps its publication time
+// instead of falling back to first_seen_at (which is when Earnest first saw
+// it, not when it was published).
+func TestIngestKeepsStoredPublicationDateWhenFeedDropsIt(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	ctx := context.Background()
+	published := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+
+	f := newCoreFixture(t, template)
+	item := coreItem("dated-then-undated")
+	item.PublishedAt = &published
+	if _, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{item}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedPublication(t, f, item); got == nil || !got.Equal(published) {
+		t.Fatalf("first ingest published_at = %v, want %v", got, published)
+	}
+
+	// The publisher edits the article and the feed now omits the date.
+	edited := coreItem("dated-then-undated")
+	edited.PublishedAt = nil
+	edited.ContentHash = coreHash("edited body")
+	edited.ContentHTML = "<p>edited</p>"
+	edited.ContentText = "edited"
+	summary, err := f.s.RecordFetch(ctx, FetchOutcome{FeedID: f.feed, Status: FetchOK, Items: []IngestItem{edited}})
+	if err != nil || summary.Updated != 1 {
+		t.Fatalf("edit: summary=%+v err=%v, want 1 update", summary, err)
+	}
+	if got := storedPublication(t, f, item); got == nil || !got.Equal(published) {
+		t.Fatalf("after the feed dropped the date, published_at = %v, want the stored %v", got, published)
+	}
+}
