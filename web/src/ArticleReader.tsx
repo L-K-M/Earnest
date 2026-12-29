@@ -160,7 +160,10 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
       </header>
       <Summary entryID={entry.id}/>
       {error && <p role="alert" className="banner problem inline">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
-      {content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
+      {/* While offline the query is disabled and keeps its error; its Try
+          again could not work, and the offline notice already says the
+          state, so the banner stays hidden until the connection returns. */}
+      {online && content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
       {online && content.isPending && <div className="article-loading" aria-busy="true"><p role="status" className="sr-only">Opening article…</p><div className="skeleton line" /><div className="skeleton line" /><div className="skeleton line short" /></div>}
       <div className="article-body">{(!online && !content.data) || content.isError ? <OfflineArticle entryID={entry.id}/> : content.data && renderBody(readerURL(content.data.url, typography, dark))}</div>
       {onOpen && online && <MoreLikeThis key={entry.id} entryID={entry.id} onOpen={onOpen}/>}
