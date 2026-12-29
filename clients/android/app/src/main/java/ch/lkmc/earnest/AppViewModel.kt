@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import ch.lkmc.earnest.core.Activity
 import ch.lkmc.earnest.core.Annotation
 import ch.lkmc.earnest.core.ApiException
+import ch.lkmc.earnest.core.Content
 import ch.lkmc.earnest.core.EarnestApi
 import ch.lkmc.earnest.core.FrontPage
 import ch.lkmc.earnest.core.FrontPagePeriod
@@ -2155,7 +2156,14 @@ class AppViewModel internal constructor(
 
     /**
      * Fetches the signed content URL and caches the readable content. Returns
-     * null when the server cannot be reached and nothing is cached.
+     * null when the server cannot be reached and nothing is cached, and signs
+     * the account out on a 401 instead of serving cached articles under a
+     * revoked token.
+     *
+     * The signed URL is requested first so display never waits for the raw
+     * content round trip; the content still warms the offline copy
+     * asynchronously. When no URL is issued, the content is fetched inline and
+     * serves as the fallback, as before.
      *
      * [agentSelected] marks an entry an agent surfaced (a notification, a deep
      * link or an agent-change notice). Its images wait for a click so that
@@ -2166,27 +2174,71 @@ class AppViewModel internal constructor(
         val (cache, session) = activeAccount("the entry was not loaded") ?: return@withContext null
         val api = apiFactory(session)
         val cached = cache.db.content().get(entryId)
-        val content = runCatching { api.content(entryId) }.getOrNull()
-        content?.let {
-            cache.db.content().save(
-                ContentEntity(
-                    entryId = entryId,
-                    html = it.html,
-                    text = it.text,
-                    sanitizerVersion = it.sanitizerVersion,
-                    source = it.source,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
+        val url = try {
+            api.contentUrl(entryId, mode = if (agentSelected) "click" else null)
+        } catch (error: ApiException) {
+            if (error.isUnauthorized) {
+                if (currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                return@withContext null
+            }
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
         }
-        val url = runCatching { api.contentUrl(entryId, mode = if (agentSelected) "click" else null) }.getOrNull()
-        val fallback = content?.html ?: cached?.html
         if (!currentOrExpired(session, cache)) return@withContext null
-        when {
-            url != null -> ContentUrlResult(url.url, url.expiresAt, fallback)
-            fallback != null -> ContentUrlResult(null, null, fallback)
-            else -> null
+        if (url != null) {
+            warmContentCache(cache, session, api, entryId)
+            return@withContext ContentUrlResult(url.url, url.expiresAt, cached?.html)
         }
+        val content = try {
+            api.content(entryId)
+        } catch (error: ApiException) {
+            if (error.isUnauthorized) {
+                if (currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                return@withContext null
+            }
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        if (content != null && isCurrent(session, cache)) saveContent(cache, entryId, content)
+        if (!currentOrExpired(session, cache)) return@withContext null
+        val fallback = content?.html ?: cached?.html
+        if (fallback != null) ContentUrlResult(null, null, fallback) else null
+    }
+
+    /** Warms the offline copy without gating display on the round trip. */
+    private fun warmContentCache(cache: SessionCache, session: AuthenticatedSession, api: EarnestApi, entryId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val content = try {
+                api.content(entryId)
+            } catch (error: ApiException) {
+                if (error.isUnauthorized && currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                null
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            } ?: return@launch
+            if (isCurrent(session, cache)) saveContent(cache, entryId, content)
+        }
+    }
+
+    private suspend fun saveContent(cache: SessionCache, entryId: Long, content: Content) {
+        cache.db.content().save(
+            ContentEntity(
+                entryId = entryId,
+                html = content.html,
+                text = content.text,
+                sanitizerVersion = content.sanitizerVersion,
+                source = content.source,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     fun activity(since: String) = kotlinx.coroutines.flow.flow {

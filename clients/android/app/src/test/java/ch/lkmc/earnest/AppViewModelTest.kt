@@ -673,6 +673,8 @@ class AppViewModelTest {
 
         offline = false
         assertEquals("https://content.test/account-a", model.openEntry(2)?.url)
+        // The offline copy warms asynchronously behind the signed URL now.
+        withTimeout(15000) { while (cacheA.db.content().get(2) == null) delay(10) }
         offline = true
         val cached = model.openEntry(2)
         assertEquals("<p>account-a</p>", cached?.cachedHtml)
@@ -1211,6 +1213,70 @@ class AppViewModelTest {
         assertEquals(FrontPagePeriod.WEEKLY, model.state.value.frontPage.period)
         assertEquals("rev-week", SessionCache(app, identity).cachedFrontPage(FrontPagePeriod.WEEKLY)?.revision)
         assertTrue(SessionCache(app, identity).withEngine { it.snapshot().outbox }.isEmpty())
+        Unit
+    }
+
+    @Test fun aRevokedTokenSignsOutInsteadOfServingCachedContent() = runBlocking(Dispatchers.IO) {
+        val sessions = Sessions(AuthenticatedSession(identity, "token"))
+        SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        SessionCache(app, identity).db.content().save(
+            ch.lkmc.earnest.db.ContentEntity(2, "<p>Stale cached html</p>", "Stale", 1, "feed", System.currentTimeMillis()),
+        )
+        val model = AppViewModel(app, sessions) {
+            EarnestApi(identity.server, "token", OkHttpClient.Builder().addInterceptor { chain ->
+                val path = chain.request().url.encodedPath
+                calls += path
+                val body = when (path) {
+                    "/v1/changes" -> """{"changes":[],"next":{"generation":"g1","rev":0},"next_cursor":"g1:0"}"""
+                    "/v1/settings" -> """{"today_decay_days":2,"rev":0}"""
+                    else -> "[]"
+                }
+                val status = if (path.startsWith("/v1/entries/2/content")) 401 else 200
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("test")
+                    .body(body.toResponseBody()).build()
+            }.build())
+        }
+        withTimeout(15000) { model.state.first { !it.loading && it.accountKey != null } }
+
+        val result = model.openEntry(2)
+
+        assertNull("a revoked token must not serve the cached copy", result)
+        assertNull("the revoked token is cleared", sessions.value)
+        assertFalse("the UI signs out", model.loggedIn.value)
+    }
+
+    @Test fun theSignedUrlIsDisplayedBeforeTheContentRoundTripFinishes() = runBlocking(Dispatchers.IO) {
+        val contentGate = java.util.concurrent.CountDownLatch(1)
+        val sessions = Sessions(AuthenticatedSession(identity, "token"))
+        SessionCache(app, identity).withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        val model = AppViewModel(app, sessions) {
+            EarnestApi(identity.server, "token", OkHttpClient.Builder().addInterceptor { chain ->
+                val path = chain.request().url.encodedPath
+                calls += path
+                if (path == "/v1/entries/2/content") contentGate.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                val body = when (path) {
+                    "/v1/entries/2/content" -> """{"entry_id":2,"html":"<p>Fresh html</p>","text":"Fresh","sanitizer_version":1,"source":"feed"}"""
+                    "/v1/entries/2/content-url" -> """{"url":"https://content.test/signed","expires_at":"2026-11-03T01:00:00Z"}"""
+                    "/v1/changes" -> """{"changes":[],"next":{"generation":"g1","rev":0},"next_cursor":"g1:0"}"""
+                    "/v1/settings" -> """{"today_decay_days":2,"rev":0}"""
+                    else -> "[]"
+                }
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("test")
+                    .body(body.toResponseBody()).build()
+            }.build())
+        }
+        withTimeout(15000) { model.state.first { !it.loading && it.accountKey != null } }
+
+        try {
+            val result = withTimeout(5000) { model.openEntry(2) }
+            assertEquals("https://content.test/signed", result?.url)
+        } finally {
+            contentGate.countDown()
+        }
+        // The offline copy is still warmed, just never ahead of display.
+        withTimeout(15000) {
+            while (SessionCache(app, identity).db.content().get(2)?.html != "<p>Fresh html</p>") delay(10)
+        }
         Unit
     }
 }
