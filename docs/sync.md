@@ -40,7 +40,8 @@ For each target principal and entry, absence means `seen=unseen`, `shelf=none`,
 shelf accepts `none`, `later` or `done`; kept is a JSON boolean. Unread means
 unseen and not Done. Kept never changes shelf (17).
 
-Each accepted register stores its change revision, normalized `occurred_at`,
+Each accepted register stores its change revision, normalized `occurred_at`
+(never later than receipt, in whole microseconds, the database's precision),
 authenticated actor and server-derived source. Target principal and actor may
 differ: an authorized agent can change your state, but provenance remains that
 agent's. Progress in its own state stays separate (30). Scope checks belong to
