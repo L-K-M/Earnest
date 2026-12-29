@@ -32,6 +32,7 @@ class VectorGateTest {
         "31-queued-range-client.json", "32-coalesced-done-clear.json", "33-restore-release-safety.json",
         "34-integer-identity.json", "35-batch-causal-shelf.json", "36-ack-out-of-order-merge.json",
         "37-ack-stale-generation.json", "38-independent-register-merge.json", "39-range-ack-gone.json",
+        "40-two-devices-week-offline.json",
     )
 
     @Test
