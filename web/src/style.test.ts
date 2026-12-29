@@ -92,6 +92,29 @@ it('clips shortcut hints that do not fit whole and hides them on touch', () => {
   expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.tool-hint\b[^{]*\{\s*display: none/)
 })
 
+it('keeps remaining small controls at least 24px tall', () => {
+  // These links, disclosures and wrapped checkbox labels were 16-23px tall,
+  // under the 24px WCAG 2.2 target minimum; touch screens use the app's
+  // 44px control height.
+  const coverage = ruleBody('\n.front-coverage-list a {')
+  expect(coverage).toContain('display: inline-flex')
+  expect(coverage).toMatch(/min-block-size:\s*1\.5rem/)
+  const title = ruleBody('\n.feed-title {')
+  expect(title).toContain('display: inline-flex')
+  expect(title).toMatch(/min-block-size:\s*1\.5rem/)
+  const site = ruleBody('\n.feed-site a {')
+  expect(site).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(site).toMatch(/min-inline-size:\s*1\.5rem/)
+  expect(ruleBody('\n.feed-edit > summary {')).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(ruleBody('\n.empty-state p > a:only-child {')).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(ruleBody('\nlabel:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {')).toMatch(/min-block-size:\s*1\.5rem/)
+  const coarse = css.slice(css.lastIndexOf('@media (pointer: coarse) {'))
+  const block = coarse.slice(0, coarse.indexOf('\n}\n'))
+  for (const selector of ['.front-coverage-list a', '.feed-title', '.feed-edit > summary', '.feed-site a', '.empty-state p > a:only-child']) expect(block).toContain(selector)
+  expect(block).toMatch(/label:has\(> input\[type=checkbox\]\)[^}]*min-block-size:\s*var\(--control\)/)
+  expect(block).toMatch(/\.feed-site a\s*\{[^}]*min-inline-size:\s*var\(--control\)/)
+})
+
 it('defines the icon tones and the sign-in glow in every theme block', () => {
   const guard = css.indexOf('@supports (color: light-dark(#000, #fff))')
   const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
