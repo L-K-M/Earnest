@@ -58,6 +58,32 @@ func TestTriageAndRevert(t *testing.T) {
 			t.Fatal("replay undo", err)
 		}
 	})
+	t.Run("revert_is_idempotent_per_handle", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		ctx := context.Background()
+		id := f.ingest(t, "article")
+		a := surfaceAgent(t, f, "Morning", 3)
+		gen, err := f.db.Generation(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := f.s.Triage(ctx, a, TriageRequest{OpID: "triage", Generation: gen, EntryIDs: []int64{id}, Action: TriageDone})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo-1"); err != nil {
+			t.Fatal(err)
+		}
+		// A retry after a lost response arrives with a fresh operation id (the
+		// CLI mints one per invocation): it must replay the revert, not fail.
+		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo-2"); err != nil {
+			t.Fatalf("fresh-op-id retry of a completed revert: %v", err)
+		}
+		state, err := store.LoadState(ctx, f.db.Pool(), f.a.PrincipalID, id)
+		if err != nil || state.Shelf.Value != syncmodel.None {
+			t.Fatal(state, err)
+		}
+	})
 	t.Run("human_edit_blocks_revert", func(t *testing.T) {
 		f := newCoreFixture(t, template)
 		ctx := context.Background()
