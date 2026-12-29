@@ -3,6 +3,7 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import {request} from '../request'
+import type {Subscription} from '../reader'
 import {MoreLikeThis,Search} from './Search'
 vi.mock('../request',() => ({request:vi.fn()}))
 afterEach(() => {cleanup();vi.resetAllMocks()})
@@ -287,4 +288,19 @@ it('marks the query terms in a snippet without interpreting its HTML',async () =
   expect(snippet.textContent).toBe('Funding <img src="cover.png" alt="Cover"> news')
   expect(snippet.querySelectorAll('img')).toHaveLength(0)
   expect([...snippet.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['Funding'])
+})
+
+it('shows the source feed on each result',async () => {
+  vi.mocked(request).mockImplementation(async path => {
+    if (path === '/v1/pipeline') return {embed:'disabled',classify:'disabled',semantic:'disabled',watch:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[{kind:'entry',entry_id:4,subscription_id:7,title:'Funding news',snippet:'Publisher text'}]}
+    return {matches:[]}
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+    <Search onOpen={vi.fn()} subscriptions={[{id:7,title:'Harbour Notes',url:'https://example.test/feed',deleted:false} as Subscription]}/>
+  </QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Search your feeds'),{target:{value:'funding'}})
+  fireEvent.click(screen.getByRole('button',{name:'Search'}))
+  const articles = await screen.findByRole('region',{name:'Article matches'})
+  expect(within(articles).getByText('Harbour Notes')).toBeTruthy()
 })
