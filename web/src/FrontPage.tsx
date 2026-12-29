@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import type {Entry, ReaderActions} from './reader'
+import {shortcutsAllowed, type Entry, type ReaderActions} from './reader'
 import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
@@ -115,7 +115,7 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   </article>
 }
 
-export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart, font}: {
+export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart, font, shortcuts, reading}: {
   period: FrontPeriod
   userID: number
   actions: ReaderActions
@@ -125,6 +125,8 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   since: string
   sessionStart: string
   font: ReadingSettings['font']
+  shortcuts: boolean
+  reading: boolean
 }) {
   const online = useOnline()
   const [stored] = useState<StoredFrontPage | undefined>(() => loadFrontPage(userID, period))
@@ -209,6 +211,62 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       return next
     })
   }
+
+  // j and k move through the front page's stories like they do through a
+  // river list, and o opens the selection; while an article is open, moving
+  // opens the next story in place. Focus follows the selection so Enter
+  // keeps working on the focused headline link. Refs keep the window
+  // listener from re-binding on every render.
+  const entryById = useMemo(() => {
+    const map = new Map<number, Entry>()
+    for (const section of sections) for (const story of section.stories) {
+      map.set(story.entry.id, story.entry)
+      for (const item of story.coverage ?? []) map.set(item.entry.id, item.entry)
+    }
+    return map
+  }, [sections])
+  const selectedRef = useRef(selected)
+  useEffect(() => { selectedRef.current = selected }, [selected])
+  const onSelectRef = useRef(onSelect)
+  useEffect(() => { onSelectRef.current = onSelect }, [onSelect])
+  const onOpenRef = useRef(onOpen)
+  useEffect(() => { onOpenRef.current = onOpen }, [onOpen])
+  const readingRef = useRef(reading)
+  useEffect(() => { readingRef.current = reading }, [reading])
+  useEffect(() => {
+    if (!shortcuts) return
+    function keyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      if (!shortcutsAllowed(event.target, true)) return
+      // A held key repeats keydown; movement keeps repeating, opening does not.
+      if (event.repeat && event.key !== 'j' && event.key !== 'k') return
+      if (event.key !== 'j' && event.key !== 'k' && event.key !== 'o') return
+      const root = document.querySelector<HTMLElement>('.front')
+      const articles = root ? [...root.querySelectorAll<HTMLElement>('.front-story')] : []
+      if (!articles.length) return
+      if (event.key === 'o') {
+        const entry = selectedRef.current ? entryById.get(selectedRef.current.id) : undefined
+        if (!entry) return
+        event.preventDefault()
+        onOpenRef.current(entry)
+        return
+      }
+      const selectedID = selectedRef.current?.id
+      const current = selectedID === undefined ? -1 : articles.findIndex(article => article.dataset.entry === String(selectedID))
+      const next = event.key === 'j' ? Math.min(articles.length - 1, current + 1) : current < 0 ? articles.length - 1 : Math.max(0, current - 1)
+      const article = articles[next]
+      const entry = entryById.get(Number(article.dataset.entry))
+      if (!entry) return
+      event.preventDefault()
+      onSelectRef.current(entry)
+      article.querySelector<HTMLElement>('.front-headline a')?.focus({preventScroll: true})
+      article.scrollIntoView?.({block: 'nearest'})
+      // App chooses push or replace from the route, as it does for the river.
+      if (readingRef.current && current !== next) onOpenRef.current(entry)
+    }
+    window.addEventListener('keydown', keyboard)
+    return () => window.removeEventListener('keydown', keyboard)
+  }, [shortcuts, entryById])
 
   // Focus the masthead when the page first appears without an article open.
   useEffect(() => {

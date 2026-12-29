@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {useState} from 'react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
@@ -63,7 +64,7 @@ function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: Reade
   const onOpen = vi.fn()
   const onSelect = vi.fn()
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  const element = () => <QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" /></QueryClientProvider>
+  const element = () => <QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={true} reading={false} /></QueryClientProvider>
   const view = render(element())
   // The 30-second poll re-renders the page; rerender stands in for it. A
   // fresh element each time: React bails out on an identical reference.
@@ -229,7 +230,7 @@ describe('front page rendering', () => {
 
   it('renders text only when the picture is absent or fails', async () => {
     current = page('rev-1', [story('entry:9', 'No picture', {image_url: undefined})])
-    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" font="serif" /></QueryClientProvider>)
+    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" font="serif" shortcuts={true} reading={false} /></QueryClientProvider>)
     await screen.findByText('No picture')
     expect(container.querySelector('img.front-image')).toBeNull()
     cleanup()
@@ -413,5 +414,62 @@ describe('newStoryCount', () => {
     expect(newStoryCount(displayed, page('rev-2', [story('entry:3', 'C'), story('entry:1', 'A')]))).toBe(1)
     expect(newStoryCount(displayed, page('rev-2', []))).toBe(0)
     expect(newStoryCount(page('rev-1', []), page('rev-2', [story('entry:4', 'D')]))).toBe(1)
+  })
+})
+
+describe('keyboard movement', () => {
+  function mountKeyboard(shortcuts = true, reading = false) {
+    const onOpen = vi.fn()
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    function Harness() {
+      const [selected, setSelected] = useState<Entry | null>(null)
+      return <FrontPage period="daily" userID={1} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false}} selected={selected} onSelect={setSelected} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={shortcuts} reading={reading} />
+    }
+    const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    return {onOpen, container: view.container}
+  }
+  function headlineLinks(container: HTMLElement) {
+    return [...container.querySelectorAll<HTMLElement>('.front-story')].map(article => article.querySelector<HTMLElement>('.front-headline a')!)
+  }
+  it('moves through stories with j and k, focusing each headline link', async () => {
+    const {container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    const links = headlineLinks(container)
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(links[0])
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(links[1])
+    fireEvent.keyDown(document.body, {key: 'k'})
+    expect(document.activeElement).toBe(links[0])
+  })
+  it('opens the selected story with o', async () => {
+    const {onOpen, container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(document.body, {key: 'o'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 2}))
+    expect(headlineLinks(container).length).toBeGreaterThan(1)
+  })
+  it('opens the next story in place while one is being read', async () => {
+    const {onOpen} = mountKeyboard(true, true)
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+  it('ignores a held key for opening but keeps it for movement', async () => {
+    const {onOpen, container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'o', repeat: true})
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'j', repeat: true})
+    expect(document.activeElement).toBe(headlineLinks(container)[0])
+  })
+  it('does not move when single-key shortcuts are off', async () => {
+    mountKeyboard(false)
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(document.body)
   })
 })
