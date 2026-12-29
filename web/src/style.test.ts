@@ -92,6 +92,15 @@ it('clips shortcut hints that do not fit whole and hides them on touch', () => {
   expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.tool-hint\b[^{]*\{\s*display: none/)
 })
 
+it('hides the reader toolbar scrollbar in Chromium and WebKit', () => {
+  // scrollbar-width alone hides it in Firefox and recent Chromium; older
+  // Chromium and Safari need the WebKit pseudo-element so the track never
+  // covers the toolbar on a narrow pane.
+  const toolbar = ruleBody('\n.reader-toolbar {')
+  expect(toolbar).toContain('scrollbar-width: none')
+  expect(css).toMatch(/\.reader-toolbar::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+})
+
 it('defines the icon tones and the sign-in glow in every theme block', () => {
   const guard = css.indexOf('@supports (color: light-dark(#000, #fff))')
   const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
