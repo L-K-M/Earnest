@@ -3,6 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import type {components} from '../api.generated'
 import {request} from '../request'
 import {useBlocker} from '../router'
+import {ConfirmDialog, type ConfirmOptions} from '../ConfirmDialog'
 
 type Schema = components['schemas']
 const scopes = [
@@ -82,6 +83,7 @@ export function Tokens() {
   const [pending, setPending] = useState(false)
   const [draftDirty, setDraftDirty] = useState(false)
   const [deviceDirty, setDeviceDirty] = useState(false)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   // A code prefilled by the URL is not an edit. The one-time secret stays
   // guarded until Secret is dismissed, and an in-flight request keeps its
   // result from being lost to an unmount.
@@ -113,7 +115,12 @@ export function Tokens() {
         <div className="button-row">
           {token.revoked_at
             ? <span className="chip">Revoked</span>
-            : <button disabled={pending} aria-label={`Revoke ${token.name}`} onClick={() => {if (window.confirm(`Revoke ${token.name}?`)) void run(async () => {await request(`/v1/tokens/${token.id}`, {method:'DELETE'}); await client.invalidateQueries({queryKey:['tokens']})})}}>Revoke</button>}
+            : <button disabled={pending} aria-label={`Revoke ${token.name}`} onClick={() => setConfirm({
+              title: 'Revoke token',
+              message: <p>Revoke {token.name}?</p>,
+              confirmLabel: 'Revoke',
+              onConfirm: () => run(async () => {await request(`/v1/tokens/${token.id}`, {method:'DELETE'}); await client.invalidateQueries({queryKey:['tokens']})}),
+            })}>Revoke</button>}
         </div>
       </li>)}
       {list.isSuccess && !list.data?.length && <li className="empty-state">No agent tokens yet.</li>}
@@ -140,6 +147,7 @@ export function Tokens() {
       <button disabled={pending}>Approve device</button>
       {approved && <p role="status">Device approved.</p>}
     </form>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 
@@ -151,6 +159,7 @@ export function Webhooks() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [draftDirty, setDraftDirty] = useState(false)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   useBlocker(draftDirty || pending || Boolean(secret), secret ? 'Leave this screen? This webhook secret will not be shown again.' : 'Leave without saving this webhook?')
   async function run(action:()=>Promise<void>) {setPending(true);setError('');try {await action(); await client.invalidateQueries({queryKey:['webhooks']})} catch(e) {setError(message(e))} finally {setPending(false)}}
   return <section>
@@ -163,7 +172,12 @@ export function Webhooks() {
         <p className="settings-row-detail muted">{hook.events?.join(', ')} · {hook.active ? 'Enabled' : 'Disabled'} · Consecutive failures: {hook.consecutive_failures}</p>
         <div className="button-row">
           <button disabled={pending} aria-label={`${hook.active ? 'Disable' : 'Enable'} ${hook.url}`} onClick={() => {void run(async () => {await request(`/v1/webhooks/${hook.id}`, json({active:!hook.active, op_id:op()}, 'PATCH'))})}}>{hook.active ? 'Disable' : 'Enable'}</button>
-          <button disabled={pending} aria-label={`Delete ${hook.url}`} onClick={() => {if (window.confirm(`Delete webhook ${hook.url}?`)) void run(async () => {await request(`/v1/webhooks/${hook.id}?op_id=${encodeURIComponent(op())}`, {method:'DELETE'})})}}>Delete</button>
+          <button disabled={pending} aria-label={`Delete ${hook.url}`} onClick={() => setConfirm({
+            title: 'Delete webhook',
+            message: <p>Delete webhook {hook.url}?</p>,
+            confirmLabel: 'Delete',
+            onConfirm: () => run(async () => {await request(`/v1/webhooks/${hook.id}?op_id=${encodeURIComponent(op())}`, {method:'DELETE'})}),
+          })}>Delete</button>
         </div>
       </li>)}
       {list.isSuccess && !list.data?.length && <li className="empty-state">No webhooks yet.</li>}
@@ -175,6 +189,7 @@ export function Webhooks() {
       <button disabled={pending || Boolean(secret) || chosen.length === 0}>Create webhook</button>
     </form>
     {secret && <Secret secret={secret} onClose={() => setSecret('')} />}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 
@@ -192,6 +207,7 @@ export function Push() {
   const [timezoneError, setTimezoneError] = useState('')
   const [dirty, setDirty] = useState(false)
   const [adoptedRev, setAdoptedRev] = useState<number | null>(null)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   const timezoneRef = useRef<HTMLInputElement>(null)
   useBlocker(dirty || pending, 'Leave without saving your notification settings?')
   // Adopt settings saved elsewhere unless this form has unsaved edits, so a
@@ -255,10 +271,16 @@ export function Push() {
         <div className="settings-row-head"><strong>{device.kind}</strong></div>
         <p className="settings-row-detail muted">{device.endpoint} · Agent text {device.show_text ? 'on' : 'off'}</p>
         <div className="button-row">
-          <button disabled={pending} aria-label={`Remove ${device.kind} (${device.endpoint})`} onClick={() => {if (window.confirm('Remove this device?')) void run(async () => {await request(`/v1/devices/${device.id}?op_id=${encodeURIComponent(op())}`, {method:'DELETE'});await client.invalidateQueries({queryKey:['devices']})})}}>Remove</button>
+          <button disabled={pending} aria-label={`Remove ${device.kind} (${device.endpoint})`} onClick={() => setConfirm({
+            title: 'Remove device',
+            message: <p>Remove this device?</p>,
+            confirmLabel: 'Remove',
+            onConfirm: () => run(async () => {await request(`/v1/devices/${device.id}?op_id=${encodeURIComponent(op())}`, {method:'DELETE'});await client.invalidateQueries({queryKey:['devices']})}),
+          })}>Remove</button>
         </div>
       </li>)}
       {devices.isSuccess && !devices.data?.length && <li className="empty-state">No devices registered.</li>}
     </ul>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }

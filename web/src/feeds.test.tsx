@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {beforeEach, describe, expect, it, vi, type Mock} from 'vitest'
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {request} from './request'
 import {Feeds} from './FeedSettings'
 import {
@@ -347,15 +347,23 @@ describe('Feeds', () => {
 
   it('unsubscribes only after confirmation', async () => {
     api({'/v1/subscriptions': [sub()], '/v1/folders': [], '/v1/mutes': []})
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<Feeds onChanged={() => {}} />)
+    // The unsubscribe button opens the edit details; the button is inside.
     fireEvent.click(await screen.findByRole('button', {name: 'Unsubscribe'}))
+    // A styled dialog asks first; nothing is deleted yet.
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toMatch(/Unsubscribe from/)
     expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(0)
-    confirm.mockReturnValue(true)
+    // Cancel closes without deleting.
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Cancel'}))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(0)
+    // Confirming deletes with an op id.
     fireEvent.click(screen.getByRole('button', {name: 'Unsubscribe'}))
+    const dialog2 = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog2).getByRole('button', {name: 'Unsubscribe'}))
     await waitFor(() => expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(1))
     expect(calls('/v1/subscriptions/1', 'DELETE')[0][0]).toContain('op_id=')
-    confirm.mockRestore()
   })
 
   it('imports OPML and reports the outcome', async () => {

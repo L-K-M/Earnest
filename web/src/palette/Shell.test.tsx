@@ -18,8 +18,6 @@ vi.mock('../FrontPage',() => ({FrontPage:({onSelect}: {onSelect: (entry: Entry) 
 afterEach(() => {cleanup();localStorage.clear();vi.resetAllMocks()})
 
 it('connects sidebar searches, feed and label commands, and reading actions to the existing shell',async () => {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open')}
   vi.mocked(createRoot).mockImplementation(() => ({render:(node: ReactNode) => {render(node)},unmount:() => undefined}))
   localStorage.setItem('earnest.csrf','token')
   vi.mocked(request).mockImplementation(async path => {

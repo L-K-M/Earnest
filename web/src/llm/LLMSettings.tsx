@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {request, RequestError} from '../request'
 import {useBlocker} from '../router'
+import {ConfirmDialog, type ConfirmOptions} from '../ConfirmDialog'
 import {
   LLM_DEFAULT_BASE_URLS,
   LLM_KEY_STATUS_LABELS,
@@ -82,6 +83,7 @@ export function LLMSettings() {
   const [providerForm, setProviderForm] = useState<{mode: 'edit'; index: number} | null>(null)
   const [conflict, setConflict] = useState(false)
   const [picker, setPicker] = useState<PickerTarget | null>(null)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   // The op_id of the request whose outcome is uncertain, so a retry of the
   // identical body reuses it instead of risking a second apply.
   const attempt = useRef<{body: string; opID: string} | null>(null)
@@ -225,33 +227,39 @@ export function LLMSettings() {
       || (task.mode === 'default' && usesProvider(defaultRouteFor(task.task, draft.defaults).provider)))
     const off = affected.map(task => taskLabel(task.task))
     const note = off.length ? ` Removing it turns off ${off.join(', ')}.` : ''
-    if (!window.confirm(`Remove provider ${name}?${note}`)) return
-    setDraft({
-      ...draft,
-      providers: draft.providers.filter((_, i) => i !== index),
-      // Scoped prices belong to the provider and cannot outlive it; global
-      // records stay available to every other provider.
-      models: draft.models.filter(model => model.provider !== name),
-      tasks: draft.tasks.map(task => usesProvider(task.provider)
-        || (task.mode === 'default' && usesProvider(defaultRouteFor(task.task, draft.defaults).provider))
-        ? {task: task.task, mode: 'off', provider: '', model: ''}
-        : task),
-      defaults: {
-        text: usesProvider(draft.defaults.text.provider) ? {provider: '', model: ''} : draft.defaults.text,
-        embedding: usesProvider(draft.defaults.embedding.provider) ? {provider: '', model: ''} : draft.defaults.embedding,
+    setConfirm({
+      title: 'Remove provider',
+      message: <p>Remove provider {name}?{note}</p>,
+      confirmLabel: 'Remove',
+      onConfirm: () => {
+        setDraft({
+          ...draft,
+          providers: draft.providers.filter((_, i) => i !== index),
+          // Scoped prices belong to the provider and cannot outlive it; global
+          // records stay available to every other provider.
+          models: draft.models.filter(model => model.provider !== name),
+          tasks: draft.tasks.map(task => usesProvider(task.provider)
+            || (task.mode === 'default' && usesProvider(defaultRouteFor(task.task, draft.defaults).provider))
+            ? {task: task.task, mode: 'off', provider: '', model: ''}
+            : task),
+          defaults: {
+            text: usesProvider(draft.defaults.text.provider) ? {provider: '', model: ''} : draft.defaults.text,
+            embedding: usesProvider(draft.defaults.embedding.provider) ? {provider: '', model: ''} : draft.defaults.embedding,
+          },
+        })
+        if (providerForm?.mode === 'edit') {
+          if (providerForm.index === index) {
+            providerEditName.current = null
+            setProviderForm(null)
+          } else if (providerForm.index > index) {
+            setProviderForm({mode: 'edit', index: providerForm.index - 1})
+          }
+        }
+        setPicker(null)
+        setProblems([])
+        setNotice('')
       },
     })
-    if (providerForm?.mode === 'edit') {
-      if (providerForm.index === index) {
-        providerEditName.current = null
-        setProviderForm(null)
-      } else if (providerForm.index > index) {
-        setProviderForm({mode: 'edit', index: providerForm.index - 1})
-      }
-    }
-    setPicker(null)
-    setProblems([])
-    setNotice('')
   }
 
   // pickModel adds the selected model to the draft unless its provider+name
@@ -308,10 +316,16 @@ export function LLMSettings() {
     const next = withoutModel(draft, model)
     const affected = draft.tasks.filter((task, i) => task.mode !== 'off' && next.tasks[i].mode === 'off')
     const note = affected.length ? ` Removing it turns off ${affected.map(task => taskLabel(task.task)).join(', ')}.` : ''
-    if (!window.confirm(`Remove model ${model.name}?${note}`)) return
-    setDraft(next)
-    setProblems([])
-    setNotice('')
+    setConfirm({
+      title: 'Remove model',
+      message: <p>Remove model {model.name}?{note}</p>,
+      confirmLabel: 'Remove',
+      onConfirm: () => {
+        setDraft(next)
+        setProblems([])
+        setNotice('')
+      },
+    })
   }
 
   function save(event: React.FormEvent) {
@@ -356,7 +370,13 @@ export function LLMSettings() {
   }
 
   function discard() {
-    if (!dirty || window.confirm('Discard your unsaved AI changes and reload?')) void load('AI settings reloaded.')
+    if (!dirty) { void load('AI settings reloaded.'); return }
+    setConfirm({
+      title: 'Discard changes',
+      message: <p>Discard your unsaved AI changes and reload?</p>,
+      confirmLabel: 'Discard',
+      onConfirm: () => load('AI settings reloaded.'),
+    })
   }
 
   function pickerProvider(target: PickerTarget): {provider: ProviderDraft | null; capability: LLMCapability | null; taskLabel: string | null} {
@@ -525,6 +545,7 @@ export function LLMSettings() {
 
       </details>
     </form>}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 

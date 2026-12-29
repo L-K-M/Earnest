@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {Link, useBlocker} from './router'
+import {ConfirmDialog, type ConfirmOptions} from './ConfirmDialog'
 import {
   CADENCES, EXTRACT_MODES, groupByFolder, healthPending, isFirehose, newOp, normalizeFeedURLInput, parseCredentialHeaders, postsPerDay, summarizeImport,
   createFolder, createMute, deleteFolder, deleteMute, explainHealth, exportOPML, importKept, importOPML, readFileText, summarizeKeptImport,
@@ -354,6 +355,7 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
   const [editing, setEditing] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
 
   async function add(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -381,8 +383,14 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
             <button disabled={busy}>Save</button><button type="button" onClick={() => setEditing(null)}>Cancel</button>
           </form>
         : <>{folder.name} <button disabled={busy} onClick={() => { setEditing(folder.id); setDraft(folder.name) }}>Rename</button>
-          <button disabled={busy} onClick={() => { if (window.confirm(`Delete folder “${folder.name}”? Its feeds move to No folder.`)) void act(() => deleteFolder(folder.id), 'Folder deleted.') }}>Delete</button></>}
+          <button disabled={busy} onClick={() => setConfirm({
+            title: 'Delete folder',
+            message: <p>Delete folder “{folder.name}”? Its feeds move to No folder.</p>,
+            confirmLabel: 'Delete',
+            onConfirm: () => act(() => deleteFolder(folder.id), 'Folder deleted.'),
+          })}>Delete</button></>}
     </li>)}</ul>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 
@@ -421,6 +429,7 @@ function SubscriptionRow({sub, folders, busy, act}: {sub: Subscription; folders:
   // elsewhere (such as Refresh now) moves focus away from the field.
   const [dirty, setDirty] = useState(false)
   const [seenTitle, setSeenTitle] = useState(sub.title)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   if (sub.title !== seenTitle) {
     setSeenTitle(sub.title)
     if (!dirty) setTitle(sub.title)
@@ -462,9 +471,15 @@ function SubscriptionRow({sub, folders, busy, act}: {sub: Subscription; folders:
         </p>}
         <Credentials sub={sub} busy={busy} patch={patch} />
         <button disabled={busy} onClick={() => { void act(() => refreshSubscription(sub.id), 'Refresh requested.') }}>Refresh now</button>
-        <button disabled={busy} onClick={() => { if (window.confirm(`Unsubscribe from “${name}”?`)) void act(() => unsubscribe(sub.id), 'Unsubscribed.') }}>Unsubscribe</button>
+        <button disabled={busy} onClick={() => setConfirm({
+          title: 'Unsubscribe',
+          message: <p>Unsubscribe from “{name}”?</p>,
+          confirmLabel: 'Unsubscribe',
+          onConfirm: () => act(() => unsubscribe(sub.id), 'Unsubscribed.'),
+        })}>Unsubscribe</button>
       </div>
     </details>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </li>
 }
 
@@ -485,6 +500,7 @@ function Credentials({sub, busy, patch}: {sub: Subscription; busy: boolean; patc
   const [password, setPassword] = useState('')
   const [headerText, setHeaderText] = useState('')
   const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -514,7 +530,13 @@ function Credentials({sub, busy, patch}: {sub: Subscription; busy: boolean; patc
       <button disabled={busy}>{sub.private ? 'Replace credentials' : 'Set credentials'}</button>
       {error && <p role="alert">{error}</p>}
     </form>
-    {sub.private && <button disabled={busy} onClick={() => { if (window.confirm('Clear the stored credentials? The feed becomes public.')) void patch({credentials_set: true}, 'Credentials cleared.') }}>Clear credentials</button>}
+    {sub.private && <button disabled={busy} onClick={() => setConfirm({
+      title: 'Clear credentials',
+      message: <p>Clear the stored credentials? The feed becomes public.</p>,
+      confirmLabel: 'Clear credentials',
+      onConfirm: () => patch({credentials_set: true}, 'Credentials cleared.'),
+    })}>Clear credentials</button>}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </details>
 }
 

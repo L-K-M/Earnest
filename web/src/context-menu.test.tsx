@@ -23,8 +23,6 @@ vi.mock('./ArticleReader', () => ({Reader: ({entry}: {entry: Entry}) => <article
 beforeEach(() => {
   // jsdom does not implement scrolling; the router focuses a #fragment target.
   Element.prototype.scrollIntoView = () => {}
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
   localStorage.setItem('earnest.csrf', 'token')
   vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
     if (path === '/v1/me') return {user_id: 1, principal_id: 1}
@@ -44,13 +42,7 @@ beforeEach(() => {
   })
   vi.mocked(createRoot).mockImplementation(() => ({render: (node: ReactNode) => {render(node)}, unmount: () => undefined}))
 })
-const confirms: {mockRestore: () => void}[] = []
-afterEach(() => {cleanup(); localStorage.clear(); vi.clearAllMocks(); for (const spy of confirms.splice(0)) spy.mockRestore()})
-function answer(value: boolean) {
-  const spy = vi.spyOn(window, 'confirm').mockReturnValue(value)
-  confirms.push(spy)
-  return spy
-}
+afterEach(() => {cleanup(); localStorage.clear(); vi.clearAllMocks()})
 const calls = (path: string, method?: string) => vi.mocked(request).mock.calls.filter(([to, options]) => to.startsWith(path) && (!method || options?.method === method))
 const bodyOf = (call: [string, RequestInit?]) => JSON.parse(String(call[1]?.body)) as Record<string, unknown>
 
@@ -72,11 +64,13 @@ it('goes home to the front page from the logo, closing an open article', async (
 it('marks a feed read from its sidebar menu after a confirmation', async () => {
   await start('/today')
   const feed = await screen.findByRole('link', {name: 'Rust'}, {timeout: 5000})
-  const confirm = answer(true)
   fireEvent.contextMenu(feed, {clientX: 30, clientY: 40})
   fireEvent.click(screen.getByRole('menuitem', {name: 'Mark all as read'}))
+  // The confirmation is the styled dialog; answering it runs the action.
+  const dialog = await screen.findByRole('dialog', {name: 'Confirm'})
+  expect(dialog.textContent).toContain('Mark every article in Rust read? Articles that arrive later stay unread.')
+  fireEvent.click(within(dialog).getByRole('button', {name: 'Continue'}))
   await waitFor(() => expect(actRange).toHaveBeenCalledWith({kind: 'subscriptions', ids: [8]}, 120))
-  expect(confirm).toHaveBeenCalledWith('Mark every article in Rust read? Articles that arrive later stay unread.')
   expect(await screen.findByText('Marked everything in Rust read.')).toBeTruthy()
   expect(screen.queryByRole('menu')).toBeNull()
 })
@@ -195,10 +189,12 @@ it('consumes the folder prefill instead of overriding later subscribe drafts', a
 it('marks a list read up to an article from its row menu', async () => {
   await start('/feeds/8')
   const row = await screen.findByRole('button', {name: 'Open Article 5'}, {timeout: 5000})
-  answer(true)
   fireEvent.contextMenu(row, {clientX: 30, clientY: 40})
   expect(screen.getByRole('menu', {name: 'Article 5 actions'})).toBeTruthy()
   fireEvent.click(screen.getByRole('menuitem', {name: 'Mark read up to here'}))
+  const dialog = await screen.findByRole('dialog', {name: 'Confirm'})
+  expect(dialog.textContent).toContain('Mark this article and everything before it in Feed read?')
+  fireEvent.click(within(dialog).getByRole('button', {name: 'Continue'}))
   await waitFor(() => expect(actRange).toHaveBeenCalledWith({kind: 'subscriptions', ids: [8]}, 50))
 })
 

@@ -11,6 +11,14 @@ vi.mock('../request', async importOriginal => {
   return {...actual, request: vi.fn()}
 })
 
+// confirmDialog clicks the dialog's confirm button. Call it after clicking
+// the trigger that opens the dialog.
+async function confirmDialog(button: string | RegExp = /^(Remove|Discard)$/) {
+  const dialog = await screen.findByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', {name: button}))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+
 const fixture: LLMSettings = {
   revision: 3,
   providers: [
@@ -51,7 +59,8 @@ const providerOf = (body: Body, name: string): ProviderBody => {
   return found
 }
 const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value
-const confirm = (value = true) => vi.spyOn(window, 'confirm').mockReturnValue(value)
+// The old confirm() helper mocked window.confirm. Confirmations now go
+// through the ConfirmDialog; tests call confirmDialog() after the trigger.
 
 function renderSection(pipeline = false) {
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
@@ -167,8 +176,8 @@ it('keeps a replacement key visibly unsaved through failure and clears it after 
   fireEvent.click(screen.getAllByRole('button', {name: 'Edit'})[0])
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('')
   fireEvent.change(screen.getByLabelText('Name'), {target: {value: 'temporary'}})
-  confirm()
   fireEvent.click(screen.getByRole('button', {name: 'Discard'}))
+  await confirmDialog('Discard')
   await screen.findByText('AI settings reloaded.')
   expect(screen.getByText('API key saved')).toBeTruthy()
   expect(screen.queryByText('API key entered · unsaved')).toBeNull()
@@ -449,7 +458,6 @@ it('blocks a Default feature when no default is configured', async () => {
 })
 
 it('keeps the draft and asks for a reload on a revision conflict', async () => {
-  confirm()
   mount()
   await screen.findByText(/https:\/\/api\.openai\.com\/v1/)
   vi.mocked(request).mockImplementation(async (path: string, options?: RequestInit) => {
@@ -462,6 +470,7 @@ it('keeps the draft and asks for a reload on a revision conflict', async () => {
   expect((screen.getByLabelText('Embeddings') as HTMLInputElement).checked).toBe(false)
   expect(getCalls()).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', {name: 'Discard'}))
+  await confirmDialog('Discard')
   await screen.findByText(/AI settings reloaded/)
   expect((screen.getByLabelText('Embeddings') as HTMLInputElement).checked).toBe(true)
 })
@@ -484,24 +493,24 @@ it('keeps the draft and reuses the op_id when a save fails and is retried', asyn
 })
 
 it('discards unsaved changes after confirmation', async () => {
-  confirm()
   mount()
   await screen.findByText(/https:\/\/api\.openai\.com\/v1/)
   expect((screen.getByRole('button', {name: 'Save'}) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.change(screen.getByLabelText('Default text model provider'), {target: {value: 'openai'}})
   expect((screen.getByRole('button', {name: 'Save'}) as HTMLButtonElement).disabled).toBe(false)
   fireEvent.click(screen.getByRole('button', {name: 'Discard'}))
+  await confirmDialog('Discard')
   await screen.findByText(/AI settings reloaded/)
   expect(valueOf('Default text model provider')).toBe('')
 })
 
 it('keeps an open provider editor attached when another provider is removed', async () => {
-  confirm()
   mount()
   await screen.findByText(/https:\/\/api\.openai\.com\/v1/)
   fireEvent.click(screen.getAllByRole('button', {name: 'Edit'})[1])
   fireEvent.change(screen.getByLabelText('Name'), {target: {value: 'edited-local'}})
   fireEvent.click(screen.getAllByRole('button', {name: 'Remove'})[0])
+  await confirmDialog()
   expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('edited-local')
   fireEvent.click(screen.getByRole('button', {name: 'Save'}))
   await screen.findByText(/AI settings saved/)
@@ -511,12 +520,12 @@ it('keeps an open provider editor attached when another provider is removed', as
 })
 
 it('removes a provider whose name field is temporarily empty', async () => {
-  confirm()
   mount()
   await screen.findByText(/https:\/\/api\.openai\.com\/v1/)
   fireEvent.click(screen.getAllByRole('button', {name: 'Edit'})[0])
   fireEvent.change(screen.getByLabelText('Name'), {target: {value: ''}})
   fireEvent.click(screen.getByRole('button', {name: 'Remove provider'}))
+  await confirmDialog()
   fireEvent.click(screen.getByRole('button', {name: 'Save'}))
   await screen.findByText(/AI settings saved/)
   expect(lastPut().providers.map(provider => provider.name)).toEqual(['local'])
@@ -524,11 +533,13 @@ it('removes a provider whose name field is temporarily empty', async () => {
 })
 
 it('removes a provider and turns off the features that used it', async () => {
-  const answer = confirm()
   mount()
   await screen.findByText(/https:\/\/api\.openai\.com\/v1/)
   fireEvent.click(screen.getAllByRole('button', {name: 'Remove'})[1])
-  expect(answer).toHaveBeenCalledWith(expect.stringMatching(/Blurbs/))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toMatch(/Blurbs/)
+  fireEvent.click(within(dialog).getByRole('button', {name: 'Remove'}))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(screen.queryByText(/http:\/\/ollama:11434\/v1/)).toBeNull()
   expect((screen.getByLabelText('Blurbs') as HTMLInputElement).checked).toBe(false)
 })

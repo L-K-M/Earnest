@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor,act} from '@testing-library/react'
 import {fuzzyCommands,Palette,type Command} from './Palette'
 
-beforeEach(() => {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
-})
 afterEach(() => {cleanup();vi.resetAllMocks()})
 function commands(): Command[] {return ['Today','Feed: Rust','Label: Research','Search: Research','Mark Done','Toggle Later','Toggle Keep','Mark unread','Subscribe','Search','Settings'].map((title,i) => ({id:i === 9 ? 'search' : String(i),title,key:i === 4 ? 'e' : 'Ctrl+K, Enter',run:vi.fn()}))}
 it('fuzzy matches every resource and action without changing stable tie order',() => {
