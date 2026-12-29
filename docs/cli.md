@@ -205,7 +205,7 @@ earnest whoami
 earnest briefing --json > new.json
 earnest annotate $(jq -r '.entries[].id' new.json | head -5 | tr '\n' ' ') \
   --kind note --text "three new items, none urgent"
-earnest notify --note "Morning digest ready" --category digest
+earnest notify --note "Morning digest ready" --entry 1234 --category digest
 ```
 
 Rules an agent must respect:

@@ -26,10 +26,12 @@ EARNEST_LLM_TASK_CLASSIFY_MODEL=claude-haiku-5-5
 Choose a classification model actually served by that provider. Local endpoints
 also need the explicit private-address outbound allowance documented there.
 Remove both provider and model settings for a task to disable it. The server
-starts the pipeline worker only if at least one task is enabled. It checks for
-work every second, processing bounded batches rather than launching one model
-call per feed goroutine. A database advisory lock prevents overlapping workers
-from spending twice on the same batch.
+runs the pipeline delivery worker alongside the other workers; with embed and
+classify disabled it returns without scanning. Productive passes check again
+after one second, while idle passes back off exponentially to 30 seconds. It
+processes bounded batches rather than launching one model call per feed
+goroutine. A database advisory lock prevents overlapping workers from spending
+twice on the same batch.
 
 `GET /v1/pipeline` reports each task as `enabled`, `disabled` (unconfigured,
 or its provider's key
