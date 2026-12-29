@@ -346,3 +346,25 @@ func TestFrameNonceAcceptsOnlyBoundedTokens(t *testing.T) {
 		}
 	}
 }
+
+// Content pages must only ever be framed by the app origin: the CSP's
+// frame-ancestors names exactly that origin, on article pages and on the
+// public notice pages alike.
+func TestContentFrameAncestors(t *testing.T) {
+	w := newContentRecorder(t, "")
+	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors https://app.example") {
+		t.Fatalf("article CSP = %q", policy)
+	}
+	nw := httptest.NewRecorder()
+	c := &Content{appOrigin: "https://app.example"}
+	c.notice(nw, httptest.NewRequest(http.MethodGet, "/content/1", nil), http.StatusGone, "Expired", "Reopen.")
+	if policy := nw.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors https://app.example") {
+		t.Fatalf("notice CSP = %q", policy)
+	}
+	// Without an app origin the directive is omitted, never malformed.
+	ew := httptest.NewRecorder()
+	(&Content{}).notice(ew, httptest.NewRequest(http.MethodGet, "/content/1", nil), http.StatusGone, "Expired", "Reopen.")
+	if policy := ew.Header().Get("Content-Security-Policy"); strings.Contains(policy, "frame-ancestors") {
+		t.Fatalf("empty-origin notice CSP = %q", policy)
+	}
+}
