@@ -151,8 +151,15 @@ describe('onboarding import choices', () => {
     render(<Onboarding onComplete={vi.fn()} />)
 
     fireEvent.click(screen.getByText('Where do I find my OPML file?'))
-    expect(screen.getByText('Feedly').closest('li')!.textContent).toContain('Import & Export')
-    expect(screen.getByText('FreshRSS').closest('li')!.textContent).toContain('Subscription management')
+    const feedly = screen.getByRole('link', {name: 'feedly.com/i/opml'})
+    expect(feedly.getAttribute('href')).toBe('https://feedly.com/i/opml')
+    expect(feedly.getAttribute('target')).toBe('_blank')
+    expect(feedly.getAttribute('rel')).toBe('noreferrer noopener')
+    expect(feedly.closest('li')!.textContent).toContain('open feedly.com/i/opml in a browser')
+    expect(screen.getByText('Inoreader').closest('li')!.textContent).toContain('Preferences, then the import and export section')
+    expect(screen.getByText('FreshRSS').closest('li')!.textContent).toContain('Subscription management, then Import / export')
+    expect(screen.getByText('Miniflux').closest('li')!.textContent).toContain('Feeds, then Export')
+    expect(screen.queryByText('NetNewsWire')).toBeNull()
 
     const zone = screen.getByLabelText('OPML subscription file').closest('label')!
     fireEvent.dragOver(zone, {dataTransfer: {files: []}})
@@ -182,7 +189,7 @@ describe('onboarding import choices', () => {
 
     fireEvent.change(input, {target: {value: 'https://example.com'}})
     fireEvent.click(screen.getByRole('button', {name: 'Add feed'}))
-    await screen.findByText('Subscribed to Example Feed. The first fetch is on its way.')
+    await screen.findByText('Subscribed to Example Feed.')
     const posted = calls('/v1/subscriptions').find(([, options]) => options?.method === 'POST')!
     expect(JSON.parse(String(posted[1]?.body))).toMatchObject({url: 'https://example.com/', cadence: 'today', op_id: expect.any(String)})
     expect(input.value).toBe('')

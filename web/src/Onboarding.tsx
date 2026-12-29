@@ -151,11 +151,10 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
           <summary>Where do I find my OPML file?</summary>
           <p>Export your subscriptions from your current reader, then drop the file above.</p>
           <ul className="onboarding-readers">
-            <li><strong>Feedly</strong>: Settings, then Import &amp; Export</li>
-            <li><strong>Inoreader</strong>: Preferences, then Import and Export</li>
-            <li><strong>FreshRSS</strong>: Subscription management, then Import/Export</li>
-            <li><strong>Miniflux</strong>: Settings, then Import/Export</li>
-            <li><strong>NetNewsWire</strong>: File, then Export Subscriptions</li>
+            <li><strong>Feedly</strong>: open <a href="https://feedly.com/i/opml" target="_blank" rel="noreferrer noopener">feedly.com/i/opml</a> in a browser</li>
+            <li><strong>Inoreader</strong>: Preferences, then the import and export section</li>
+            <li><strong>FreshRSS</strong>: Subscription management, then Import / export</li>
+            <li><strong>Miniflux</strong>: Feeds, then Export</li>
           </ul>
         </details>
         <div className="button-row">
@@ -178,7 +177,7 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
           {added.length > 0 && <button type="button" className="primary" disabled={busy || adding} onClick={() => setStep('mode')}>Continue</button>}
         </div>
         {feedError && <p id="onboarding-feed-error" role="alert">{feedError}</p>}
-        {added.length > 0 && <p role="status">Subscribed to {added.join(', ')}. The first fetch is on its way.</p>}
+        {added.length > 0 && <p role="status">Subscribed to {added.join(', ')}.</p>}
       </form>
     </section>
   }
