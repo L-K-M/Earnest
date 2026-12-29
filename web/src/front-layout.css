@@ -22,6 +22,7 @@
 }
 @container newspaper (min-width: 62rem) {
  .front-stories {grid-template-columns: repeat(3, minmax(0, 1fr))}
- .front-story.lead {grid-column: span 2; grid-row: span 2}
+ .front-story.lead {grid-column: span 2; align-self: start}
+ .front-story.lead:has(.front-image) {grid-row: span 2; align-self: stretch}
  .front-story.lead:only-child {grid-column: 1 / -1}
 }
