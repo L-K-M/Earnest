@@ -57,6 +57,26 @@ remaining backlog because the implementation and local verification are done.
 | Every authenticated request rewrote the session row | Merged in #252: `ResolveSession` reads first and only extends the idle expiry when it was last written more than a minute ago, or the session is already at its absolute limit. Sliding expiry, remembered sessions and the absolute cap are covered by clock-controlled regressions. |
 | Search snippets did not mark their matches | Merged in #275: query terms are highlighted with `<mark>`, deduplicated and sorted longest-first, bounded and escaped. Regression tests cover the marked term, the unchanged text, the shared-prefix case and a one-character query. |
 
+## Implemented from the 2026-12-29 web client engine pass
+
+A review of the web client engine against baseline `85c7b450` covered
+`web/src/sync`, the IndexedDB store, the service worker, start-up, memory,
+background updates, two tabs, bad networks, expired sessions and generation
+rotation. The results below are removed from the remaining backlog; merge
+status is tracked in each PR. Measurements used Node and fake-indexeddb
+micro-benchmarks of the exact code paths (synthetic entries shaped like
+`store.PageEntries` projections), not a live browser.
+
+| Item | Result |
+| --- | --- |
+| Raw bootstrap entry projections were cached and persisted but never read | PR #304 stops `setRaw` for entries in `runtime.ts` `mergeItem`; subscription, folder and label-definition raws remain. No consumer reads entry raws and change pages never update them, so stored copies also went stale; the store format is unchanged and older clients are unaffected. At 100k entries, measured heap fell from 527 to 27 MiB, IndexedDB full save from 35.0 to 16.2 s and load from 791 to 389 ms. Red/green regression, full web suite, typecheck, lint and CI pass. |
+| `SyncClient.state()` scanned the whole outbox on every read (C1) | PR #306 indexes pending writes by `(principal, entry)` while preserving pending order and separate ranges. 5,000 reads against a 20k outbox fell from 1,162 to 31 ms. Characterization and regression tests, full web gates and CI pass. |
+| Every leader persist made a follower reload the entire cache | PR #322 coalesces cross-tab sync notices with a trailing debounce and in-flight skip, and stops broadcasting intermediate bootstrap flushes. Reloads inside `mutate()` before applying a change remain immediate for correctness. Measured follower reloads per five-action burst fell from 15 to at most 2, bootstrap broadcasts from 10 to 1, and idle polls became free. Tests, gates and CI pass. |
+| Generation rotation left stale front, entry and content queries (C17) | PR #339 resets `front`, `entry` and `content` with `position` and `river`, and closes a front-page reader as the river path does, so the front screen no longer adopts old coverage and writes it back to local storage. Regression test, gates and CI pass. |
+| Expired web sessions had no single 401 path (R6) | `request.ts` threw a 401 with no policy and only the initial `/v1/me` restore handled expiry, leaving scattered errors and a sync retrying forever. PR #360 (closed) added a registered 401 handler excluding `/v1/session/login`, kept the IndexedDB outbox untouched, explained that saved reading actions are kept and returned to the intended URL after sign-in. It was closed in favour of #380, which handles the same case with fewer side effects: only Earnest's own 401 ends the session, offline copies stay, and a test runs the real request layer from the answer to the sign-in form. |
+| The reader showed a stale content error while offline (D2) | The content query is `enabled: online` with `gcTime: 0`, so a failed fetch kept its error after going offline and rendered an error banner whose "Try again" could not work. PR #376 suppressed the banner while offline and was closed in favour of #345, which contains the same repair with its own test. |
+| Front-page passive reads were not queued until sync was ready (C16) | Already fixed on main: `web/src/App.tsx` queues `markOpened` through `pendingOpened` and flushes it when `sync.ready`, and `River.tsx` retries pending writes on a 600 ms loop. |
+
 ## In flight from the 2026-12-01 Codex pass
 
 The remaining branches were cut from the same baseline and passed their local
@@ -100,7 +120,10 @@ Leftovers to pick up once these merge:
   on this path.
 - #267: per-record puts make the first sync of a 210k-entry account slower
   in wall-clock time (15 s to 24 s) while blocking far less. Writing records
-  in chunks of about 500 would recover most of it, if that matters.
+  in chunks of about 500 would recover most of it, if that matters. A
+  2026-12-29 Node + fake-indexeddb measurement at 100k synthetic entries
+  still took 16.2 s for a full save after raw entry copies were removed;
+  confirm in real Chrome before bucketing records.
 - #251: see O8.
 
 Implementation note: in a macOS sidebar `List`, `DisclosureGroup(isExpanded:)`
@@ -109,24 +132,70 @@ launch wherever the state lived (scene storage, the sidebar or the row).
 PR #269 uses `OutlineGroup`, which leaves expansion to the outline view;
 folders start collapsed.
 
+## In flight from the 2026-12-29 feeds pass
+
+These draft PRs were cut from `origin/main` during the pass and left open for
+the owner to merge. Each adds a regression test that failed before its fix.
+All eight passed `go`, `web`, `image` and `compose` CI on their latest commit;
+the GLM review job is skipped for drafts, so no reviewer findings were posted.
+Move a row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification |
+| --- | --- | --- | --- |
+| Reject only real DTD directives, not `<!DOCTYPE` text inside article CDATA (half of R35) | #307 | `mistral-large-4-feeds/dtd-prolog-only` | Parser fixture `rss2_cdata_doctype` plus DTD rejection tests. |
+| Parse common named time zones host-independently (CET, JST, EET, ...) | #313 | `mistral-large-4-feeds/named-timezones` | Named-zone date tests run on a UTC host; previously host-dependent. |
+| Keep the stored publication date when a feed stops sending one (O8) | #327 | `mistral-large-4-feeds/keep-stored-published-date` | `RecordFetch` regression: an edit that drops the date keeps `published_at` and falls back to `first_seen_at` only for new entries. |
+| Discover XHTML pages served as `text/xml` and up to two below-the-page-path candidates | #343 | `mistral-large-4-feeds/autodiscovery-below-path-and-xhtml` | Autodiscovery tests for declared links, root paths and the bounded below-path candidates. |
+| Accept JSON Feed with a bare version `"1"` | #353 | `mistral-large-4-feeds/jsonfeed-version-1` | JSON Feed parser fixture test. |
+| Store one plain-language sentence as the feed health error message | #358 | `mistral-large-4-feeds/feed-health-error-words` | Per-error-class ingest tests; `error_class` unchanged and the private-feed replacement preserved. |
+| Use `media:description` as the body when an Atom entry has no content or summary | #371 | `mistral-large-4-feeds/atom-media-description-body` | Fixture `atom_media_description`, including `media:group`. |
+| Tolerate non-English weekday names in feed dates | #375 | `mistral-large-4-feeds/localized-weekday-dates` | Fixture `rss2_de_weekday` and date-layout tests. |
+
+## In flight from the 2026-12-29 agents pass
+
+These draft PRs were cut from `origin/main` during the pass and left open for
+the owner to merge. Each adds a regression test that failed before its fix.
+All six passed `go`, `web`, `image` and `compose` CI on their latest commit,
+and the newest-first activity PR also passed `android` and `kit`; the GLM
+review job is skipped for drafts, so no reviewer findings were posted.
+Rebuilt binaries for #312, #335, #382 and #383 were verified live against
+disposable Postgres databases and twelve invented feeds (360 entries). Move a
+row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification |
+| --- | --- | --- | --- |
+| Agent-facing errors leaked `transaction:` wrappers and bare sentinels instead of naming the next step | #312 | `mistral-large-4-agents/agent-error-details` | Service `PublicDetail` table, scope-message and stale-generation/handle tests, an MCP clean tool-error test and an API problem-detail test. Live: a missing-scope CLI call says `scope feeds:write is human-only ...`, an unknown revert handle says `unknown revert handle`, and an MCP call with a bad generation says to fetch a fresh generation and retry with the same operation id. |
+| `revert` was not idempotent per handle when retried with a fresh `op_id` | #329 | `mistral-large-4-agents/revert-idempotent-handle` | DB-backed `revert_is_idempotent_per_handle` subtest: a retry with a new op id replays the revert and records it, while another principal, expiry and a stale generation still refuse. |
+| The CLI could not advance its own read position; `unkeep` was unreachable; empty activity printed a bare header | #335 | `mistral-large-4-agents/cli-position-command` | `position_test.go` covers GET river, PUT briefing with `seq` and `op_id`, invalid view/seq and `no activity`. Live rebuilt binary: `position`, `position --view briefing 123`, `briefing` advances to seq 50 after the position moves, `unkeep` dispatches and clears kept, docs updated. |
+| `/v1/activity` was oldest-first only, hiding the newest revertible rows beyond a 100-row page (O3) | #382 | `mistral-large-4-agents/activity-newest-first` | `TestListActivityDescending` plus a CLI query test; OpenAPI and web types regenerated. Live: `order=desc` and `before_id` page newest-first, `after_id` with `desc` is 400, CLI `activity --newest --before-id` works, and the default stays ascending. |
+| gReader `stream/items/contents` buffered up to 10,000 full bodies in memory (O6) | #383 | `mistral-large-4-agents/greader-contents-stream` | `TestContentsStreamsInBatches` (450 real plus 10 unknown ids, flushed per batch, valid JSON, bad id 400 before bytes) and `TestContentBodies`. Live: 360 ids come back `Transfer-Encoding: chunked` with the present entries, unknown ids omitted, and `i=zzz` gets 400 with no streamed JSON. |
+| Agent skill still said MCP `search` was unavailable | #357 | `mistral-large-4-agents/skill-search-row` | Docs-only; MCP `search` verified live over JSON-RPC returning entry and author-labelled note hits marked untrusted; `docs/agents.md` was already correct. |
+
 ## Priority map
 
 | Priority | Work |
 | --- | --- |
-| P1 | R1, R2, R3, R4, R5, R6 |
+| P1 | R1, R2, R3, R4, R5 |
 | P2 | R7, R8, R9, R10, R11, R12, R13, R14 |
 | P3 | R15 through R22, R33, R34, R35 |
 | Delight | R23 through R29, R36 through R38 |
 | Design quality | R30 through R32, R39 |
-| 2026-12-01 pass | D1 through D15 |
+| 2026-12-01 pass | D1, D3 through D15 |
 
-The 2026-12-01 Codex visual and native pass adds C16-C22 and R40-R46:
-P1 also includes C16 and C17; P2 adds R40, R42, R43, R44, R45, C18, C19 and
-C20; P3 adds R41, R46, C21 and C22.
+The 2026-12-01 Codex visual and native pass adds C18-C22 and R40-R46:
+P2 adds R40, R42, R43, R44, R45, C18, C19 and C20; P3 adds R41, R46, C21
+and C22.
 
 The 2026-12-01 Opus pass adds O1-O20; its P1 fixes are the open PRs above.
 P2 adds O1-O5, O9, O10, O11 and O16; P3 adds O6-O8 and O12-O15; design
 quality adds O17-O19; delight adds O20.
+
+The 2026-12-29 web client engine pass adds W1-W3; P3 adds W1-W3.
+
+The 2026-12-29 feeds pass adds F1-F7; P3 adds F1-F5, while F6 and F7 need an
+owner decision.
+
+The 2026-12-29 agents pass adds A1; P3 adds A1.
 
 ## Web accessibility
 
@@ -204,17 +273,6 @@ On a seeded 210,000-entry account, opening All articles issued about 2,100
 requests for every row, and each later visit refetches everything since the
 last refresh. The per-feed and per-folder lists in PR #269 reuse the same
 loop, so bound them together.
-
-### R6: Recover expired web sessions in one place
-
-`web/src/request.ts` throws status-bearing errors without a 401 policy. Expiry
-is handled only during the initial `/v1/me` restore, so a user returning after a
-day can see scattered failures instead of sign-in.
-
-Define one 401 recovery path that preserves the offline outbox, clears only
-session-scoped UI state, explains that local changes are kept and returns to
-the intended URL after sign-in. Test initial restore, foreground expiry, failed
-mutations, offline recovery and account switching.
 
 ### R7: Reuse signed content URLs until expiry
 
@@ -341,8 +399,9 @@ icon or letter mark, matching the web and Mac readers.
 
 Wrong-method requests return 404 instead of 405, and the feed charset scanner
 rejects a literal `<!DOCTYPE` or `<!ENTITY` anywhere in a document, including
-article text. Keep the XML attack rejection but narrow the scan to the prolog,
-and answer known paths with 405 when the method is wrong.
+article text. PR #307 (in flight) narrows the scan to real DTD directives in
+the prolog. Keep the XML attack rejection and answer known paths with 405 when
+the method is wrong.
 
 ### R40: Publish typed Mac connection status
 
@@ -501,14 +560,6 @@ waiting actions.
 These were not already covered above. Entries that duplicate R1-R39 are folded
 there rather than repeated.
 
-### C1: Index pending writes in `SyncClient.state`
-
-`web/src/sync/client.ts` scans the whole outbox on every state read, and
-`River` reads state once per visible row per render plus for its unread count.
-A long offline stretch can leave hundreds of queued operations, making list
-rendering quadratic. Index queued writes by `(principal, entry)` preserving
-order and keep ranges separate; extend the existing sync engine tests.
-
 ### C2: Stop re-binding River's keyboard listener every render
 
 `orderEntries` returns a fresh array on every render and `entries` is in the
@@ -597,24 +648,6 @@ The following web correctness items came from the Codex visual and native
 pass at the same baseline. They are numbered as a continuation of the C list
 so the priority map stays stable.
 
-### C16: Queue front-page passive reads until sync is ready
-
-Opening a cached front-page story during initial restore calls the sync action
-once and reports failure; the sync bridge throws while it is not bootstrapped
-(`web/src/syncBridge.ts`). The river queues passive intents and flushes them,
-but the front page does not, so the article stays unread despite the intended
-parity. Reuse the queue pattern with the entry's register revision, and test
-during restore, after generation rotation and when offline.
-
-### C17: Reset stale front, entry and content queries on generation rotation
-
-Generation rotation clears the local front cache and resets `position` and
-`river`, but not `front`, `entry` or `content`; the front screen immediately
-adopts cached query data and writes it back to local storage. After a restore
-or account change, old coverage can reappear as current. Reset those queries,
-close a front-page reader as the river path already does, and cover the
-rotation path with tests.
-
 ### C18: Keep the reader typography popover in step with settings changes
 
 `ArticleReader` initialises its override draft once and is keyed only by
@@ -656,8 +689,8 @@ names.
 ## Additional findings from the 2026-12-01 pass
 
 A fourth read of the web client, the Go server and both native clients at the
-same baseline. Entries that duplicate R1-R39 or C1-C15 are folded there rather
-than repeated.
+same baseline. Entries that duplicate R1-R39 or the C entries above are folded
+there rather than repeated.
 
 ### D1: Clearing a custom feed title does nothing
 
@@ -667,14 +700,6 @@ than repeated.
 return to the feed's own title, so the UI promises something the server does
 not do. Fixing it needs a deliberate clear signal in the patch contract, a
 service rule, an API schema change and a regression test.
-
-### D2: The reader can show a stale content error while offline
-
-The reader's content query is `enabled: online` with `gcTime: 0`
-(`web/src/ArticleReader.tsx`). If a fetch fails and the browser then goes
-offline, the disabled query keeps its `error`, so the offline article is shown
-under an error banner whose "Try again" cannot work. Clear the error when the
-query is disabled or suppress the banner while offline.
 
 ### D3: Activity's Action filter is free text
 
@@ -706,7 +731,7 @@ rule, so Chrome and Safari draw a track over the toolbar on a narrow pane.
 re-sorts it with `orderEntries`, and scans the subscription array once per
 visible row. Memoize `loaded`, the subscription lookup and the ordered entries;
 the list re-renders on every scroll frame and selection change. This
-complements C1 (the outbox index) and C2 (the keyboard listener).
+complements C2 (the keyboard listener).
 
 ### D8: More quiet delights
 
@@ -771,8 +796,8 @@ An Opus 5.5 pass at the same baseline. It imported 26 real public feeds
 (news, link blogs, Atom-only blogs, a JSON Feed, YouTube, a podcast,
 Mastodon) and seeded a synthetic account with 300 feeds, 10 folders and
 210,000 entries over 90 days, then drove the web client headless and the Mac
-app (separate bundle ID) and timed the API. Entries that duplicate R1-R46,
-C1-C22 or D1-D15 are folded there. Items marked *(unverified)* came from
+app (separate bundle ID) and timed the API. Entries that duplicate the R, C
+and D entries above are folded there. Items marked *(unverified)* came from
 helper reviews of the code and were not reproduced.
 
 Measured on the 210k-entry account (Postgres 18 in Docker on Apple silicon,
@@ -827,9 +852,11 @@ The Activity screen asks `/v1/activity?limit=100&grouped=true` once
 (`AppViewModel.activity`, collected in `EarnestApp.kt`). The service orders
 ascending by id with `after_id` paging (`internal/service/activity.go`), so
 with more than 100 changes in the window Android shows the oldest and hides
-the newest, which are the ones that can still be reverted. Page on demand or
-add a newest-first order; this is separate from the agent-change caches that
-page to exhaustion (see "Native Activity history paging" below).
+the newest, which are the ones that can still be reverted. PR #382 (in flight)
+adds `order=desc` with `before_id` paging and CLI `--newest`/`--before-id`;
+Android's Activity screen still sends the default ascending query and needs to
+opt into `order=desc` or page on demand. This is separate from the agent-change
+caches that page to exhaustion (see "Native Activity history paging" below).
 
 ### O4: Index the embedding cache lookup
 
@@ -854,12 +881,14 @@ entry scans the embeddings table. Add an index on
 Measure lock wait under a concurrent 10,000-write batch and a large first
 fetch before redesigning.
 
-### O6: Stop buffering whole responses in GReader and rule dry-runs *(unverified)*
+### O6: Stop buffering whole responses in GReader and rule dry-runs *(rule dry-run unverified)*
 
-Google Reader `stream/contents` accepts 10,000 ids and accumulates every full
-body before encoding (`internal/compat/greader/streams.go`); stream each batch
-and cap the response. A rule dry-run loads every body of the week into memory
-(`internal/service/rules.go`); bound or stream it.
+Google Reader `stream/contents` accepted 10,000 ids and accumulated every full
+body before encoding (`internal/compat/greader/streams.go`); PR #383 (in
+flight) streams 200-id batches behind a cheap upfront validation, with
+`ContentBodies` loading only one batch of bodies at a time. A rule dry-run
+still loads every body of the week into memory (`internal/service/rules.go`);
+bound or stream it.
 
 ### O7: Content freshness gaps *(unverified)*
 
@@ -884,6 +913,8 @@ date, the update writes a null `published_at` over the stored one, so the
 article falls back to `first_seen_at`. PR #251 keeps the first date for
 entries dated by `<updated>`; extending that to "no date at all" changes
 behavior for every feed and was left out of that PR. Raised by its review.
+PR #327 (in flight) now keeps the stored date when a feed drops it; whether a
+wholesale date rewrite on unchanged articles should be ignored is F7.
 
 ### O9: Android correctness items to reproduce *(unverified)*
 
@@ -1024,10 +1055,190 @@ before the first story; collapse it on narrow widths.
 - **Saved-search alerts without an LLM.** Let a saved search notify through
   ntfy when a new match arrives, with the budget rules agents use.
 
+## Additional findings from the 2026-12-29 web client engine pass
+
+The web client engine review at baseline `85c7b450` measured the sync runtime
+and IndexedDB store in Node with fake-indexeddb on synthetic entries shaped
+like `store.PageEntries` projections:
+
+| Measurement | 1,000 | 20,000 | 100,000 |
+| --- | --- | --- | --- |
+| Merge CPU (parse, decode, merge, raw) | 6 ms | 129 ms | 632 ms |
+| Heap delta with raw entry items | +13 MiB | +95 MiB | +527 MiB |
+| Heap delta without raw entry items | | | +27 MiB |
+| IndexedDB full save with raw items | 53 ms | 2,588 ms | 34,997 ms |
+| IndexedDB full save without raw items | | | 16,221 ms |
+| IndexedDB load with raw items | 7 ms | 111 ms | 791 ms |
+| IndexedDB load without raw items | | | 389 ms |
+
+fake-indexeddb runs in memory and is slower than real Chrome IndexedDB. The
+relative splits should carry over; absolute timings need a real-browser check.
+Other measurements: `parseJson` on a realistic 1,000-entry page (430 KB) took
+4.2 ms; `SyncClient.state()` per read cost 0.006 ms with a 500-item outbox and
+0.049 ms with 5,000; `outbox()` deep copy (used by `status()`) took 0.02 ms at
+500 and 0.18 ms at 5,000 pending.
+
+### W1: Stop `SyncClient.status()` deep-copying the outbox on every notify
+
+`web/src/sync/runtime.ts` `status()` computes `outboxSize` via
+`this.client.outbox().length`, and `outbox()` clone-copies every pending item.
+`status()` runs on every notify (each mutate and kick settle), costing 0.18 ms
+at 5,000 pending for a number only. Add a `pendingCount()` accessor that returns
+the length without copying and use it in `status()`. Test that `status()` and
+`outbox()` report the same count while queued writes remain unchanged.
+
+### W2: Back off follower-tab leadership retries
+
+`web/src/sync/runtime.ts` `acquireLead()` schedules a 1,500 ms retry whenever
+the poll lock is held. Every non-leader tab wakes about 40 times a minute all
+day, a needless battery cost. Add exponential backoff with jitter on repeated
+lock misses (reset when leadership is acquired) or hand leadership over through
+the BroadcastChannel, and test the retry schedule with a fake clock.
+
+### W3: Do not drop `kick()` hints that arrive while busy
+
+When `kick()` is called while a run is busy it returns and loses the hint. A
+change hint landing mid-step then waits up to the 60 s poll for the next sync
+pass. Record a pending re-kick while busy and run once more after the current
+pass if a hint arrived, with a test covering coalesced hints during a busy step
+and one arriving while idle.
+
+## Additional findings from the 2026-12-29 feeds pass
+
+This pass ran 41 hand-written synthetic publisher feeds through feed parsing
+and sanitization, then drove the real service on a test Postgres database with
+`httptest` feed servers to measure the life of a feed over a simulated year.
+The publisher set covered WordPress, Ghost, Substack, Medium, Blogger, Tumblr,
+Squarespace, Hugo, Jekyll, Drupal, Discourse, YouTube, Reddit, Mastodon,
+Bluesky, GitHub releases and commits, GitLab, a podcast with chapters, a
+headline-only newspaper, arXiv, Hacker News, a changelog without dates, Atom
+XHTML, RSS 1.0, JSON Feed 1.1, German ISO-8859-1, Japanese, Arabic, relative
+URLs, srcset, tracking parameters, duplicate items, rotating GUIDs, `xml:base`,
+bad dates, future dates, enclosure images and Media RSS. Two defects shared by
+several publishers were repaired in the in-flight PRs above: empty Atom bodies
+when only `media:description` is present (#371) and nil dates when the weekday
+is localized (#375); DTD-like text in CDATA was also repaired in #307.
+
+Life-of-feed measurements against the real service (entries after each phase):
+
+| Scenario | Entries | Result |
+| --- | --- | --- |
+| GUID changed once, same links and titles | 10 to 20 | 10 duplicates, 2 requests |
+| GUID changed every fetch, 5 fetches | 50 | 40 duplicates, 5 requests |
+| Whole archive re-sent with new dates | 10 | no duplicates, `published_at` rewritten on 10/10 |
+| Feed shortened to 3 entries | 10 kept | no loss, 2 requests |
+| Republished with small edits | 10 | no duplicates, content-hash update |
+| Moved with 301 | 1 | `permanent_redirect` recorded, no duplicates |
+| Moved with 302 | 1 | no `permanent_redirect`, no duplicates |
+| HTTP 410 for a fetch, then ok | 1 preserved | no loss |
+| HTML page for a day, then feed again | 1 preserved | no loss |
+| HTTP 500 for a fetch, then ok | 1 preserved | no loss |
+
+HTTPS upgrade and TLS certificate expiry still need a TLS test server with a
+controllable certificate; the 301-move and network-class failures cover the
+same no-loss and no-duplicate path. The pass also checked conditional
+requests/304, Retry-After and Cache-Control scheduling, per-host spacing, SSRF
+dial-time checks, deep-nesting bounds, legacy identity adoption, charset
+decoding, the sanitizer allowlist/srcset/URL policy and the YouTube/Reddit
+discovery mappings and found them sound.
+
+### F1: Strip tracking parameters from links inside article bodies
+
+The parser cleans item and GUID URLs of tracking parameters, but the sanitizer
+does not strip `fbclid` or `utm_*` from in-body `href`s. Changing sanitizer
+output alters stored content, so decide the rule and cache-version impact
+first. Acceptance: sanitization removes tracking parameters from body links
+while preserving relative URLs, fragments and signed URLs, with tests for
+`fbclid` and `utm_*`.
+
+### F2: Keep a useful link when the sanitizer drops an embed
+
+The sanitizer intentionally drops `iframe` and video embeds for safety, so a
+WordPress embed post keeps only its caption text. Preserve a safe fallback such
+as a link to the embed source or an enclosure, using the existing URL policy.
+Test an embed-only post and confirm the fallback does not bypass sanitization.
+
+### F3: Show all authors in multi-author feeds
+
+An arXiv feed entry renders only the first author in the author field. Preserve
+all authors or render a combined byline, with tests for feeds that send
+multiple authors and for entries that send only one.
+
+### F4: Promote Mastodon `media:content` images to the item image
+
+A Mastodon entry carries its image as `media:content` inside the body, but the
+item image stays empty. Promote it when the entry has no other image while
+keeping the in-body image, and add a fixture test.
+
+### F5: Do not strip literal markup-like plain text in descriptions
+
+The `looksLikeHTML` heuristic treats a plain-text description containing a
+literal `<!DOCTYPE` or tag-like text as HTML and loses the text. Narrow the
+heuristic to actual markup and add plain-text fixtures for doctype-like and
+tag-like descriptions.
+
+### F6: Adopt an entry when a publisher changes its GUID (owner decision)
+
+Measured cost of doing nothing: a one-time GUID change duplicates every
+article in the feed (10/10 above), and rotating the GUID every fetch duplicates
+10 per fetch (50 entries after 5 fetches). Proposed rule: on a fetch, when a
+new identity is absent but the feed contains an existing entry with the same
+URL and title and that entry's stored GUID is absent from the current document
+(the publisher replaced it), adopt it by updating `identity_hash` in place
+using the existing legacy-identity mechanism, keeping `first_seen` and `seq`.
+
+This needs an owner decision rather than a silent build: the identity rule is
+frozen, and URL plus title alone can conflate two genuinely different articles
+that reuse the same link and title (for example a recurring "Week in review").
+Acceptance if adopted: a regression proves two different articles with
+different content or title are never merged, and an unchanged article keeps
+its `first_seen` and `seq`.
+
+### F7: Decide whether re-sent archive dates may rewrite published_at (owner decision)
+
+Re-sending the whole archive with new dates leaves 10 entries with no
+duplicates but rewrites `published_at` on 10/10 unchanged articles. The current
+rule is that the publisher date wins; PR #327 only stops the date being nulled
+when a feed drops it. Decide whether an unchanged article should keep its
+stored date when the feed rewrites dates wholesale. Acceptance: a documented
+policy and regressions for a changed date on unchanged content, a dropped
+date, and a new entry with a new date.
+
+## Additional findings from the 2026-12-29 agents pass
+
+This pass reviewed the MCP server, CLI, `cmd/earnest`, Google Reader adapter,
+triage/undo and activity logs against baseline `85c7b450`, driving a local
+server with app, agent-api and agent-mcp tokens, twelve invented feeds and a
+compatibility password. The six findings above are in flight; one backlog item
+remains:
+
+### A1: Populate `newestItemTimestampUsec` in gReader unread-count
+
+`stream/items/unread-count` hardcodes `newestItemTimestampUsec: "0"` for
+every subscription and tag. Real Google Reader clients may use it to order
+unread feeds. Compute the maximum unread entry time in the same grouped query
+and add a regression with mixed read and unread entries. Low value; costs one
+aggregate per call.
+
+The pass also checked and found sound: MCP audience separation (an api-audience
+token on `/mcp` gets 401 with a clear detail, no auth gets 401 with
+`WWW-Authenticate`, the origin allowlist is enforced); `advance_position` and
+`annotate` replay with the same `operation_id`; `get_briefing` returns
+`generation`/`through_seq`/`has_more`, groups by cadence and marks stored text
+untrusted; the notify budget queues 3 sends and returns 429 with the budget
+object and CLI suffix on the 4th; triage and revert restore before-values and a human edit between them
+blocks the revert with 409; activity rows show `next_action`
+revert/cancel/nothing with reasons; `changes` head plus `--cursor` resume
+works; gReader ClientLogin, CSRF token checks, list ETags, id filters,
+contents, edit-tag, mark-all-as-read timestamp validation, unread-count and
+405/404 handling match `docs/greader.md`; token creation refuses human-only
+scopes for agents (the message now names the scope in #312); `whoami` masks
+the token.
+
 ## Additional performance candidates
 
-Code-reading claims from the review backlog that are not covered by R1-R46 or
-C1-C22.
+Code-reading claims from the review backlog that are not covered by the
+numbered entries above.
 Each needs a measurement (query plan, timing or a large-account trace) before
 it is redesigned.
 
@@ -1053,7 +1264,10 @@ it is redesigned.
 - **The web sync snapshot is one IndexedDB record.** Measured at 210k
   entries: about 3 s of main-thread long tasks per reading action
   (`web/src/sync/store.ts`). PR #267 (open) splits it into per-record
-  stores; the Mac and Android equivalents are O10.
+  stores and PR #304 (open) stops persisting unused raw entry copies; the Mac
+  and Android equivalents are O10. At 100k synthetic entries a full save still
+  took 16.2 s without raw copies in fake-indexeddb; measure in real Chrome
+  before bucketing records.
 - **Android builds an OkHttpClient per API instance.** Share one client and
   connection pool.
 - **Android re-parses subscription and mute JSON on the UI thread.**
@@ -1107,6 +1321,22 @@ it is redesigned.
 - Future-dated feed items keep their date (`internal/feed/date.go` says so).
   PR #251's review asked for a plausibility bound on publication dates; that
   needs a product decision covering `<published>` and `<updated>` alike.
+- The web client cache keeps entries, states and tombstones (`goneEntries`)
+  for the life of a generation. Client-side pruning would change resurrection
+  semantics (`mergeEntry` revives only through `goneEntries`), so it waits for
+  a server tombstone-expiry contract.
+- MCP `initialize` answers protocol version `2025-11-25` when a client offers
+  `2026-07-28` (SDK v1.9.1 supports both and tools work), so the version
+  wording in `docs/agents.md` stands.
+- CLI `briefing` defaults to the `today` (river) position while MCP
+  `get_briefing` defaults to view `briefing`; both are documented per surface
+  and unifying them would change behaviour.
+- `stream/items/ids` still accumulates up to 10,000 refs before encoding (about
+  16 bytes each); bodies stream in #383 and the small ref slice was left alone.
+- `list_entries`' `next_seq` is the last row's seq when paging forward and the
+  first page's lowest seq when paging backward; correct and described in the
+  schema, but an explicit example would help. `saved-searches show` rejects
+  `--limit` although search supports it, which `docs/cli.md` does not promise.
 
 ## Verification baseline
 
@@ -1171,3 +1401,36 @@ it is redesigned.
   DeepSeek helper reviews supplied the items marked *(unverified)*; LongCat
   returned HTTP 429 during the review phase, and the DeepSeek ingest slice
   produced no report. Physical Android devices were not used.
+- The 2026-12-29 web client engine pass reviewed `web/src/sync`, the IndexedDB
+  store, service worker, startup, memory, two-tab, offline, session-expiry and
+  generation-rotation paths and ran Node + fake-indexeddb micro-benchmarks at
+  1k, 20k and 100k synthetic entries. It found the server-side sync model and
+  store consistent with `docs/sync.md` on the paths read. Its PRs (#304, #306,
+  #322, #339, #360 and #376) each ran the full web suite, typecheck and lint;
+  CI was green on all six. #360 and #376 were closed in favour of #380 and
+  #345. A real-browser run at 100k entries was not performed (`earnest-app`
+  seeds only about 2k articles), so absolute IndexedDB timings, first paint,
+  time-to-reading, longest pause and hour-long memory in Chrome remain
+  unverified. No screenshots were needed: none of the changes alters visible
+  layout (D2 only suppresses an offline error banner).
+- The 2026-12-29 feeds pass ran 41 hand-written synthetic publisher feeds
+  through feed parsing and sanitization and the life-of-feed scenarios through
+  the real service on a test Postgres database with `httptest` servers. Its
+  eight draft PRs passed `go`, `web`, `image` and `compose` CI plus focused
+  package tests, gofmt and go vet. Full local CI, per-feed browser rendering
+  (the feed table came from the parsed and sanitized fields, not per-feed
+  screenshots) and HTTPS/TLS certificate expiry scenarios (which need a
+  controllable TLS test server) were not checked.
+- The 2026-12-29 agents pass reviewed the MCP server, CLI, `cmd/earnest`,
+  Google Reader adapter, triage/undo and activity logs against baseline
+  `85c7b450`. Live checks drove rebuilt branch binaries against disposable
+  Postgres databases and twelve invented feeds (360 entries, served locally):
+  clean CLI scope/revert-handle/MCP errors, `position`/`unkeep` and the
+  `briefing` advance, activity `order=desc`/`before_id` paging, and a 360-id
+  gReader contents request returning chunked JSON with unknown ids omitted and
+  a pre-body 400 on malformed ids. Branch tests (service, api, cli, mcp,
+  greader, cmd), `go vet ./...`, `gofmt -l cmd internal` and CI `go`, `web`,
+  `image` and `compose` passed; #382 also passed `android` and `kit`. GLM
+  review was skipped for drafts, so no reviewer findings were posted. Not
+  checked: Mac/Android clients, a real 10,000-id gReader request against a
+  200k-entry database, and the rule dry-run half of O6.
