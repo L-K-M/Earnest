@@ -488,9 +488,6 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 }
 @media (pointer: coarse) {
   .nav-link {min-height: 2.75rem}
-  label:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {min-block-size: var(--control)}
-  .empty-state p > a:only-child, .feed-title, .feed-edit > summary, .feed-site a, .front-coverage-list a {min-block-size: var(--control)}
-  .feed-site a {min-inline-size: var(--control)}
   .disclosure {width: 2.75rem; height: 2.75rem}
   button.small, .banner button, .toast-action, .toast-close {min-height: 2.75rem}
   .context-menu [role=menuitem] {min-height: 2.75rem}
@@ -639,6 +636,11 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .front-masthead, .front-agents, .front-sections, .front-session {padding-left: var(--s3); padding-right: var(--s3)}
   .front-tabs {overflow-x: auto}
   .front-tab {flex: 1 0 auto; text-align: center}
+}
+@media (pointer: coarse) {
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {min-block-size: var(--control)}
+  .empty-state p > a:only-child, .feed-title, .feed-edit > summary, .feed-site a, .front-coverage-list a {min-block-size: var(--control)}
+  .feed-site a {min-inline-size: var(--control)}
 }
 
 /* Search guidance sits under the form, on the same measure as the results. */

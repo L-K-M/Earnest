@@ -108,7 +108,11 @@ it('keeps remaining small controls at least 24px tall', () => {
   expect(ruleBody('\n.feed-edit > summary {')).toMatch(/min-block-size:\s*1\.5rem/)
   expect(ruleBody('\n.empty-state p > a:only-child {')).toMatch(/min-block-size:\s*1\.5rem/)
   expect(ruleBody('\nlabel:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {')).toMatch(/min-block-size:\s*1\.5rem/)
-  const coarse = css.slice(css.lastIndexOf('@media (pointer: coarse) {'))
+  const coarseStart = css.lastIndexOf('@media (pointer: coarse) {')
+  // Coarse overrides must come after the base rules or the later base rule
+  // wins the cascade and touch targets stay at 24px.
+  for (const selector of ['.front-coverage-list a {', '.feed-title {', '.feed-edit > summary {', '.feed-site a {', '.empty-state p > a:only-child {']) expect(css.indexOf(selector)).toBeLessThan(coarseStart)
+  const coarse = css.slice(coarseStart)
   const block = coarse.slice(0, coarse.indexOf('\n}\n'))
   for (const selector of ['.front-coverage-list a', '.feed-title', '.feed-edit > summary', '.feed-site a', '.empty-state p > a:only-child']) expect(block).toContain(selector)
   expect(block).toMatch(/label:has\(> input\[type=checkbox\]\)[^}]*min-block-size:\s*var\(--control\)/)
