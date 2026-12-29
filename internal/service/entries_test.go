@@ -521,6 +521,10 @@ func TestEntriesGetAndContent(t *testing.T) {
 	e3 := f.ingest(t, feed, "third", f.now().Add(-3*time.Hour))
 	f.setClock(entriesTestBase)
 	entriesTestState(t, f.db, human, e2, "shelf", "later")
+	if _, err := f.db.Pool().Exec(ctx, `UPDATE entries SET enclosures='[{"URL":"https://media.example.test/episode.mp3","Type":"audio/mpeg","Length":1234567}]'::jsonb WHERE id=$1`, e2); err != nil {
+		t.Fatal(err)
+	}
+	wantEnclosures := []Enclosure{{URL: "https://media.example.test/episode.mp3", Type: "audio/mpeg", Length: 1234567}}
 
 	t.Run("entry_fields_and_state", func(t *testing.T) {
 		got, err := f.s.Entry(ctx, f.a, e2)
@@ -532,6 +536,22 @@ func TestEntriesGetAndContent(t *testing.T) {
 		}
 		if got.State.Shelf.Value != syncmodel.Later || got.State.Shelf.Rev != 1 || got.State.Shelf.Source != syncmodel.SourceDeliberate {
 			t.Fatalf("state: %+v", got.State)
+		}
+		if !reflect.DeepEqual(got.Enclosures, wantEnclosures) {
+			t.Fatalf("detail enclosures: %+v", got.Enclosures)
+		}
+		page, err := f.s.Entries(ctx, f.a, EntryFilter{View: ViewAll})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed *Entry
+		for i := range page {
+			if page[i].ID == e2 {
+				listed = &page[i]
+			}
+		}
+		if listed == nil || !reflect.DeepEqual(listed.Enclosures, wantEnclosures) {
+			t.Fatalf("list enclosures: %+v", listed)
 		}
 		if _, err := f.s.Entry(ctx, f.a, e1+9999); !errors.Is(err, ErrNotFound) {
 			t.Fatal("missing entry readable", err)
@@ -554,6 +574,9 @@ func TestEntriesGetAndContent(t *testing.T) {
 		}
 		if !got[0].Deleted {
 			t.Fatal("tombstone not flagged")
+		}
+		if !reflect.DeepEqual(got[2].Enclosures, wantEnclosures) {
+			t.Fatalf("batch enclosures: %+v", got[2].Enclosures)
 		}
 		got, err = f.s.GetByIDs(ctx, other, []int64{e1, e2})
 		if err != nil || len(got) != 0 {

@@ -10,6 +10,7 @@ import {Summary} from './pipeline/Pipeline'
 import {SendActions} from './integrations/Integrations'
 import {Icon} from './Icon'
 import {longDate} from './format'
+import {Enclosures} from './Enclosures'
 
 // A shortcut reminder for the toolbar's spare room: keys pressed alone and
 // what they do, such as j and k for the next or previous article.
@@ -169,6 +170,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
         <h2 id={`${ids}-title`} ref={title} tabIndex={-1} dir="auto">{original ? <a href={original} target="_blank" rel="noopener noreferrer">{entry.title || 'Untitled'}</a> : (entry.title || 'Untitled')}</h2>
         <p className="article-meta"><span dir="auto">{subscription?.title || 'Feed'}</span>{entry.author && <> · <span dir="auto">{entry.author}</span></>}{date && <> · <time dateTime={date}>{longDate(date)}</time></>}{shelf && <> · <span className="chip" data-tone={state.shelf.value === 'done' ? 'green' : 'amber'}>{shelf}</span></>}{state.kept.value === true && <> · <span className="chip" data-tone="plum">Kept</span></>}</p>
       </header>
+      <Enclosures entry={entry} />
       <Summary entryID={entry.id}/>
       {error && <p role="alert" className="banner problem inline">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
       {/* While offline the query is disabled and keeps its error; its Try

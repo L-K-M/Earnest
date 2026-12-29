@@ -92,6 +92,43 @@ it('offers a configured integration send in the article toolbar, but not an unco
   }
 })
 
+
+it('plays safe audio and video enclosures inline without preloading them', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An episode', url: 'https://publisher.test/episode', enclosures: [
+    {url: 'https://media.example.test/episode.mp3', type: 'audio/mpeg; charset=binary', length: 1234567},
+    {url: 'https://media.example.test/clip', type: 'video/mp4'},
+    {url: 'javascript:alert(1)', type: 'audio/mpeg'},
+    {url: 'https://user:secret@media.example.test/private.mp3', type: 'audio/mpeg'},
+  ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const attachments = screen.getByRole('region', {name: 'Attachments'})
+  const audio = container.querySelectorAll('audio')
+  const video = container.querySelectorAll('video')
+  expect(audio).toHaveLength(1)
+  expect(audio[0].getAttribute('src')).toBe('https://media.example.test/episode.mp3')
+  expect(audio[0].getAttribute('preload')).toBe('none')
+  expect(video).toHaveLength(1)
+  expect(video[0].getAttribute('src')).toBe('https://media.example.test/clip')
+  expect(video[0].getAttribute('preload')).toBe('none')
+  expect(within(attachments).getByRole('link', {name: 'Open audio attachment'}).getAttribute('href')).toBe('https://media.example.test/episode.mp3')
+  expect(within(attachments).getByRole('link', {name: 'Open video attachment'}).getAttribute('href')).toBe('https://media.example.test/clip')
+  expect(attachments.textContent).toContain('1.2 MB')
+  expect(attachments.textContent).not.toContain('private.mp3')
+  expect(container.querySelector('script')).toBeNull()
+})
+
+it('leaves the attachment section out when the article has none', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', enclosures: [] as NonNullable<Entry['enclosures']>, state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  expect(screen.queryByRole('region', {name: 'Attachments'})).toBeNull()
+})
+
 it('shows a decorative reading progress edge without hiding the article',() => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
   const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry

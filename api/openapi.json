@@ -992,6 +992,28 @@
         "additionalProperties": false,
         "type": "object"
       },
+      "Enclosure": {
+        "additionalProperties": false,
+        "properties": {
+          "length": {
+            "description": "Declared byte length, zero when the publisher omitted it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "description": "Declared MIME type, when the publisher supplied one.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Absolute http(s) address of the attached media or document.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "EntriesPage": {
         "additionalProperties": false,
         "properties": {
@@ -1040,6 +1062,16 @@
           },
           "deleted": {
             "type": "boolean"
+          },
+          "enclosures": {
+            "description": "Media and document attachments the publisher declared for the article.",
+            "items": {
+              "$ref": "#/components/schemas/Enclosure"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "feed_id": {
             "format": "int64",

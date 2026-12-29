@@ -92,6 +92,7 @@ type Entry struct {
 	Blurb          *string
 	URL            string
 	Author         string
+	Enclosures     []Enclosure
 	Rev            uint64
 	Deleted        bool
 	State          syncmodel.State
@@ -182,9 +183,15 @@ func (s *Service) Entries(ctx context.Context, a Actor, f EntryFilter) ([]Entry,
 		var e Entry
 		var seq int64
 		var rev int64
+		var enclosures []byte
 		if err := rows.Scan(&e.ID, &e.SubscriptionID, &e.FeedID, &seq, &e.FirstSeenAt,
-			&e.PublishedAt, &e.UpdatedAt, &e.Title, &e.URL, &e.Author, &rev, &e.Deleted); err != nil {
+			&e.PublishedAt, &e.UpdatedAt, &e.Title, &e.URL, &e.Author, &enclosures, &rev, &e.Deleted); err != nil {
 			return nil, fmt.Errorf("scan entry: %w", err)
+		}
+		var err error
+		e.Enclosures, err = decodeEnclosures(enclosures)
+		if err != nil {
+			return nil, fmt.Errorf("decode entry %d enclosures: %w", e.ID, err)
 		}
 		e.Seq = uint64(seq)
 		e.Rev = uint64(rev)
@@ -224,7 +231,10 @@ func (s *Service) Entry(ctx context.Context, a Actor, id int64) (Entry, error) {
 	if len(rows) == 0 {
 		return Entry{}, ErrNotFound
 	}
-	e := entryFromRow(rows[0])
+	e, err := entryFromRow(rows[0])
+	if err != nil {
+		return Entry{}, err
+	}
 	states, err := store.LoadStates(ctx, s.store.Pool(), principal, []int64{id})
 	if err != nil {
 		return Entry{}, err
@@ -302,7 +312,10 @@ func (s *Service) getByIDs(ctx context.Context, a Actor, ids []int64, withConten
 		if !ok {
 			continue
 		}
-		e := entryFromRow(r)
+		e, err := entryFromRow(r)
+		if err != nil {
+			return nil, err
+		}
 		e.State = states[id]
 		if withContent && !e.Deleted {
 			if c, ok := content[id]; ok {
@@ -425,7 +438,25 @@ func (s *Service) ContentBodies(ctx context.Context, a Actor, ids []int64) (map[
 	return out, nil
 }
 
-func entryFromRow(r store.EntryRow) Entry {
+func decodeEnclosures(raw []byte) ([]Enclosure, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var enclosures []Enclosure
+	if err := json.Unmarshal(raw, &enclosures); err != nil {
+		return nil, err
+	}
+	if len(enclosures) == 0 {
+		return nil, nil
+	}
+	return enclosures, nil
+}
+
+func entryFromRow(r store.EntryRow) (Entry, error) {
+	enclosures, err := decodeEnclosures(r.Enclosures)
+	if err != nil {
+		return Entry{}, fmt.Errorf("decode entry %d enclosures: %w", r.ID, err)
+	}
 	return Entry{
 		ID:             r.ID,
 		SubscriptionID: r.SubscriptionID,
@@ -437,9 +468,10 @@ func entryFromRow(r store.EntryRow) Entry {
 		Title:          r.Title,
 		URL:            r.URL,
 		Author:         r.Author,
+		Enclosures:     enclosures,
 		Rev:            uint64(r.Rev),
 		Deleted:        r.Deleted,
-	}
+	}, nil
 }
 
 // statePrincipal resolves whose entry_state a read resolves against: the
@@ -683,7 +715,7 @@ func (s *Service) entryPageQuery(ctx context.Context, a Actor, f EntryFilter, pr
 		order = "DESC"
 	}
 	sql := `SELECT e.id, s.id, e.feed_id, e.seq, e.first_seen_at, e.published_at, e.updated_at,
-		e.title, COALESCE(e.url, ''), e.author, COALESCE(er.rev, 0), e.deleted_at IS NOT NULL
+		e.title, COALESCE(e.url, ''), e.author, e.enclosures, COALESCE(er.rev, 0), e.deleted_at IS NOT NULL
 		FROM entries e
 		JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = $1 AND s.deleted_at IS NULL
 		LEFT JOIN entry_revisions er ON er.user_id = $1 AND er.entry_id = e.id

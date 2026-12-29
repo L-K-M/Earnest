@@ -48,8 +48,12 @@ func TestAppPolicyAndFallback(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d", w.Code)
 	}
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-src https://content.example") {
-		t.Fatalf("CSP = %q", w.Header().Get("Content-Security-Policy"))
+	policy := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "frame-src https://content.example") {
+		t.Fatalf("CSP = %q", policy)
+	}
+	if !strings.Contains(policy, "media-src 'self' http: https:") {
+		t.Fatalf("CSP does not permit enclosure playback: %q", policy)
 	}
 }
 
