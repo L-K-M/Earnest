@@ -19,6 +19,7 @@ import (
 //     domain mutations;
 //  2. rev_counters rows, in ascending user_id (AllocateCounters);
 //  3. all other row locks, in whatever order the statements run.
+//
 // Taking the seq lock first is what makes the order deadlock-free: only one
 // mutation transaction holds it at a time, so its later row locks cannot
 // interleave with another mutation's. Transactions that never allocate
