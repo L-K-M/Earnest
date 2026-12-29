@@ -72,7 +72,7 @@ func (s *Service) RetainChanges(ctx context.Context, now time.Time, retention ti
 // retentionBatch bounds one core-locked sweep pass. Every pass is its own
 // transaction, so LockCore is released between passes and a concurrent
 // mutation waits at most one batch instead of the whole backlog.
-const retentionBatch = 2000
+const retentionBatch = 1000
 
 // RetainEntries tombstones entries older than retention once every active
 // subscriber's threshold permits: a user settings retention_days overrides the
