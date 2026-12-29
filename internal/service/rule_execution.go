@@ -15,6 +15,11 @@ import (
 
 var errRulePredicateChanged = errors.New("rule predicate changed during preparation")
 
+// errRuleEntryChanged reports that the entry's stored content version moved on
+// between preparation and the apply transaction, so prepared model data
+// belongs to an older version and must not act on the current one.
+var errRuleEntryChanged = errors.New("rule entry changed during preparation")
+
 // executeRuleJob isolates failures to one rule, so other rules can still run.
 func (s *Service) executeRuleJob(ctx context.Context, userID, ruleID, feedID int64, ids []int64, generation ...string) error {
 	if len(generation) > 0 {
@@ -80,8 +85,20 @@ func (s *Service) executeRuleJob(ctx context.Context, userID, ruleID, feedID int
 func (s *Service) applyRule(ctx context.Context, human Actor, rule Rule, entry ruleEntry, generation ...string) error {
 	for {
 		err := s.applyPreparedRule(ctx, human, &rule, entry, generation...)
-		if !errors.Is(err, errRulePredicateChanged) {
+		if !errors.Is(err, errRulePredicateChanged) && !errors.Is(err, errRuleEntryChanged) {
 			return err
+		}
+		if errors.Is(err, errRuleEntryChanged) {
+			// The prepared verdict belongs to an older content version:
+			// reload the entry and re-evaluate everything against it.
+			reloaded, reloadErr := s.ruleEntries(ctx, human.UserID, time.Time{}, []int64{entry.ID})
+			if reloadErr != nil {
+				return reloadErr
+			}
+			if len(reloaded) == 0 {
+				return nil
+			}
+			entry = reloaded[0]
 		}
 
 		var ready bool
@@ -116,6 +133,15 @@ func (s *Service) applyPreparedRule(ctx context.Context, human Actor, rule *Rule
 			if generation[0] != current.Generation {
 				return nil
 			}
+		}
+		// Model data was prepared outside this transaction. A publisher update
+		// in between must not let a verdict on the old version act on the new.
+		var entryCurrent bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE id=$1 AND deleted_at IS NULL AND content_hash IS NOT DISTINCT FROM $2 AND title=$3)`, entry.ID, entry.ContentHash, entry.Title).Scan(&entryCurrent); err != nil {
+			return fmt.Errorf("check rule entry version: %w", err)
+		}
+		if !entryCurrent {
+			return errRuleEntryChanged
 		}
 		var enabled bool
 		var predicate, actions []byte
