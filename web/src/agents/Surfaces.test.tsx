@@ -93,3 +93,33 @@ it('shows a placeholder, not unavailable, while cited entries load',async()=>{
  mount(<TodayAgents since="2026-01-01T00:00:00Z" onOpen={vi.fn()}/>)
  expect(await screen.findByText('Article 12…')).toBeTruthy()
 })
+
+it('offers the action filter as a select of known action names',async()=>{
+ vi.mocked(request).mockImplementation(async path=>path==='/v1/agents'?[]:path.startsWith('/v1/activity?')?{activities:[]}:[])
+ mount(<ActivityScreen/>)
+ const select=await screen.findByLabelText('Action')
+ expect(select.tagName).toBe('SELECT')
+ const options=[...select.querySelectorAll('option')].map(option=>option.value)
+ expect(options).toContain('')
+ expect(options).toContain('state.updated')
+ expect(options).toContain('notification.created')
+ expect(options).toContain('annotation.updated')
+ // Choosing an action filters the request.
+ fireEvent.change(select,{target:{value:'state.updated'}})
+ await waitFor(()=>expect(vi.mocked(request).mock.calls.some(([path])=>String(path).includes('action=state.updated'))).toBe(true))
+})
+
+it('hides the release button when no notification is held',async()=>{
+ const delivered={...notification,status:'delivered'}
+ vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/notifications?')?[delivered]:path==='/v1/bootstrap'?{generation:'g'}:{})
+ mount(<Notifications onOpen={vi.fn()} onOpenSettings={vi.fn()}/>)
+ await screen.findByText(/Scout · alert/)
+ expect(screen.queryByRole('button',{name:'Release current notifications'})).toBeNull()
+})
+
+it('shows the release button when a notification is held',async()=>{
+ vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/notifications?')?[notification]:path==='/v1/bootstrap'?{generation:'g'}:{})
+ mount(<Notifications onOpen={vi.fn()} onOpenSettings={vi.fn()}/>)
+ await screen.findByText(/Scout · alert/)
+ expect(screen.getByRole('button',{name:'Release current notifications'})).toBeTruthy()
+})
