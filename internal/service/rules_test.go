@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -429,5 +430,46 @@ func TestLegacyRuleJobMigratesAndExecutes(t *testing.T) {
 	}
 	if notifications != 1 || pending != 0 {
 		t.Fatalf("notifications=%d pending=%d", notifications, pending)
+	}
+}
+
+func TestEachRuleEntryStreamsRows(t *testing.T) {
+	f := newCoreFixture(t, storetest.NewTemplate(t))
+	ctx := context.Background()
+	ingested := []int64{}
+	for i := 0; i < 5; i++ {
+		ingested = append(ingested, f.ingest(t, fmt.Sprintf("stream %d", i)))
+	}
+	var got []int64
+	err := f.s.eachRuleEntry(ctx, f.a.UserID, time.Time{}, nil, func(e ruleEntry) error {
+		got = append(got, e.ID)
+		if e.Body == "" {
+			return fmt.Errorf("entry %d arrived without its body", e.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Newest sequence first, every row delivered exactly once.
+	want := []int64{ingested[4], ingested[3], ingested[2], ingested[1], ingested[0]}
+	if !slices.Equal(got, want) {
+		t.Fatalf("streamed %v, want %v", got, want)
+	}
+	// The id filter still applies while streaming.
+	got = nil
+	if err := f.s.eachRuleEntry(ctx, f.a.UserID, time.Time{}, []int64{ingested[1]}, func(e ruleEntry) error {
+		got = append(got, e.ID)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []int64{ingested[1]}) {
+		t.Fatalf("filtered stream %v", got)
+	}
+	// A callback error stops the scan and propagates.
+	sentinel := errors.New("stop")
+	if err := f.s.eachRuleEntry(ctx, f.a.UserID, time.Time{}, nil, func(ruleEntry) error { return sentinel }); !errors.Is(err, sentinel) {
+		t.Fatalf("callback error = %v, want %v", err, sentinel)
 	}
 }

@@ -46,18 +46,15 @@ func (s *Service) executeRuleJob(ctx context.Context, userID, ruleID, feedID int
 		if err := ValidateRule(rule.Predicate, rule.Actions); err != nil {
 			return err
 		}
-		entries, err := s.ruleEntries(ctx, userID, time.Time{}, ids)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
+		err := s.eachRuleEntry(ctx, userID, time.Time{}, ids, func(entry ruleEntry) error {
 			var ready bool
+			var err error
 			entry, ready, err = s.prepareModelPredicates(ctx, userID, rule.Predicate, entry)
 			if err != nil {
 				return err
 			}
 			if !ready {
-				continue
+				return nil
 			}
 			if entry.FeedID == feedID && matchesRule(rule.Predicate, entry) {
 				confirmed, err := s.confirmWatch(ctx, userID, rule, entry)
@@ -65,12 +62,16 @@ func (s *Service) executeRuleJob(ctx context.Context, userID, ruleID, feedID int
 					return err
 				}
 				if !confirmed {
-					continue
+					return nil
 				}
 				if err := s.applyRule(ctx, a, rule, entry, generation...); err != nil {
 					return fmt.Errorf("rule %d: %w", rule.ID, err)
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 		break
 	}
