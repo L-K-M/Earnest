@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/L-K-M/Earnest/internal/hostname"
+	"golang.org/x/net/idna"
 )
 
 const UserAgentFormat = "Earnest/%s (+https://github.com/L-K-M/Earnest)"
@@ -240,7 +241,7 @@ func (c *Client) Do(request *http.Request, p Policy) (*Result, error) {
 			return nil, classified(RedirectLoop, errors.New("redirect loop"))
 		}
 		seen[req.URL.String()] = true
-		release, err := c.acquire(ctx, strings.ToLower(req.URL.Hostname()))
+		release, err := c.acquire(ctx, req.URL.Hostname())
 		if err != nil {
 			return nil, classifyNetwork(err)
 		}
@@ -539,7 +540,24 @@ func (c *Client) newTransport(protocol Protocol) *http.Transport {
 		return nil, last
 	}}
 }
+
+// limiterKey canonicalises a host for the per-host limiter, so one server
+// has one spacing window whatever spelling a feed used. ASCII case folds, a
+// single final dot is dropped, IP literals take their canonical form and
+// IDNA names fold to their punycode; all of these dial the same server.
+func limiterKey(host string) string {
+	host = strings.TrimSuffix(hostname.Lower(host), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Unmap().String()
+	}
+	if ascii, err := idna.ToASCII(host); err == nil && ascii != "" {
+		return hostname.Lower(ascii)
+	}
+	return host
+}
+
 func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
+	host = limiterKey(host)
 	c.mu.Lock()
 	h := c.hosts[host]
 	if h == nil {
