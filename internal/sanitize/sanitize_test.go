@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -529,6 +530,9 @@ func FuzzSanitize(f *testing.F) {
 	for _, seed := range seeds {
 		f.Add(seed)
 	}
+	for _, seed := range hostileSeeds(f) {
+		f.Add(seed)
+	}
 	if files, err := filepath.Glob(corpusDir + "/*.html"); err == nil {
 		for _, file := range files {
 			if content, err := os.ReadFile(file); err == nil {
@@ -540,16 +544,12 @@ func FuzzSanitize(f *testing.F) {
 	f.Fuzz(func(t *testing.T, input string) {
 		doc, err := Sanitize(base, input)
 		if err != nil {
-			return // fail closed is a valid outcome
+			if errors.Is(err, ErrUnstable) {
+				return // fail closed is a valid outcome
+			}
+			t.Fatalf("Sanitize(%q): %v", input, err)
 		}
 		assertSafeHTML(t, doc.HTML)
-
-		again, err := Sanitize(base, doc.HTML)
-		if err != nil {
-			t.Fatalf("re-sanitize(%q): %v", doc.HTML, err)
-		}
-		if again.HTML != doc.HTML {
-			t.Errorf("not idempotent:\n first  %q\n second %q", doc.HTML, again.HTML)
-		}
+		assertSanitizedTree(t, base, doc.HTML)
 	})
 }
