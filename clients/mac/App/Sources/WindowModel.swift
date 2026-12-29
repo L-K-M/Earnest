@@ -1089,9 +1089,10 @@ enum ListScope: Hashable {
 
     /// Change a feed's cadence with an undoable step.
     func setCadence(_ feed: FeedInfo, _ cadence: String) {
-        let previous = feed.cadence
-        guard previous != cadence else { return }
-        app.setCadence(feed.id, cadence)
+        guard feed.cadence != cadence else { return }
+        // Undo returns to the server-confirmed value, not a previous
+        // optimistic edit that may never have been sent.
+        let previous = app.setCadence(feed.id, cadence) ?? feed.cadence
         guard let undoManager else { return }
         let session = app.session
         undoManager.registerUndo(withTarget: self) { window in
