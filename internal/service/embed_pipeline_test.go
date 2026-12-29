@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,7 @@ type pipelineProvider struct {
 	classifier string
 	invalidFor string
 	failFor    string
+	badEmbed   string
 }
 
 func (p *pipelineProvider) requests() []string {
@@ -44,6 +46,7 @@ func (p *pipelineProvider) serve(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.received = append(p.received, string(body))
 	classification := p.classifier
+	badEmbed := p.badEmbed
 	if p.invalidFor != "" && strings.Contains(string(body), p.invalidFor) {
 		classification = `{"labels":"refused"}`
 	}
@@ -60,6 +63,11 @@ func (p *pipelineProvider) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
 			http.Error(w, "decode", 400)
+			return
+		}
+		if badEmbed != "" && strings.Contains(string(body), badEmbed) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "usage": map[string]int{"prompt_tokens": 10}})
 			return
 		}
 		data := []map[string]any{}
@@ -366,5 +374,122 @@ func TestClassifierBudgetPausePreservesFailureAttempts(t *testing.T) {
 	p.mu.Unlock()
 	if n, err := f.s.RunPipeline(ctx, 1); err != nil || n != 1 {
 		t.Fatalf("resume: %d %v", n, err)
+	}
+}
+
+func TestEmbeddingFailureDoesNotStarveQueue(t *testing.T) {
+	f := newCoreFixture(t, storetest.NewTemplate(t))
+	bad := f.ingest(t, "embed-refusal-sentinel")
+	healthy := f.ingest(t, "healthy embed article")
+	p := &pipelineProvider{badEmbed: "embed-refusal-sentinel"}
+	ctx := pipelineTestContext(t, f.db, p, []llm.Task{llm.TaskEmbed}, 0)
+	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("first pass: processed=%d err=%v, want the healthy article embedded", n, err)
+	}
+	var vectors int
+	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM embeddings WHERE entry_id=$1`, healthy).Scan(&vectors); err != nil || vectors != 1 {
+		t.Fatalf("healthy vector: count=%d err=%v", vectors, err)
+	}
+	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM embeddings WHERE entry_id=$1`, bad).Scan(&vectors); err != nil || vectors != 0 {
+		t.Fatalf("bad vector: count=%d err=%v", vectors, err)
+	}
+	var deferred int
+	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='embed' AND unique_key=$1 AND attempts=1 AND run_at>now()`, fmt.Sprintf("embed/%d", bad)).Scan(&deferred); err != nil || deferred != 1 {
+		t.Fatalf("deferred job: count=%d err=%v", deferred, err)
+	}
+	calls := len(p.requests())
+	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 || len(p.requests()) != calls {
+		t.Fatalf("before due: processed=%d calls=%d want %d err=%v", n, len(p.requests()), calls, err)
+	}
+	for attempt := 2; attempt <= 3; attempt++ {
+		if _, err := f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind='embed' AND unique_key=$1`, fmt.Sprintf("embed/%d", bad)); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 {
+			t.Fatalf("retry %d: processed=%d err=%v", attempt, n, err)
+		}
+	}
+	calls = len(p.requests())
+	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 || len(p.requests()) != calls {
+		t.Fatalf("exhausted retry still ran: processed=%d calls=%d want %d err=%v", n, len(p.requests()), calls, err)
+	}
+	var attempts int
+	if err := f.db.Pool().QueryRow(ctx, `SELECT attempts FROM jobs WHERE kind='embed' AND unique_key=$1 AND run_at='infinity'`, fmt.Sprintf("embed/%d", bad)).Scan(&attempts); err != nil || attempts != 3 {
+		t.Fatalf("exhausted job: attempts=%d err=%v", attempts, err)
+	}
+	// A changed source gets a fresh attempt rather than staying deferred.
+	p.mu.Lock()
+	p.badEmbed = ""
+	p.mu.Unlock()
+	if _, err := f.db.Pool().Exec(ctx, `UPDATE entries SET title='corrected' WHERE id=$1`, bad); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("updated source: processed=%d err=%v", n, err)
+	}
+	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='embed'`).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("stale job: count=%d err=%v", attempts, err)
+	}
+}
+
+// An outage says nothing about the articles that waited through it. However
+// long it lasts they are tried again, and one pass does not knock on a dead
+// provider once for every waiting article.
+func TestProviderOutageDoesNotGiveUpOnArticles(t *testing.T) {
+	for _, tc := range []struct {
+		kind, results string
+		task          llm.Task
+	}{
+		{"embed", "embeddings", llm.TaskEmbed},
+		{"classify", "classifier_results", llm.TaskClassify},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f := newCoreFixture(t, storetest.NewTemplate(t))
+			const articles = 5
+			for i := range articles {
+				f.ingest(t, fmt.Sprintf("outage article %d", i))
+			}
+			p := &pipelineProvider{classifier: `{"labels":["news"]}`, failFor: "outage article"}
+			ctx := pipelineTestContext(t, f.db, p, []llm.Task{tc.task}, 0)
+			if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 || len(p.requests()) != pipelineOutageStop {
+				t.Fatalf("first pass: processed=%d calls=%d err=%v, want %d calls", n, len(p.requests()), err, pipelineOutageStop)
+			}
+			due := func() {
+				t.Helper()
+				if _, err := f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind=$1`, tc.kind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 * pipelineMaxAttempts {
+				due()
+				if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 {
+					t.Fatalf("outage pass: processed=%d err=%v", n, err)
+				}
+			}
+			var attempts, abandoned int
+			if err := f.db.Pool().QueryRow(ctx, `SELECT max(attempts),count(*) FILTER (WHERE run_at>now()+interval '7 hours') FROM jobs WHERE kind=$1`, tc.kind).Scan(&attempts, &abandoned); err != nil || attempts <= pipelineMaxAttempts || abandoned != 0 {
+				t.Fatalf("after the outage: attempts=%d abandoned=%d err=%v", attempts, abandoned, err)
+			}
+			p.mu.Lock()
+			p.failFor = ""
+			p.mu.Unlock()
+			due()
+			if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != articles {
+				t.Fatalf("recovery: processed=%d err=%v, want %d", n, err, articles)
+			}
+			var results, jobs int
+			if err := f.db.Pool().QueryRow(ctx, `SELECT (SELECT count(*) FROM `+tc.results+`),(SELECT count(*) FROM jobs WHERE kind=$1)`, tc.kind).Scan(&results, &jobs); err != nil || results != articles || jobs != 0 {
+				t.Fatalf("results=%d jobs=%d err=%v", results, jobs, err)
+			}
+		})
+	}
+}
+
+func TestPipelineBackoffGrowsToItsCap(t *testing.T) {
+	want := map[int]time.Duration{1: time.Minute, 2: 2 * time.Minute, 9: 256 * time.Minute, 10: 6 * time.Hour, 5000: 6 * time.Hour}
+	for attempts, delay := range want {
+		if got := pipelineBackoff(attempts); got != delay {
+			t.Errorf("attempt %d waits %s, want %s", attempts, got, delay)
+		}
 	}
 }

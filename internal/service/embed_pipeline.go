@@ -126,6 +126,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
+		outages := 0
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -146,12 +147,24 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 					break
 				}
 				if err != nil {
-					return processed, err
+					if deferErr := s.deferEmbedding(ctx, entry, model, err); deferErr != nil {
+						return processed, deferErr
+					}
+					if articleFault(err) {
+						outages = 0
+					} else if outages++; outages == pipelineOutageStop {
+						break
+					}
+					continue
 				}
+				outages = 0
 				dims, values = vector.SourceDimensions, vector.Values
 			}
 			if err := s.store.EmbedSave(ctx, entry, model, hash[:], dims, values); err != nil {
 				return processed, err
+			}
+			if _, err := s.store.Pool().Exec(ctx, `DELETE FROM jobs WHERE unique_key=$1 AND kind='embed'`, embeddingRetryKey(entry.ID)); err != nil {
+				return processed, fmt.Errorf("clear embedding retry: %w", err)
 			}
 			processed++
 		}
@@ -165,6 +178,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
+		outages := 0
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -179,11 +193,17 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				break
 			}
 			if err != nil {
-				if deferErr := s.deferClassifier(ctx, entry, model); deferErr != nil {
+				if deferErr := s.deferClassifier(ctx, entry, model, err); deferErr != nil {
 					return processed, deferErr
+				}
+				if articleFault(err) {
+					outages = 0
+				} else if outages++; outages == pipelineOutageStop {
+					break
 				}
 				continue
 			}
+			outages = 0
 			hash := content.Hash()
 			if err := s.store.ClassifySave(ctx, entry, model, pipeline.ClassifierPromptVersion, hash[:], labels); err != nil {
 				return processed, err
