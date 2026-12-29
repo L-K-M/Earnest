@@ -13,17 +13,35 @@ const op = () => JSON.stringify({op_id: crypto.randomUUID()})
 const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong.'
 const targetID = (target: unknown): number | undefined => typeof target === 'object' && target !== null && 'id' in target && typeof target.id === 'number' ? target.id : undefined
 
+// The action names the server writes to the activity log. The filter is a
+// select of these rather than free text, so a typo cannot silently match
+// nothing.
+const ACTIVITY_ACTIONS: readonly {value: string; label: string}[] = [
+  {value: 'state.updated', label: 'Article state changed'},
+  {value: 'position.updated', label: 'Reading position changed'},
+  {value: 'annotation.updated', label: 'Note added or edited'},
+  {value: 'annotation.deleted', label: 'Note deleted'},
+  {value: 'annotation.reverted', label: 'Note change reverted'},
+  {value: 'notification.created', label: 'Notification sent'},
+  {value: 'notification.cancelled', label: 'Notification cancelled'},
+  {value: 'label.added', label: 'Label added'},
+  {value: 'label.removed', label: 'Label removed'},
+]
+
+// History surfaces fetch a bounded recent window, not the complete log. A
+// account with years of activity must not trigger unbounded initial requests.
+const MAX_HISTORY_PAGES = 3
+
 function useActivities(query = '') {
   return useQuery({queryKey:['activity', query], queryFn: async ({signal}) => {
     const rows: Activity[] = []
     let after = 0
-    let more = true
-    while (more) {
+    for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
       const params = new URLSearchParams(query); params.set('limit', '1000'); params.set('after_id', String(after))
-      const page = await request<components['schemas']['ActivityPage']>(`/v1/activity?${params}`, {signal})
-      const batch = page.activities ?? []; rows.push(...batch)
-      more = batch.length === 1000
-      if (more) after = batch[batch.length - 1].id
+      const result = await request<components['schemas']['ActivityPage']>(`/v1/activity?${params}`, {signal})
+      const batch = result.activities ?? []; rows.push(...batch)
+      if (batch.length < 1000) break
+      after = batch[batch.length - 1].id
     }
     return rows
   }})
@@ -83,18 +101,25 @@ function ActivityRows({rows}: {rows:Activity[]}) {
     } catch (error) { setError(error instanceof RequestError && error.status === 409 ? 'You changed it since this action. It could not be reverted or cancelled.' : message(error)) }
     finally {setPending(null)}
   }
+  // Group in one pass with push; spreading the array per row is quadratic.
   const groups = new Map<string, Activity[]>()
-  for (const row of rows) {const key = `${row.principal_id}:${row.principal_name}`; groups.set(key, [...(groups.get(key) ?? []), row])}
+  for (const row of rows) {
+    const key = `${row.principal_id}:${row.principal_name}`
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
   return <>{error && <p role="alert">{error}</p>}{[...groups].map(([key, items])=><section key={key}><h3>{items[0].principal_name}</h3><ul>{items.map(row=><li key={row.id}><span>{describe(row)} · {new Date(row.created_at).toLocaleString()}</span>{row.next_action === 'revert' || row.next_action === 'cancel' ? <button disabled={pending !== null} onClick={()=>{void act(row)}}>{row.next_action === 'revert' ? 'Revert' : 'Cancel'}</button> : <span> · Nothing to do{row.reason ? `: ${row.reason}` : ''}</span>}{row.action === 'notification.created' && row.reason === 'notification is delivered' && <p>Delivered notifications can't be recalled.</p>}</li>)}</ul></section>)}</>
 }
 
 async function agentChanges(since:string, signal:AbortSignal): Promise<Activity[]> {
   const all: Activity[] = []
-  for (;;) {
-    const page = await request<Activity[] | null>(`/v1/activity/agent-changes?since=${encodeURIComponent(since)}&after_id=${all.at(-1)?.id ?? 0}&limit=1000`, {signal}) ?? []
-    all.push(...page)
-    if (page.length < 1000) return all
+  for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
+    const batch = await request<Activity[] | null>(`/v1/activity/agent-changes?since=${encodeURIComponent(since)}&after_id=${all.at(-1)?.id ?? 0}&limit=1000`, {signal}) ?? []
+    all.push(...batch)
+    if (batch.length < 1000) break
   }
+  return all
 }
 
 export function TodayAgents({since, onOpen}: {since:string; onOpen:(entry:Entry)=>void}) {
@@ -126,7 +151,7 @@ export function ActivityScreen({filters, onFilters}: {filters?: ActivityFilters;
   const activity = useActivities(params.toString())
   const agents = useQuery({queryKey:['agents'], queryFn:({signal})=>request<AgentNotificationStatus[] | null>('/v1/agents',{signal})})
   const filtered = Boolean(principal || action || since)
-  return <section className="activity" aria-labelledby="activity-title"><div className="page-header"><h2 id="activity-title">Activity</h2><p className="muted">Every change an agent or rule made, and what you can still undo.</p></div><section><h3>Agents</h3>{agents.error && <p role="alert">{agents.error.message}</p>}{agents.isPending ? <p>Loading agents…</p> : <ul>{agents.data?.map(agent=><li key={agent.principal_id}>{agent.name} · {agent.muted ? 'Muted' : 'Unmuted'} · {agent.used_today} notifications today</li>)}</ul>}</section><label>Agent <select value={principal} onChange={e=>setPrincipal(e.target.value)}><option value="">All agents</option>{(agents.data ?? []).map(agent=><option key={agent.principal_id} value={String(agent.principal_id)}>{agent.name}</option>)}</select></label><label>Action <input value={action} onChange={e=>setAction(e.target.value)}/></label><label>Since <input type="date" value={since} onChange={e=>setSince(e.target.value)}/></label>{activity.error && <p role="alert">{activity.error.message}</p>}{activity.isPending ? <p>Loading activity…</p> : <>{!activity.data?.length ? <p>{filtered ? 'No activity matches these filters.' : 'No activity yet.'}</p> : <ActivityRows rows={activity.data ?? []}/>}</>}</section>
+  return <section className="activity" aria-labelledby="activity-title"><div className="page-header"><h2 id="activity-title">Activity</h2><p className="muted">Every change an agent or rule made, and what you can still undo.</p></div><section><h3>Agents</h3>{agents.error && <p role="alert">{agents.error.message}</p>}{agents.isPending ? <p>Loading agents…</p> : <ul>{agents.data?.map(agent=><li key={agent.principal_id}>{agent.name} · {agent.muted ? 'Muted' : 'Unmuted'} · {agent.used_today} notifications today</li>)}</ul>}</section><label>Agent <select value={principal} onChange={e=>setPrincipal(e.target.value)}><option value="">All agents</option>{(agents.data ?? []).map(agent=><option key={agent.principal_id} value={String(agent.principal_id)}>{agent.name}</option>)}</select></label><label>Action <select value={action} onChange={e=>setAction(e.target.value)}><option value="">All actions</option>{ACTIVITY_ACTIONS.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</select></label><label>Since <input type="date" value={since} onChange={e=>setSince(e.target.value)}/></label>{activity.error && <p role="alert">{activity.error.message}</p>}{activity.isPending ? <p>Loading activity…</p> : <>{!activity.data?.length ? <p>{filtered ? 'No activity matches these filters.' : 'No activity yet.'}</p> : <ActivityRows rows={activity.data ?? []}/>}</>}</section>
 }
 
 export function Notifications({onOpen, onOpenSettings, selectedID, onSelect}: {onOpen:(entry:Entry)=>void; onOpenSettings:()=>void; selectedID?: number; onSelect?: (id: number) => void}) {
@@ -134,11 +159,13 @@ export function Notifications({onOpen, onOpenSettings, selectedID, onSelect}: {o
   // The open notification is part of the URL when the shell routes it.
   const selected = onSelect ? selectedID ?? null : localSelected
   const setSelected = (id: number) => { if (onSelect) onSelect(id); else setLocalSelected(id) }; const [error,setError] = useState(''); const [pending,setPending] = useState(false)
-  const list = useQuery({queryKey:['notifications'], queryFn:async ({signal})=>{const rows:Notification[]=[];let before=0;let more=true;while(more) {const page=await request<Notification[] | null>(`/v1/notifications?limit=1000${before ? `&before_id=${before}` : ''}`,{signal});const batch=page ?? [];rows.push(...batch);more=batch.length===1000;if(more) before=Math.min(...batch.map(n=>n.id))}return rows}})
+  const list = useQuery({queryKey:['notifications'], queryFn:async ({signal})=>{const rows:Notification[]=[];let before=0;for(let page=0;page<MAX_HISTORY_PAGES;page++){const result=await request<Notification[] | null>(`/v1/notifications?limit=1000${before ? `&before_id=${before}` : ''}`,{signal});const batch=result ?? [];rows.push(...batch);if(batch.length<1000)break;before=Math.min(...batch.map(n=>n.id))}return rows}})
   const detail = useQuery({queryKey:['notification',selected],enabled:selected !== null,queryFn:({signal})=>request<Notification>(`/v1/notifications/${selected}`,{signal})})
   const n = detail.data
   const entries = useEntries(n?.entry_ids ?? [])
   async function run(path:string, options:RequestInit) {setPending(true);setError('');try {await request(path,options);await Promise.all(['notifications','notification','agents','activity'].map(key=>client.invalidateQueries({queryKey:[key]})))} catch(e){setError(message(e))} finally{setPending(false)}}
   async function release() {setPending(true);setError('');try {const cursor=await request<{generation:string}>('/v1/bootstrap');await request('/v1/notifications:release',{method:'POST',body:JSON.stringify({generation:cursor.generation,op_id:crypto.randomUUID()})});await client.invalidateQueries({queryKey:['notifications']})} catch(e){setError(message(e))} finally {setPending(false)}}
-  return <section className="notifications" aria-labelledby="notifications-title"><div className="page-header"><h2 id="notifications-title">Notifications</h2></div>{(error || list.error || detail.error || entries.error) && <p role="alert">{error || list.error?.message || detail.error?.message || entries.error?.message}</p>}<p>After a restore, delivery is withheld until you release the current database generation. Notifications restored from an older generation remain withheld.</p><button disabled={pending} onClick={()=>{void release()}}>Release current notifications</button>{list.isSuccess && !list.data.length && <p className="empty-state">No notifications. Agents and rules that notify you will appear here, each with the reason it was sent.</p>}<ul className="notification-list">{list.data?.map(item=><li key={item.id}><button aria-current={selected === item.id ? 'true' : undefined} onClick={()=>setSelected(item.id)}>{item.why.sender} · {item.category} · {item.status} · {new Date(item.created_at).toLocaleString()}</button></li>)}</ul>{n && <section><h3>Notification {n.id}</h3><h4>Why you got this</h4><p>Sender: {n.why.sender}. Budget: {n.why.budget.used_today} of {n.why.budget.limit_today} today. {n.why.matching_rule_id ? `Matching rule: ${n.why.matching_rule_id}.` : 'No matching rule.'}</p><h4>The agent says:</h4><p style={{whiteSpace:'pre-wrap'}}>{n.note}</p><h4>Entries</h4><ul><EntryItems ids={n.entry_ids ?? []} entries={entries.data ?? new Map()} loading={entries.isLoading} onOpen={onOpen}/></ul>{n.status === 'failed' && <p>No push destination accepted this notification. <button onClick={onOpenSettings}>Check push settings</button></p>}{n.status === 'delivered' && <p>Delivered notifications can't be recalled.</p>}{n.status === 'held' && <button disabled={pending} onClick={()=>{void run(`/v1/notifications/${n.id}:cancel`,{method:'POST',body:op()})}}>Cancel notification</button>}{n.muted ? <button disabled={pending} onClick={()=>{void run(`/v1/agents/${n.principal_id}/mute?op_id=${encodeURIComponent(crypto.randomUUID())}`,{method:'DELETE'})}}>Unmute {n.why.sender}</button> : <button disabled={pending} onClick={()=>{void run(`/v1/agents/${n.principal_id}/mute`,{method:'PUT',body:op()})}}>Mute {n.why.sender}</button>}</section>}</section>
+  // Release is only meaningful while held notifications wait for it.
+  const hasHeld = (list.data ?? []).some(item => item.status === 'held')
+  return <section className="notifications" aria-labelledby="notifications-title"><div className="page-header"><h2 id="notifications-title">Notifications</h2></div>{(error || list.error || detail.error || entries.error) && <p role="alert">{error || list.error?.message || detail.error?.message || entries.error?.message}</p>}<p>After a restore, delivery is withheld until you release the current database generation. Notifications restored from an older generation remain withheld.</p>{hasHeld && <button disabled={pending} onClick={()=>{void release()}}>Release current notifications</button>}{list.isSuccess && !list.data.length && <p className="empty-state">No notifications. Agents and rules that notify you will appear here, each with the reason it was sent.</p>}<ul className="notification-list">{list.data?.map(item=><li key={item.id}><button aria-current={selected === item.id ? 'true' : undefined} onClick={()=>setSelected(item.id)}>{item.why.sender} · {item.category} · {item.status} · {new Date(item.created_at).toLocaleString()}</button></li>)}</ul>{n && <section><h3>Notification {n.id}</h3><h4>Why you got this</h4><p>Sender: {n.why.sender}. Budget: {n.why.budget.used_today} of {n.why.budget.limit_today} today. {n.why.matching_rule_id ? `Matching rule: ${n.why.matching_rule_id}.` : 'No matching rule.'}</p><h4>The agent says:</h4><p style={{whiteSpace:'pre-wrap'}}>{n.note}</p><h4>Entries</h4><ul><EntryItems ids={n.entry_ids ?? []} entries={entries.data ?? new Map()} loading={entries.isLoading} onOpen={onOpen}/></ul>{n.status === 'failed' && <p>No push destination accepted this notification. <button onClick={onOpenSettings}>Check push settings</button></p>}{n.status === 'delivered' && <p>Delivered notifications can't be recalled.</p>}{n.status === 'held' && <button disabled={pending} onClick={()=>{void run(`/v1/notifications/${n.id}:cancel`,{method:'POST',body:op()})}}>Cancel notification</button>}{n.muted ? <button disabled={pending} onClick={()=>{void run(`/v1/agents/${n.principal_id}/mute?op_id=${encodeURIComponent(crypto.randomUUID())}`,{method:'DELETE'})}}>Unmute {n.why.sender}</button> : <button disabled={pending} onClick={()=>{void run(`/v1/agents/${n.principal_id}/mute`,{method:'PUT',body:op()})}}>Mute {n.why.sender}</button>}</section>}</section>
 }
