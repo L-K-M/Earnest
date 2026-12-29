@@ -5,6 +5,11 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
 import {request} from '../request'
 import {MoreLikeThis,Search} from './Search'
 vi.mock('../request',() => ({request:vi.fn()}))
+
+// jsdom does not implement the dialog API; stub it for the ConfirmDialog.
+HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open', '')}
+HTMLDialogElement.prototype.close = function() {this.removeAttribute('open'); this.dispatchEvent(new Event('close'))}
+
 afterEach(() => {cleanup();vi.resetAllMocks()})
 const article = {kind:'entry',entry_id:4,title:'Funding news',snippet:'Publisher text'}
 const note = {kind:'agent_note',entry_id:4,annotation_id:9,title:'Funding news',agent_name:'Morning Agent',snippet:'<img src=x onerror=alert(1)> https://evil.example'}
@@ -64,9 +69,11 @@ it('switches to hybrid mode, pages using opaque cursors, and saves its exact que
   expect(await screen.findByText('Search saved in the sidebar.')).toBeTruthy()
 })
 it('deletes a saved search from the search panel',async () => {
-  vi.spyOn(window,'confirm').mockReturnValue(true)
   mount('enabled',true)
   fireEvent.click(await screen.findByRole('button',{name:'Delete “Funding view”'}))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toMatch(/Delete the saved search/)
+  fireEvent.click(within(dialog).getByRole('button',{name:'Delete'}))
   await waitFor(() => expect(request).toHaveBeenCalledWith('/v1/saved-searches/3',{method:'DELETE'}))
   expect(await screen.findByText('Saved search deleted. It is gone from the sidebar.')).toBeTruthy()
   expect(screen.queryByLabelText('Rename saved search')).toBeNull()

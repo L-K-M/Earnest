@@ -14,6 +14,7 @@ import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcuts
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
+import {ConfirmDialog, type ConfirmOptions} from './ConfirmDialog'
 import {useSidebarPins} from './sidebarPins'
 import {listMenu, markUpToHere, newestListed} from './menus'
 import type {FeedPrefill} from './FeedSettings'
@@ -573,6 +574,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const [menu, setMenu] = useState<MenuRequest | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialogState | null>(null)
   const [subscribePrefill, setSubscribePrefill] = useState<FeedPrefill | null>(null)
+  const [confirmDialog, setConfirmDialog] = useState<{options: ConfirmOptions; resolve: (confirmed: boolean) => void} | null>(null)
   const consumeSubscribePrefill = useCallback(() => setSubscribePrefill(null), [])
   const closeMenu = useCallback(() => setMenu(null), [])
   useContextMenuKey()
@@ -589,7 +591,23 @@ function Session({onLogout}: {onLogout: () => void}) {
   // The palette's reading shortcuts act on the entries this river view has
   // loaded. The front page keeps its own selection and is not included.
   const paletteEntries = route.name === 'river' ? paletteUnread(riverEntries(queryClient, viewKey(view)), actions.state) : []
-  const confirmAction = (message: string) => window.confirm(message)
+  // The confirmation is a styled dialog, not window.confirm. The sequence
+  // boundary for "mark the rest read" is captured when the menu or command is
+  // built, before the dialog opens, so articles arriving while the dialog is
+  // open stay unread.
+  const confirmAction = useCallback((message: string): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmDialog({
+        options: {
+          title: 'Confirm',
+          message: <p>{message}</p>,
+          confirmLabel: 'Continue',
+          onConfirm: () => undefined,
+        },
+        resolve,
+      })
+    })
+  }, [])
   function showListMenu(event: ReactMouseEvent<HTMLElement>, target: View) {
     showMenu(event, `${target.title} actions`, listMenu(target, subs, {
       ...sidebarPins, newest: newestKnown, markRange, confirm: confirmAction, notify,
@@ -645,7 +663,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       notify('Link copied.')
     }),
     {id:'undo', title:'Undo the last action', key:'z', group:'Article', disabled:!toast?.undo, run:async () => {await toast?.undo?.()}},
-    ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq)), group:'Article' as const, key:undefined}] : []),
+    ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq), confirmAction), group:'Article' as const, key:undefined}] : []),
     ...(route.name === 'river' ? [
       {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const oldest = paletteEntries[paletteEntries.length - 1]
@@ -803,6 +821,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     <ToastRegion toast={toast} onDismiss={dismissToast} />
     <ContextMenu request={menu} onClose={closeMenu} onError={message => notify(message)} />
     {folderDialog && <FolderDialog state={folderDialog} onClose={() => setFolderDialog(null)} onSaved={note => {refreshResources(); notify(note)}} />}
+    {confirmDialog && <ConfirmDialog options={confirmDialog.options} onClose={confirmed => {confirmDialog.resolve(confirmed); setConfirmDialog(null)}} />}
   </div>
 }
 

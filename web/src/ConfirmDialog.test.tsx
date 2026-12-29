@@ -53,3 +53,47 @@ it('is labelled by its title and described by its message', () => {
   expect(document.getElementById(titleId!)?.textContent).toBe('Delete folder')
   expect(document.getElementById(messageId!)?.textContent).toBe('Feeds move to No folder.')
 })
+
+it('treats Escape as "no" and does not confirm', async () => {
+  const onConfirm = vi.fn()
+  const {onClose} = mount({title: 'Delete', message: <p>Sure?</p>, confirmLabel: 'Delete', onConfirm})
+  const dialog = screen.getByRole('dialog')
+  fireEvent.keyDown(dialog, {key: 'Escape'})
+  // jsdom does not implement the dialog cancel event; dispatch close directly.
+  fireEvent(dialog, new Event('close'))
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+it('treats a backdrop click as "no" and does not confirm', async () => {
+  const onConfirm = vi.fn()
+  const {onClose} = mount({title: 'Delete', message: <p>Sure?</p>, confirmLabel: 'Delete', onConfirm})
+  const dialog = screen.getByRole('dialog')
+  // A click on the dialog element itself (not its children) is a backdrop click.
+  fireEvent.click(dialog)
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+it('returns focus to the control that opened the dialog', async () => {
+  const opener = document.createElement('button')
+  opener.textContent = 'Open'
+  document.body.appendChild(opener)
+  opener.focus()
+  const {onClose} = mount({title: 'Delete', message: <p>Sure?</p>, confirmLabel: 'Delete', onConfirm: vi.fn()})
+  fireEvent.click(screen.getByRole('button', {name: 'Cancel'}))
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  expect(document.activeElement).toBe(opener)
+  document.body.removeChild(opener)
+})
+
+it('a second Enter on the focused Cancel button does not confirm', async () => {
+  const onConfirm = vi.fn()
+  mount({title: 'Delete', message: <p>Sure?</p>, confirmLabel: 'Delete', onConfirm})
+  // Cancel is focused; pressing Enter activates Cancel, not the confirm button.
+  expect(document.activeElement?.textContent).toBe('Cancel')
+  fireEvent.keyDown(document.activeElement!, {key: 'Enter'})
+  fireEvent.click(document.activeElement!)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(onConfirm).not.toHaveBeenCalled()
+})

@@ -5,6 +5,7 @@ import type {Entry, Subscription} from '../reader'
 import {request} from '../request'
 import {usePipeline} from './pipeline'
 import {searchHref, type SearchRoute} from '../routes'
+import {ConfirmDialog, type ConfirmOptions} from '../ConfirmDialog'
 
 export type SavedSearch = components['schemas']['SavedSearch']
 type Match = components['schemas']['SearchMatch']
@@ -101,6 +102,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
   const [error,setError] = useState('')
   const [saving,setSaving] = useState(false)
   const [savedMessage,setSavedMessage] = useState('')
+  const [confirm,setConfirm] = useState<ConfirmOptions | null>(null)
   useEffect(() => {setRenameName(saved?.name ?? '');setSavedTitle(saved?.name ?? '');setRemoved(false);setRenameError('');setRenameMessage('')},[saved?.id,saved?.name])
   const activeSaved = saved && !removed
   const effectiveMode = pipeline.status.embed === 'enabled' ? mode : 'fulltext'
@@ -150,7 +152,12 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     finally {setRenaming(false)}
   }
   return <section className="search" aria-label="Search"><div className="page-header"><h2>{activeSaved ? savedTitle : 'Search'}</h2></div>
-    {activeSaved && <p><button disabled={saving || renaming} onClick={() => {if (window.confirm(`Delete the saved search “${savedTitle}”?`)) void remove()}}>Delete “{savedTitle}”</button></p>}
+    {activeSaved && <p><button disabled={saving || renaming} onClick={() => setConfirm({
+      title: 'Delete saved search',
+      message: <p>Delete the saved search “{savedTitle}”?</p>,
+      confirmLabel: 'Delete',
+      onConfirm: () => remove(),
+    })}>Delete “{savedTitle}”</button></p>}
     {activeSaved && <form onSubmit={event => {void rename(event)}}><label>Rename saved search<input value={renameName} onChange={event => {setRenameName(event.target.value);setRenameError('');setRenameMessage('')}}/></label><button disabled={renaming || saving}>{renaming ? 'Renaming…' : 'Rename'}</button></form>}
     {activeSaved && renameError && <p role="alert">{renameError}</p>}
     {activeSaved && renameMessage && <p role="status">{renameMessage}</p>}
@@ -175,6 +182,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     {results.hasNextPage && <button disabled={results.isFetchingNextPage} onClick={() => {void results.fetchNextPage()}}>More search results</button>}
     {query && <form onSubmit={event => {void save(event)}}><label>Saved search name<input required value={name} onChange={event => setName(event.target.value)}/></label><button disabled={saving}>Save search as a view</button></form>}
     {savedMessage && <p role="status">{savedMessage}</p>}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 
