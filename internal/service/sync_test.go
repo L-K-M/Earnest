@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -952,4 +953,68 @@ func TestSyncRetainEntries(t *testing.T) {
 			t.Fatalf("negative retention: %v", err)
 		}
 	})
+}
+
+// TestSyncRetainEntriesChunked sweeps more qualifying entries than one
+// retention chunk: every entry is tombstoned, bodies reclaimed, and the
+// per-user change log stays gapless across chunk boundaries.
+func TestSyncRetainEntriesChunked(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := newSyncTestFixture(t, template)
+	user := f.user(t, "syncTest-ent-chunked")
+	p := f.principal(t, user, PrincipalHuman, "human")
+	feed := f.feed(t, "chunked", 0)
+	f.subscribe(t, user, feed)
+	now := time.Now()
+	old := now.Add(-100 * 24 * time.Hour)
+	const n = 2*retentionChunk + 500
+	ids := make([]int64, 0, n)
+	for i := 1; i <= n; i++ {
+		ids = append(ids, f.entryAt(t, feed, int64(i), old, nil))
+	}
+	ctx := context.Background()
+	for _, id := range ids {
+		c := sha256.Sum256([]byte(fmt.Sprintf("chunked-%d", id)))
+		if _, err := f.db.Pool().Exec(ctx, "INSERT INTO contents(entry_id,content_hash,sanitizer_version,source,html,text) VALUES($1,$2,1,'feed','<p>x</p>','x')", id, c[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	count, err := f.s.RetainEntries(ctx, now, 0)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != n {
+		t.Fatalf("retained count: %d want %d", count, n)
+	}
+	t.Logf("swept %d entries in %s", n, elapsed)
+	var tombstoned, bodies int64
+	if err := f.db.Pool().QueryRow(ctx, "SELECT count(*) FILTER (WHERE deleted_at IS NOT NULL), (SELECT count(*) FROM contents WHERE entry_id = ANY($1)) FROM entries WHERE id = ANY($1)", ids).Scan(&tombstoned, &bodies); err != nil {
+		t.Fatal(err)
+	}
+	if tombstoned != n || bodies != 0 {
+		t.Fatalf("tombstones=%d bodies=%d", tombstoned, bodies)
+	}
+	if f.changeCount(t, user) != n {
+		t.Fatalf("events: %d want %d", f.changeCount(t, user), n)
+	}
+	coreCheckGapless(t, f.db, user)
+	var stamped int64
+	if err := f.db.Pool().QueryRow(ctx, "SELECT count(*) FROM entry_revisions WHERE user_id=$1 AND rev>0", user).Scan(&stamped); err != nil || stamped != n {
+		t.Fatalf("stamps: %d (%v)", stamped, err)
+	}
+	// A second sweep is a no-op.
+	if count, err := f.s.RetainEntries(ctx, now, 0); err != nil || count != 0 {
+		t.Fatalf("second sweep: %d %v", count, err)
+	}
+	// State on a tombstoned entry survives for dedupe and reports gone.
+	w := syncmodel.Write{OpID: "chunked-1", Principal: syncmodel.ID(p), EntryID: syncmodel.ID(ids[0]), Register: syncmodel.Seen, Value: syncmodel.SeenValue, Base: syncmodel.Revision{Generation: f.generation(t)}, OccurredAt: now, Kind: syncmodel.Explicit}
+	res, err := f.s.Batch(ctx, f.actor(user, p, PrincipalHuman), []syncmodel.Write{w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Status != syncmodel.Gone {
+		t.Fatalf("write to tombstoned entry: %+v", res[0])
+	}
 }

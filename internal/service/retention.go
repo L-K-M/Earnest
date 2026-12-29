@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -68,10 +69,18 @@ func (s *Service) RetainChanges(ctx context.Context, now time.Time, retention ti
 	return deleted, nil
 }
 
+// retentionChunk bounds one sweep transaction: a first sweep after a large
+// import or downtime can qualify hundreds of thousands of entries, and each
+// chunk must commit (releasing LockCore) before the next is discovered.
+const retentionChunk = 1000
+
 // RetainEntries tombstones entries older than retention once every active
 // subscriber's threshold permits: a user settings retention_days overrides the
 // job's default. Entries a principal kept or shelved as Later survive, as do
-// already tombstoned rows; only first_seen age decides.
+// already tombstoned rows; only first_seen age decides. The sweep runs in
+// bounded chunks, each in its own core-locked transaction, so the lock is
+// held for at most retentionChunk entries at a time; the count returned
+// covers every chunk committed before an error.
 //
 // A tombstone keeps the entry's identity so ingestion can never resurrect it,
 // deletes its stored bodies, and emits one gapless entry.deleted per current
@@ -85,12 +94,29 @@ func (s *Service) RetainEntries(ctx context.Context, now time.Time, retention ti
 	if now.IsZero() {
 		now = s.now()
 	}
+	total := 0
+	for {
+		n, err := s.retainEntriesChunk(ctx, now.UTC(), retention)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n < retentionChunk {
+			return total, nil
+		}
+	}
+}
+
+// retainEntriesChunk tombstones at most retentionChunk qualifying entries in
+// one transaction. Tombstoned rows drop out of the next discovery, so the
+// loop in RetainEntries drains the qualifying set.
+func (s *Service) retainEntriesChunk(ctx context.Context, now time.Time, retention time.Duration) (int, error) {
 	var count int
-	err = s.withEvents(ctx, func(tx pgx.Tx) error {
+	err := s.withEvents(ctx, func(tx pgx.Tx) error {
 		if err := store.LockCore(ctx, tx); err != nil {
 			return err
 		}
-		candidates, err := store.DiscoverRetentionEntries(ctx, tx, now, retention)
+		candidates, err := store.DiscoverRetentionEntries(ctx, tx, now, retention, retentionChunk)
 		if err != nil {
 			return err
 		}
@@ -119,6 +145,12 @@ func (s *Service) RetainEntries(ctx context.Context, now time.Time, retention ti
 		for user, r := range allocation.Revs {
 			next[user] = r.First
 		}
+		// Collect one entry.deleted payload and stamp per (user, entry) pair,
+		// then write them in one statement per user.
+		eventRevs := map[int64][]int64{}
+		eventPayloads := map[int64][]json.RawMessage{}
+		stampEntries := map[int64][]int64{}
+		stampRevs := map[int64][]int64{}
 		for _, e := range candidates {
 			for _, sub := range subscribers[e.ID] {
 				rev := next[sub.UserID]
@@ -134,22 +166,32 @@ func (s *Service) RetainEntries(ctx context.Context, now time.Time, retention ti
 				if e.PublishedAt != nil {
 					entry.PublishedAt = e.PublishedAt.UTC()
 				}
-				if err := s.emitChange(ctx, tx, sub.UserID, rev, syncmodel.EntryDeleted, "entry", entry); err != nil {
-					return err
+				payload, err := json.Marshal(map[string]any{"entry": entry})
+				if err != nil {
+					return fmt.Errorf("encode tombstone event: %w", err)
 				}
-				if err := store.StampEntryRevision(ctx, tx, sub.UserID, e.ID, rev); err != nil {
-					return err
-				}
+				eventRevs[sub.UserID] = append(eventRevs[sub.UserID], rev)
+				eventPayloads[sub.UserID] = append(eventPayloads[sub.UserID], payload)
+				stampEntries[sub.UserID] = append(stampEntries[sub.UserID], e.ID)
+				stampRevs[sub.UserID] = append(stampRevs[sub.UserID], rev)
 			}
-			if err := store.TombstoneEntry(ctx, tx, e.ID, now.UTC()); err != nil {
+		}
+		for user, revs := range eventRevs {
+			if err := insertEvents(ctx, tx, user, revs, string(syncmodel.EntryDeleted), eventPayloads[user], now); err != nil {
 				return err
 			}
-			if err := store.DeleteContents(ctx, tx, e.ID); err != nil {
+			if err := store.StampEntryRevisions(ctx, tx, user, stampEntries[user], stampRevs[user]); err != nil {
 				return err
 			}
-			if err := store.DeleteEntryImage(ctx, tx, e.ID); err != nil {
-				return err
-			}
+		}
+		if err := store.TombstoneEntries(ctx, tx, ids, now); err != nil {
+			return err
+		}
+		if err := store.DeleteContentsFor(ctx, tx, ids); err != nil {
+			return err
+		}
+		if err := store.DeleteEntryImagesFor(ctx, tx, ids); err != nil {
+			return err
 		}
 		count = len(candidates)
 		return nil
