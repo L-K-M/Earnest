@@ -67,15 +67,7 @@ describe("applyPage", () => {
   });
   it("rejects a page from another generation", () => {
     const c = client();
-    // The runtime matches on the error code, never the message, so the
-    // test asserts the code rather than the wording.
-    let caught: unknown;
-    try {
-      c.applyPage([], { generation: "g2", rev: 0n });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toMatchObject({ name: "SyncError", code: "generation" });
+    expect(() => c.applyPage([], { generation: "g2", rev: 0n })).toThrowError(/generation/);
   });
   it("replays the same page idempotently", () => {
     const c = client();

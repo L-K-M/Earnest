@@ -2,7 +2,7 @@ import {expect, it} from 'vitest'
 import {emptyCopy, EMPTY_STATES} from './copy'
 
 it('offers a calm empty state', () => {
-  expect(EMPTY_STATES).toContain('Nothing new since your last visit.')
+  expect(EMPTY_STATES).toContain('Nothing new. A rare and beautiful thing.')
   expect(EMPTY_STATES).toContain(emptyCopy(new Date('2026-11-06T12:00:00Z')))
 })
 

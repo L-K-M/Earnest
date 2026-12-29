@@ -898,7 +898,7 @@ function ToastRegion({toast, onDismiss}: {toast: Toast | null; onDismiss: () => 
 
 function ReaderPlaceholder({shortcuts}: {shortcuts: boolean}) {
   return <section className="reader-placeholder" aria-label="Reader">
-    <p className="placeholder-line">Choose an article.</p>
+    <p className="placeholder-line">Choose an article. It has been waiting patiently.</p>
     {shortcuts && <p className="muted"><kbd>j</kbd> <kbd>k</kbd> to move, <kbd>Enter</kbd> to open, <kbd>?</kbd> for every shortcut.</p>}
   </section>
 }

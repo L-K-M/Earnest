@@ -4,7 +4,7 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import type { ClientSnapshot } from "./client.js";
-import { IdbSyncStore, type SnapshotDelta } from "./store.js";
+import { IdbSyncStore, StorageError, type SnapshotDelta } from "./store.js";
 import { emptyEntry, initialState, type Entry, type SyncObject } from "./types.js";
 
 let databases = 0;
@@ -176,7 +176,9 @@ describe("IdbSyncStore", () => {
     const saved = snapshot([1n], 1);
     await store.save(saved);
     const broken = { ...entry(2n), title: (() => "not cloneable") as unknown as string };
-    await expect(store.saveDelta(delta(saved, { entries: { put: [entry(3n), broken], remove: [1n] }, version: 2 }))).rejects.toThrow();
+    const failure = await store.saveDelta(delta(saved, { entries: { put: [entry(3n), broken], remove: [1n] }, version: 2 })).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(StorageError);
+    expect((failure as StorageError).readerMessage).toBe("Browser storage could not save the change.");
     expect(normalize(await store.load())).toEqual(normalize(saved));
     expect(await store.loadVersion()).toBe(1);
   });

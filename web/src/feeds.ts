@@ -92,7 +92,7 @@ const HEALTH_EXPLANATIONS: Record<string, string> = {
 export function explainHealth(health: FeedHealth | undefined): string | null {
   if (!health || health.consecutive_failures <= 0) return null
   if (!health.error_class) return 'The feed could not be fetched.'
-  return HEALTH_EXPLANATIONS[health.error_class] ?? 'The feed could not be fetched.'
+  return HEALTH_EXPLANATIONS[health.error_class] ?? `The feed could not be fetched (${health.error_class}).`
 }
 
 // postsPerDay says how often a feed publishes, to one decimal, with the noun
