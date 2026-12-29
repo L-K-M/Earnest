@@ -181,3 +181,15 @@ it('keeps the read label legible on the front page card', () => {
     expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// The front page lives in the list pane, which the river-oriented print
+// rules hide, while front-layout.css hides the reader pane when no article
+// is open: without front-page print rules the paper prints as a blank
+// sheet. Printing the paper shows it in one column, keeps stories whole
+// across page breaks, and prints in daylight whatever the screen theme.
+it('prints the front page instead of a blank sheet', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.list-pane\s*\{[^}]*display:\s*block/)
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.front-story\s*\{[^}]*break-inside:\s*avoid/)
+  expect(print).toMatch(/:root\s*\{[^}]*color-scheme:\s*light/)
+})

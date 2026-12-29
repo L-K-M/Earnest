@@ -524,6 +524,32 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .app, .panes {display: block; height: auto; overflow: visible}
   .reader-pane, .reader, .reader-scroll, .page {display: block; height: auto; overflow: visible; container-type: normal}
   .article-body iframe {height: 100vh}
+
+  /* Paper prints in daylight whatever the screen theme: light-dark() tokens
+     resolve to their light half, and the black theme's explicit dark values
+     are replaced by the ones the printed page actually uses. */
+  :root {color-scheme: light}
+  [data-theme=black] {--paper: #fff; --surface: #fff; --surface-2: #fff; --ink: #000; --ink-muted: #222; --line: #999; --line-strong: #000; --brand: #000; --green: #000}
+
+  /* The front page lives in the list pane, which the rules above hide for
+     the river. Printing the paper itself (no article open) shows it instead:
+     one column of stories, no interactive chrome, stories kept whole across
+     page breaks. An open article still prints from the reader pane. */
+  .panes:has(.front):not(.reading) .list-pane {display: block; border: 0}
+  .panes:has(.front):not(.reading) .reader-pane {display: none}
+  .panes:has(.front):not(.reading) .front {display: block; height: auto; overflow: visible; background: #fff}
+  .panes:has(.front):not(.reading) .front-tabs,
+  .panes:has(.front):not(.reading) .front-tools,
+  .panes:has(.front):not(.reading) .front-updating,
+  .panes:has(.front):not(.reading) .front-available,
+  .panes:has(.front):not(.reading) .front-agents,
+  .panes:has(.front):not(.reading) .front-session,
+  .panes:has(.front):not(.reading) .front-coverage,
+  .panes:has(.front):not(.reading) .front-citations {display: none}
+  .panes:has(.front):not(.reading) .front-stories {display: block}
+  .panes:has(.front):not(.reading) .front-story {break-inside: avoid; margin: 0 0 var(--s4); padding: 0 0 var(--s3)}
+  .panes:has(.front):not(.reading) .front-section-name {break-after: avoid}
+  .panes:has(.front):not(.reading) .front-image {max-height: 10rem}
 }
 
 /* Account settings */
