@@ -96,21 +96,23 @@ it('uses the newer server read state when opening a notification', async () => {
   await waitFor(() => expect(sync.act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:7}),'seen','seen','passive'))
 })
 
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
 it('coalesces sync-driven resource refreshes into one burst', async () => {
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
   const before = count()
-  // Only the timers are faked: a slow machine can sleep past the whole window,
-  // and then a real half-second wait finds the refresh already sent.
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
   try {
     act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
-    await act(async () => { await vi.advanceTimersByTimeAsync(1400) })
+    await advance(1499)
     expect(count()).toBe(before)
-    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    await advance(1)
     expect(count()).toBe(before + 1)
-    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    await advance(3000)
     expect(count()).toBe(before + 1)
   } finally {
     vi.useRealTimers()
@@ -122,11 +124,20 @@ it('does not starve the refresh while sync keeps acknowledging', async () => {
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
   const before = count()
-  for (let i = 0; i < 10; i++) {
-    act(() => { sync.refresh!() })
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    for (let i = 0; i < 10; i++) {
+      act(() => { sync.refresh!() })
+      await advance(250)
+    }
+    expect(count()).toBe(before + 1)
+    await advance(500)
+    expect(count()).toBe(before + 2)
+    await advance(1000)
+    expect(count()).toBe(before + 2)
+  } finally {
+    vi.useRealTimers()
   }
-  expect(count()).toBeGreaterThan(before)
 })
 
 it('cancels the pending window when the generation rotates', async () => {
@@ -134,14 +145,21 @@ it('cancels the pending window when the generation rotates', async () => {
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
   const before = count()
-  act(() => { sync.refresh!() })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
-  act(() => { sync.refresh!('generation') })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
-  expect(count()).toBeGreaterThan(before)
-  const settled = count()
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1700)) })
-  expect(count()).toBe(settled)
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    act(() => { sync.refresh!() })
+    await advance(100)
+    expect(count()).toBe(before)
+    act(() => { sync.refresh!('generation') })
+    await advance(0)
+    expect(count()).toBe(before + 1)
+    await advance(1400)
+    expect(count()).toBe(before + 1)
+    await advance(1700)
+    expect(count()).toBe(before + 1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('clears a generation reset error after a successful retry',async () => {
@@ -199,7 +217,10 @@ it('does not hijack navigation made while a notification was loading',async () =
   expect(location.pathname).toBe('/later')
   await act(async () => {
     resolveNotification({entry_ids:[7]})
-    await new Promise(resolve => setTimeout(resolve, 0))
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
   })
   expect(location.pathname).toBe('/later')
 })

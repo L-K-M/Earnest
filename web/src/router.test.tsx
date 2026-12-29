@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {useRef} from 'react'
-import {act, cleanup, fireEvent, render, screen} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {initializeHistory, Link, navigate, openedFrom, returnTo, useBlocker, useLocation, useScrollRestoration} from './router'
 
 function Where() {
@@ -87,7 +87,7 @@ it('undoes a Back the reader declines to take', async () => {
   const {rerender} = render(<Guarded active />)
   vi.spyOn(window, 'confirm').mockReturnValue(false)
   await popTo(-1)
-  await act(async () => {await new Promise(resolve => window.setTimeout(resolve, 20))})
+  await waitFor(() => expect(location.pathname).toBe('/rules/new'))
   expect(location.pathname).toBe('/rules/new')
   rerender(<Guarded active={false} />)
 })

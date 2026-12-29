@@ -123,7 +123,7 @@ it('preserves a quick choice when background settings change', async () => {
   // Even choosing the already-active All mode is an explicit session choice.
   fireEvent.click(screen.getByRole('button', {name: 'Show all'}))
   reactAct(() => {queryClient.setQueryData(['settings'], {...defaultSettings, show_only_unread: true, rev: 2})})
-  await reactAct(async () => {await new Promise(resolve => setTimeout(resolve, 20))})
+  await reactAct(async () => { await Promise.resolve() })
   expect(screen.getByRole('button', {name: 'Show all', pressed: true})).toBeTruthy()
   expect(queryClient.getQueryData<{show_only_unread: boolean}>(['settings'])?.show_only_unread).toBe(true)
 })
@@ -260,7 +260,7 @@ it('follows go-to shortcuts without letting the second key act on the list', asy
   await start('/today')
   await screen.findByRole('heading',{name:'Front page list'},{timeout:5000})
   // Single-key shortcuts wait for the account's setting to load.
-  await reactAct(async () => {await new Promise(resolve => setTimeout(resolve, 50))})
+  await screen.findByText(/to move/)
   fireEvent.keyDown(document.body,{key:'g'})
   fireEvent.keyDown(document.body,{key:'e'})
   await waitFor(() => expect(location.pathname).toBe('/front'))

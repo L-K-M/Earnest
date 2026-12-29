@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {afterEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {River} from './River'
@@ -21,6 +21,26 @@ function withShelf(entry: Entry, value: 'none' | 'later' | 'done'): Entry {
   return {...entry, state: {...entry.state, shelf: {...entry.state.shelf, value}}}
 }
 afterEach(() => {cleanup();vi.clearAllMocks();vi.restoreAllMocks();vi.unstubAllGlobals();virtualItems.items=[0,1];observers.length=0;observed.length=0})
+let riverTicks: (() => void)[] = []
+beforeEach(() => {
+  riverTicks = []
+  const realSetInterval = window.setInterval.bind(window)
+  vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    if (timeout === 600 && typeof handler === 'function') {
+      riverTicks.push(() => (handler as (...args: unknown[]) => void)(...args))
+      return 1
+    }
+    return realSetInterval(handler, timeout, ...args)
+  }) as unknown as typeof window.setInterval)
+})
+async function tickRiver(times = 1) {
+  for (let i = 0; i < times; i++) {
+    await act(async () => {
+      for (const tick of riverTicks) tick()
+      await Promise.resolve()
+    })
+  }
+}
 function mount(shortcuts=true, blurbStatus="disabled", selected: Entry | null = entries[0], rows=entries, subscriptions: Subscription[]=[], reading=false) {
   vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? {blurb:blurbStatus} : path.startsWith('/v1/positions') ? {seq:0} : {entries:rows})
   const act = vi.fn().mockResolvedValue(undefined)
@@ -50,7 +70,7 @@ describe('river interactions', () => {
     const row=observed.find(element=>(element as HTMLElement).dataset.entry==='1')
     const callback=observers.at(-1)
     if (row && callback) callback([{target:row,isIntersecting:true,intersectionRatio:1} as IntersectionObserverEntry],{} as IntersectionObserver)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
   })
   it('does not mark the displayed article read during a background refresh', async () => {
@@ -59,7 +79,7 @@ describe('river interactions', () => {
     await act(async () => {await client.invalidateQueries({queryKey:['river']})})
     const listRequests = vi.mocked(request).mock.calls.filter(([path]) => path.startsWith('/v1/entries?'))
     expect(listRequests).toHaveLength(2)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(write).not.toHaveBeenCalled()
     expect(onOpen).not.toHaveBeenCalled()
     expect(positionWrites()).toEqual([])
@@ -68,7 +88,7 @@ describe('river interactions', () => {
     const {act}=mount()
     await screen.findByText('Article 1')
     scrollPast(2)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
     expect(positionWrites()).toEqual([])
     expect(screen.queryByText('Article 3')).toBeNull()
@@ -84,10 +104,10 @@ describe('river interactions', () => {
     // Row 0 ends at 100px in list coordinates but 140px in the scroller.
     scroller().scrollTop = 100
     fireEvent.scroll(scroller())
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
     scrollPast(2)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
   })
   it.each([{key:'u', shiftKey:false}, {key:'m', shiftKey:false}, {key:'U', shiftKey:true}])('drops a queued open read when $key marks the row unread', async press => {
@@ -95,7 +115,7 @@ describe('river interactions', () => {
     fireEvent.click(await screen.findByText('Article 1'))
     fireEvent.keyDown(document.body,press)
     expect(act).toHaveBeenCalledWith(entries[0],'seen','unseen')
-    await new Promise(resolve => window.setTimeout(resolve, 1300))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalledWith(entries[0],'seen','seen','passive')
   })
   it('leaves a row alone when Caps Lock, not Shift, makes u a capital', async () => {
@@ -123,14 +143,15 @@ describe('river interactions', () => {
     expect(unread.label).toBe('Mark unread')
     await unread.run()
     expect(act).toHaveBeenCalledWith(read,'seen','unseen')
-    await new Promise(resolve => window.setTimeout(resolve, 1300))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalledWith(read,'seen','seen','passive')
   })
   it('marks a row seen when it is opened', async () => {
     const {act}=mount()
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(()=>expect(act).toHaveBeenCalledWith(entries[0],'seen','seen','passive'),{timeout:1500})
+    await tickRiver(1)
+    expect(act).toHaveBeenCalledWith(entries[0],'seen','seen','passive')
   })
   it.each(['keyboard', 'reader action', 'remote'])('allows a later open after a settled passive read and %s unread', async source => {
     const {act: write, actions} = mount()
@@ -145,15 +166,17 @@ describe('river interactions', () => {
     const passive = () => write.mock.calls.filter(call => call[3] === 'passive')
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(passive()).toHaveLength(1), {timeout: 1500})
+    await tickRiver(1)
+    expect(passive()).toHaveLength(1)
     if (source === 'keyboard') fireEvent.keyDown(document.body, {key: 'm'})
     else if (source === 'reader action') await actions.act(entries[0], 'seen', 'unseen')
     else setSeen('unseen')
     expect(current.seen.value).toBe('unseen')
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(passive()).toHaveLength(1)
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(passive()).toHaveLength(2), {timeout: 1500})
+    await tickRiver(1)
+    expect(passive()).toHaveLength(2)
     expect(current.seen.value).toBe('seen')
   })
   it('does not retain an already-seen row against a later unread and open', async () => {
@@ -162,11 +185,13 @@ describe('river interactions', () => {
     actions.state = () => current
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(positionWrites()).toEqual([3]), {timeout: 1500})
+    await tickRiver(1)
+    expect(positionWrites()).toEqual([3])
     expect(write).not.toHaveBeenCalled()
     current = {...current, seen: {...current.seen, value: 'unseen'}}
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(write).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive'), {timeout: 1500})
+    await tickRiver(1)
+    expect(write).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive')
   })
   it('keeps a later open queued while its earlier passive write is outstanding', async () => {
     const {act: write} = mount()
@@ -174,12 +199,14 @@ describe('river interactions', () => {
     write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(1), {timeout: 1500})
+    await tickRiver(1)
+    expect(write).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByText('Article 1'))
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(write).toHaveBeenCalledTimes(1)
     await act(async () => { finish!() })
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(2), {timeout: 1500})
+    await tickRiver(1)
+    expect(write).toHaveBeenCalledTimes(2)
   })
   it.each(['remote', 'keyboard'])('does not retry older failed reading after a newer %s unread', async source => {
     const {act: write, actions} = mount()
@@ -190,14 +217,16 @@ describe('river interactions', () => {
     const passive = () => write.mock.calls.filter(call => call[3] === 'passive')
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(passive()).toHaveLength(1), {timeout: 1500})
+    await tickRiver(1)
+    expect(passive()).toHaveLength(1)
     if (source === 'keyboard') fireEvent.keyDown(document.body, {key: 'm'})
     else current = {...current, seen: {...current.seen, value: 'unseen', rev: current.seen.rev + 1}}
     await act(async () => { reject!(new Error('Could not persist reading progress.')) })
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(passive()).toHaveLength(1)
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(() => expect(passive()).toHaveLength(2), {timeout: 1500})
+    await tickRiver(1)
+    expect(passive()).toHaveLength(2)
   })
   const navigation = [
     {key:'j', from:0, to:1}, {key:'k', from:1, to:0},
@@ -210,7 +239,7 @@ describe('river interactions', () => {
     fireEvent.keyDown(scroller(),{key})
     expect(onSelect).toHaveBeenCalledWith(entries[to])
     expect(onOpen).not.toHaveBeenCalled()
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
     expect(positionWrites()).toEqual([])
   })
@@ -226,18 +255,20 @@ describe('river interactions', () => {
     const previous = entries[from]
     const next = entries[to]
     fireEvent.click(await screen.findByText(previous.title))
-    await waitFor(() => expect(actions.state(previous).seen.value).toBe('seen'),{timeout:1500})
+    await tickRiver(1)
+    expect(actions.state(previous).seen.value).toBe('seen')
     // The reader toolbar writes through the same actions without cancelling
     // the list's queue directly. Leaving must not create a new read intent.
     await actions.act(previous,'seen','unseen')
     onOpen.mockClear()
     fireEvent.keyDown(scroller(),{key})
     expect(onOpen).toHaveBeenCalledWith(next,'replace')
-    await waitFor(() => expect(actions.state(next).seen.value).toBe('seen'),{timeout:1500})
+    await tickRiver(1)
+    expect(actions.state(next).seen.value).toBe('seen')
     expect(actions.state(previous).seen.value).toBe('unseen')
     expect(write.mock.calls.filter(call => call[0].id === previous.id && call[3] === 'passive')).toHaveLength(1)
     scrollPast(2)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(actions.state(previous).seen.value).toBe('unseen')
   })
   it.each([{key:'j', index:2}, {key:'k', index:0}, {key:'Home', index:0}, {key:'End', index:2}])('does not mark read when $key stays at a list boundary', async ({key, index}) => {
@@ -246,21 +277,25 @@ describe('river interactions', () => {
     fireEvent.keyDown(scroller(),{key:'m'})
     fireEvent.keyDown(scroller(),{key})
     expect(onOpen).not.toHaveBeenCalled()
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).toHaveBeenCalledExactlyOnceWith(entries[index],'seen','unseen')
   })
   it('never regresses the resume position when an earlier row becomes due later', async () => {
     const {act}=mount(true,'disabled',entries[1])
     await screen.findByText('Article 1')
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(()=>expect(positionWrites()).toEqual([3]),{timeout:1500})
+    await tickRiver(1)
+    expect(positionWrites()).toEqual([3])
     // Opening an older article must not move the shared high-water position
     // backwards when that row becomes due.
     fireEvent.click(screen.getByText('Article 2'))
-    await waitFor(()=>expect(act).toHaveBeenCalledWith(entries[1],'seen','seen','passive'),{timeout:1500})
+    await tickRiver(1)
+    expect(act).toHaveBeenCalledWith(entries[1],'seen','seen','passive')
     expect(positionWrites()).toEqual([3])
   })
   it('backs off before retrying a failed position write', async () => {
+    let now = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
     mount()
     await screen.findByText('Article 2')
     let failed=false
@@ -272,17 +307,20 @@ describe('river interactions', () => {
       return path === '/v1/pipeline' ? {blurb:'disabled'} : path.startsWith('/v1/positions') ? {seq:0} : {entries}
     })
     fireEvent.click(screen.getByText('Article 1'))
-    await waitFor(()=>expect(positionWrites()).toEqual([3]),{timeout:1500})
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(1)
     expect(positionWrites()).toEqual([3])
-    await waitFor(()=>expect(positionWrites()).toEqual([3,3]),{timeout:3000})
+    await tickRiver(2)
+    expect(positionWrites()).toEqual([3])
+    now += 2400
+    await tickRiver(1)
+    expect(positionWrites()).toEqual([3,3])
   })
   it('keeps rows skipped by a jump unseen', async () => {
     virtualItems.items=[1,2]
     const {act}=mount()
     await screen.findByText('Article 2')
     scrollPast(1)
-    await new Promise(resolve => window.setTimeout(resolve, 700))
+    await tickRiver(2)
     expect(act).not.toHaveBeenCalled()
   })
   it('keeps both river header actions fully visible', async () => {
@@ -375,7 +413,10 @@ it('retries an opened row after sync finishes restoring',async()=>{
   const {act}=mount()
   act.mockRejectedValueOnce(new Error('Reading state is being restored.'))
   fireEvent.click(await screen.findByText('Article 1'))
-  await waitFor(()=>expect(act).toHaveBeenCalledTimes(2),{timeout:2000})
+  await tickRiver(1)
+  expect(act).toHaveBeenCalledTimes(1)
+  await tickRiver(1)
+  expect(act).toHaveBeenCalledTimes(2)
 })
 
 it('shows stored feed icons and thumbnails, with a letter mark when a feed has no icon',async()=>{
@@ -426,8 +467,7 @@ it('ignores saved positions when loading and refetching articles', async () => {
   expect(listRequests()[0]).not.toContain('after_seq')
   seq = 2
   await act(async () => { await client.invalidateQueries() })
-  // Query results reach components a tick later; give a restart its chance.
-  await act(() => new Promise(resolve => setTimeout(resolve, 50)))
+  await waitFor(() => expect(listRequests()).toHaveLength(2))
   expect(screen.getByText('Article 1')).toBeTruthy()
   expect(screen.queryByText('Loading articles…')).toBeNull()
   // The list refetched in place: no third request from the new position.
@@ -442,10 +482,11 @@ it('loads and marks articles seen while waiting for the shared position', async 
   const write = vi.fn().mockResolvedValue(undefined)
   render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><River view={{kind:'feed',id:9,title:'Rust'}} subscriptions={[]} actions={{act:write,state:entry=>entry.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} shortcuts counts={false} summary={{seen:0,done:0,later:0,kept:0}} /></QueryClientProvider>)
   fireEvent.click(await screen.findByText('Article 1'))
-  await waitFor(() => expect(write).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive'), {timeout:1500})
+  await tickRiver(1)
+  expect(write).toHaveBeenCalledWith(entries[0], 'seen', 'seen', 'passive')
   expect(positionWrites()).toEqual([])
   await act(async () => { finishPosition!({seq:10}) })
-  await new Promise(resolve => window.setTimeout(resolve, 700))
+  await tickRiver(2)
   // The delayed position must not be overwritten with this older article.
   expect(positionWrites()).toEqual([])
 })
