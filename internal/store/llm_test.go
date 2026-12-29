@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +221,67 @@ func TestEmbedding(t *testing.T) {
 		t.Fatal(err)
 	} else if stored[0] <= 0 || stored[0] > 2e-7 || stored[1] != 65504 {
 		t.Errorf("extreme = %v, %v", stored[0], stored[1])
+	}
+}
+
+func TestEmbedCachedLookupIndex(t *testing.T) {
+	db := storetest.NewTemplate(t).New(t)
+	ctx := context.Background()
+	var feed, entry int64
+	if err := db.Pool().QueryRow(ctx, "INSERT INTO feeds(url) VALUES('https://cache-index.test/rss') RETURNING id").Scan(&feed); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool().QueryRow(ctx, "INSERT INTO entries(feed_id,seq,identity_hash) VALUES($1,1,decode(repeat('ab',32),'hex')) RETURNING id", feed).Scan(&entry); err != nil {
+		t.Fatal(err)
+	}
+	inputHash := bytes.Repeat([]byte{0x11}, 32)
+	contentHash := bytes.Repeat([]byte{0x22}, 32)
+	vector := make([]float32, llm.StorageDimensions)
+	vector[0] = 0.6
+	vector[1] = 0.8
+	literal := make([]string, len(vector))
+	for i, v := range vector {
+		literal[i] = strconv.FormatFloat(float64(v), 'g', -1, 32)
+	}
+	if _, err := db.Pool().Exec(ctx, `INSERT INTO embeddings(entry_id,model,dims,embedding,content_hash,input_hash,input_title)
+		VALUES($1,'model',2,$2::halfvec,$3,$4,'title')`, entry, "["+strings.Join(literal, ",")+"]", contentHash, inputHash); err != nil {
+		t.Fatal(err)
+	}
+
+	// The cache lookup finds the stored vector by model and input hash.
+	dims, cached, found, err := db.EmbedCached(ctx, nil, inputHash, "model")
+	if err != nil || !found {
+		t.Fatalf("hit = found %v, err %v", found, err)
+	}
+	if dims != 2 || len(cached) != llm.StorageDimensions || math.Abs(float64(cached[0])-0.6) > 1e-3 {
+		t.Fatalf("cached vector = dims %d comp0 %v", dims, cached[0])
+	}
+	if _, _, found, err := db.EmbedCached(ctx, nil, bytes.Repeat([]byte{0x99}, 32), "model"); err != nil || found {
+		t.Fatalf("miss = found %v, err %v", found, err)
+	}
+
+	// The lookup is served by the (model, input_hash) index, not a scan.
+	var indexed bool
+	if err := db.Pool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='embeddings_model_input')`).Scan(&indexed); err != nil || !indexed {
+		t.Fatalf("index exists = %v, err %v", indexed, err)
+	}
+	conn, err := db.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SET enable_seqscan=off"); err != nil {
+		t.Fatal(err)
+	}
+	var plan []byte
+	if err := conn.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT x.dims,x.embedding::text FROM embeddings x
+		JOIN entries e ON e.id=x.entry_id JOIN feeds f ON f.id=e.feed_id
+		WHERE x.model=$1::text AND x.input_hash=$2::bytea AND f.owner_user_id IS NOT DISTINCT FROM $3::bigint
+		AND (f.owner_user_id IS NULL OR f.llm_allowed) ORDER BY x.entry_id LIMIT 1`,
+		"model", inputHash, nil).Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(plan), "embeddings_model_input") {
+		t.Fatalf("plan does not use the cache index: %s", plan)
 	}
 }
