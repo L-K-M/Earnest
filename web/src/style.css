@@ -486,14 +486,6 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .search-row {flex-wrap: wrap}
   dl > div {display: block}
 }
-@media (pointer: coarse) {
-  .nav-link {min-height: 2.75rem}
-  .disclosure {width: 2.75rem; height: 2.75rem}
-  button.small, .banner button, .toast-action, .toast-close {min-height: 2.75rem}
-  .context-menu [role=menuitem] {min-height: 2.75rem}
-  .toast-close {width: 2.75rem}
-  .palette-hint, .tool-hint {display: none}
-}
 
 /* Motion explains a change of place; it is off when the reader asks. */
 @media (prefers-reduced-motion: no-preference) {
@@ -638,6 +630,12 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .front-tab {flex: 1 0 auto; text-align: center}
 }
 @media (pointer: coarse) {
+  .nav-link {min-height: 2.75rem}
+  .disclosure {width: 2.75rem; height: 2.75rem}
+  button.small, .banner button, .toast-action, .toast-close {min-height: 2.75rem}
+  .context-menu [role=menuitem] {min-height: 2.75rem}
+  .toast-close {width: 2.75rem}
+  .palette-hint, .tool-hint {display: none}
   label:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {min-block-size: var(--control)}
   .empty-state p > a:only-child, .feed-title, .feed-edit > summary, .feed-site a, .front-coverage-list a {min-block-size: var(--control)}
   .feed-site a {min-inline-size: var(--control)}
