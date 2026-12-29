@@ -247,6 +247,7 @@ class AppViewModel internal constructor(
     private val syncSignals: Flow<String> = SyncAccess.committed,
     private val readerDispatcher: CoroutineDispatcher = Dispatchers.IO,
     actionDispatcher: CoroutineDispatcher? = null,
+    private val widgetRefresh: suspend (android.content.Context) -> Unit = { refreshWidgets(it) },
     private val apiFactory: (AuthenticatedSession) -> EarnestApi,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, Secrets(application), apiFactory = {
@@ -494,6 +495,10 @@ class AppViewModel internal constructor(
             llmSettingsUi = LlmSettingsUi(epoch = llmEpoch.incrementAndGet()),
         )
         _loggedIn.value = false
+        // The widget reads the session at draw time, but nothing redraws it on
+        // its own while signed out: without this the previous account's
+        // headlines stay on the home screen.
+        viewModelScope.launch { widgetRefresh(getApplication()) }
     }
 
     /** Pulls change pages, flushes the outbox and refreshes the cached briefs. */
@@ -2481,6 +2486,7 @@ class AppViewModel internal constructor(
         )
         if (_loggedIn.value) _sessionNotice.value = "Your session expired. Sign in again."
         _loggedIn.value = false
+        viewModelScope.launch { widgetRefresh(getApplication()) }
     }
 
     private fun api(): EarnestApi? =
