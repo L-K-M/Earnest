@@ -68,6 +68,8 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   const focusNext = useRef<number | null>(null)
   const [error, setError] = useState('')
   const [cluster, setCluster] = useState(false)
+  const [keptBusy, setKeptBusy] = useState(false)
+  const [keptNote, setKeptNote] = useState('')
   const position = useQuery({queryKey: ['position', key], queryFn: ({signal}) => request<{seq: number}>(`/v1/positions/${encodeURIComponent(key)}`, {signal})})
   // Positions still sync reading progress, but never bound the article list.
   // Each visit starts at the newest page and loads older pages below it.
@@ -265,6 +267,29 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     onOpen(entry, mode)
   }, [onOpen, queueSeen])
 
+  // A deliberate reread from the Kept shelf, offered once at the end of a
+  // list. One bounded page is enough for a pick; the shelf itself is never
+  // loaded into this list. Opening goes through the same path as a row, so
+  // the article marks read exactly like any other open.
+  async function openRandomKept() {
+    setKeptBusy(true)
+    setKeptNote('')
+    try {
+      const query = new URLSearchParams({view: 'kept', limit: '100', direction: 'backward'})
+      const page = await request<Page>(`/v1/entries?${query}`)
+      const candidates = (page.entries ?? []).filter(entry => !entry.deleted && !actions.deleted?.(entry))
+      if (candidates.length === 0) {
+        setKeptNote('Nothing kept yet. Press f on an article to keep it for good.')
+        return
+      }
+      open(candidates[Math.floor(Math.random() * candidates.length)])
+    } catch (cause) {
+      setKeptNote(cause instanceof Error ? cause.message : 'Could not open the Kept shelf.')
+    } finally {
+      setKeptBusy(false)
+    }
+  }
+
   // A row's menu offers what its shortcuts do. As with "m", a deliberate read
   // or unread replaces the row's queued passive seen.
   function rowMenu(event: ReactMouseEvent<HTMLElement>, entry: Entry) {
@@ -441,6 +466,8 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         <h3>{entries.length ? 'That is everything in this view.' : emptyLine(view)}</h3>
         {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} seen, {summary.done} Done, {summary.later} Later, {summary.kept} Keep. Sync status shows any actions still waiting.</p>}
         <SessionChanges since={sessionStart}/>
+        {view.kind !== 'kept' && <p><button type="button" className="quiet small" disabled={keptBusy} onClick={() => { void openRandomKept() }}>One from your Kept shelf</button></p>}
+        {keptNote && <p role="status" className="muted">{keptNote}</p>}
         {entries.length > 0 && <p className="muted">You can leave the rest here.</p>}
       </section>}
     </div>
