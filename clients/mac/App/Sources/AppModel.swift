@@ -18,6 +18,9 @@ struct ReaderPreferencesScope: Equatable {
 struct LastVisitStore {
     static let fallback: TimeInterval = 24 * 60 * 60
     static let heartbeat: TimeInterval = 60
+    /// A Mac app stays open for days, unlike a browser tab, so 30 minutes
+    /// without app activity ends a visit. This is the owner-tunable choice.
+    static let visitEndsAfter: TimeInterval = 30 * 60
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -35,6 +38,16 @@ struct LastVisitStore {
     static func since(stored: Date?, now: Date) -> Date {
         guard let stored, stored <= now else { return now.addingTimeInterval(-fallback) }
         return stored
+    }
+
+    /// The window a visit should use on activation. A recent stored visit
+    /// keeps the current window; an absence longer than `visitEndsAfter`
+    /// starts at the time the app was last active; missing or future stored
+    /// values fall back to the last day.
+    static func visitWindow(stored: Date?, now: Date, current: Date?) -> Date {
+        guard let stored, stored <= now else { return now.addingTimeInterval(-fallback) }
+        if now.timeIntervalSince(stored) > visitEndsAfter { return stored }
+        return current ?? stored
     }
 
     func record(identity: String, now: Date = Date()) {
@@ -74,6 +87,9 @@ struct LastVisitStore {
     @Published var activityGroups: [ActivityGroup] = []
     @Published var briefs: [BriefItem] = []
     @Published var agentChanges: [ActivityItem] = []
+    /// The read-since boundary fixed for this visit at session start, or
+    /// moved when a long background absence starts a new visit.
+    private(set) var visitSince: Date?
     @Published var principalNames: [Int64: String] = [:]
     @Published var error: String?
     @Published var connectionNote: String?
@@ -113,6 +129,9 @@ struct LastVisitStore {
     private let identities: IdentityStore
     private let cacheDirectory: URL?
     private let lastVisit: LastVisitStore
+    #if canImport(AppKit)
+    private var activationObserver: NSObjectProtocol?
+    #endif
     private var identity: AccountIdentity?
     private(set) var cache: Cache?
     private(set) var engine: SyncEngine?
@@ -196,6 +215,21 @@ struct LastVisitStore {
         self.api = api
         self.engine = engine
         self.principalID = principalID
+        #if canImport(AppKit)
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.appDidBecomeActive() }
+        }
+        #endif
+    }
+
+    deinit {
+        #if canImport(AppKit)
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
+        #endif
     }
 
     // MARK: - Windows
@@ -239,6 +273,7 @@ struct LastVisitStore {
         activityActionPending = false
         briefs = []
         agentChanges = []
+        visitSince = nil
         principalNames = [:]
         code = nil
         loggingIn = false
@@ -316,7 +351,7 @@ struct LastVisitStore {
                 do {
                     if try await self.establishSession() {
                         guard self.session == s, !Task.isCancelled else { return }
-                        self.recordVisit()
+                        self.beginVisit()
                         self.startEvents()
                         self.scheduleSync()
                         return
@@ -486,15 +521,23 @@ struct LastVisitStore {
                 self.scheduleSync()
             }
         }
-        // A long-lived session refreshes its visit window so a crash or a
-        // sleep cannot leave the next visit with an old timestamp.
+        // A long-lived active session refreshes its visit window so a crash
+        // cannot leave the next visit with an old timestamp.
         runTask("visit") { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(LastVisitStore.heartbeat))
                 guard !Task.isCancelled, let self, self.session == s, self.loggedIn else { return }
-                self.recordVisit()
+                if self.isApplicationActive { self.recordVisit() }
             }
         }
+    }
+
+    private var isApplicationActive: Bool {
+        #if canImport(AppKit)
+        NSApplication.shared.isActive
+        #else
+        true
+        #endif
     }
 
     private func lastVisitSince(now: Date = Date()) -> Date {
@@ -502,9 +545,30 @@ struct LastVisitStore {
         return lastVisit.since(identity: identity.cacheKey, now: now)
     }
 
-    private func recordVisit(now: Date = Date()) {
+    /// Start a visit from the stored last visit before the first heartbeat.
+    func beginVisit(now: Date = Date()) {
+        visitSince = lastVisitSince(now: now)
+        recordVisit(now: now)
+    }
+
+    /// Record a heartbeat; the window (`visitSince`) stays fixed for the whole
+    /// visit.
+    func recordVisit(now: Date = Date()) {
         guard let identity else { return }
         lastVisit.record(identity: identity.cacheKey, now: now)
+    }
+
+    /// Returning after an absence longer than `visitEndsAfter` starts a new
+    /// visit at the saved leaving time and asks for the changes once.
+    func appDidBecomeActive(now: Date = Date()) {
+        guard loggedIn, let identity else { return }
+        let stored = lastVisit.stored(identity: identity.cacheKey)
+        let next = LastVisitStore.visitWindow(stored: stored, now: now, current: visitSince)
+        let startedNewVisit = next != visitSince
+        visitSince = next
+        lastVisit.record(identity: identity.cacheKey, now: now)
+        guard startedNewVisit else { return }
+        Task { [weak self] in await self?.refreshAgentChanges() }
     }
 
     /// Counts an article's Mark as Unread actions, in any window, so a load
@@ -736,11 +800,11 @@ struct LastVisitStore {
         guard let api else { return }
         let expectedSession = session
         do {
-            let items = try await api.agentChanges(since: lastVisitSince()).map(ActivityItem.init)
+            let since = visitSince ?? Date().addingTimeInterval(-LastVisitStore.fallback)
+            let items = try await api.agentChanges(since: since).map(ActivityItem.init)
             guard loggedIn, session == expectedSession, !Task.isCancelled else { return }
             agentChanges = items
             notePrincipalNames(items)
-            recordVisit()
         } catch is CancellationError {
         } catch { if session == expectedSession { report(error) } }
     }

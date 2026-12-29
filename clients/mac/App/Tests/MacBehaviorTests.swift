@@ -73,7 +73,21 @@ import EarnestKit
                        now.addingTimeInterval(120).timeIntervalSince1970, accuracy: 0.001)
     }
 
-    func testRefreshAgentChangesPassesTheStoredLastVisitAndRecordsAFreshOne() async throws {
+    func testVisitWindowKeepsBriefAbsenceAndStartsNewAfterThirtyMinutes() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let current = now.addingTimeInterval(-3 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: now.addingTimeInterval(-5 * 60), now: now, current: current),
+                       current, "Five minutes away keeps the current window")
+        let left = now.addingTimeInterval(-2 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: left, now: now, current: current),
+                       left, "Two hours away starts a new visit at the time of leaving")
+        let fallback = now.addingTimeInterval(-24 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: nil, now: now, current: current), fallback)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: now.addingTimeInterval(600), now: now, current: current),
+                       fallback, "A future stored value falls back to 24 hours")
+    }
+
+    func testRefreshAgentChangesKeepsTheSessionWindowAcrossFetchesAndHeartbeats() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: directory) }
         let suite = "Earnest.MacBehaviorTests.LastVisitModel.\(UUID())"
@@ -84,15 +98,19 @@ import EarnestKit
         let engine = SyncEngine(store: cache)
         try engine.bootstrap(Cursor(generation: "g", rev: 1))
         try engine.finishBootstrap()
-        let oldVisit = Date().addingTimeInterval(-3600)
+        let oldVisit = Date().addingTimeInterval(-3 * 60 * 60)
         let visitStore = LastVisitStore(defaults: defaults)
         visitStore.record(identity: identity.cacheKey, now: oldVisit)
 
-        var sinceQuery: String?
+        let lock = NSLock()
+        var queries: [String?] = []
         let session = ContentHTTP.install([
             .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
             .init(path: "/v1/activity/agent-changes", body: "[]", checkQuery: { query in
-                sinceQuery = URLComponents(string: "?" + (query ?? ""))?.queryItems?.first { $0.name == "since" }?.value
+                lock.withLock { queries.append(query) }
+            }),
+            .init(path: "/v1/activity/agent-changes", body: "[]", checkQuery: { query in
+                lock.withLock { queries.append(query) }
             }),
         ])
         defer { session.invalidateAndCancel() }
@@ -103,15 +121,24 @@ import EarnestKit
         model.loggedIn = true
         let online = try await model.establishSession()
         XCTAssertTrue(online)
+        model.beginVisit(now: Date())
+        XCTAssertEqual(model.visitSince?.timeIntervalSince1970 ?? 0, oldVisit.timeIntervalSince1970, accuracy: 1)
+        let storedAfterStart = try XCTUnwrap(visitStore.stored(identity: identity.cacheKey))
+        XCTAssertGreaterThan(storedAfterStart.timeIntervalSince(oldVisit), 3000,
+                             "Starting a visit records the new heartbeat")
+
+        await model.refreshAgentChanges()
+        model.recordVisit(now: Date().addingTimeInterval(60))
         await model.refreshAgentChanges()
 
         XCTAssertNil(model.error)
-        let parsed = try XCTUnwrap(parseISO(sinceQuery))
-        XCTAssertEqual(parsed.timeIntervalSince1970, oldVisit.timeIntervalSince1970, accuracy: 1,
-                       "The request asks since the stored last visit")
-        let updated = try XCTUnwrap(visitStore.stored(identity: identity.cacheKey))
-        XCTAssertGreaterThan(updated.timeIntervalSince(oldVisit), 3000,
-                             "A successful fetch records the new visit")
+        XCTAssertEqual(queries.count, 2)
+        for query in queries {
+            let since = URLComponents(string: "?" + (query ?? ""))?.queryItems?.first { $0.name == "since" }?.value
+            let parsed = try XCTUnwrap(parseISO(since))
+            XCTAssertEqual(parsed.timeIntervalSince1970, oldVisit.timeIntervalSince1970, accuracy: 1,
+                           "Both fetches keep the window fixed at session start, even after a heartbeat")
+        }
         ContentHTTP.assertFinished()
     }
 
