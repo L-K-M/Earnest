@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -813,6 +814,25 @@ func contentsTestForm(ids []int64) url.Values {
 	return form
 }
 
+// lockedBuffer lets a test read logs written by the server goroutine
+// without a data race under -race.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
 func postContents(client *http.Client, baseURL, token string, form url.Values) (*http.Response, error) {
 	req, err := http.NewRequest(http.MethodPost, baseURL+prefix+api+"stream/items/contents", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -942,7 +962,7 @@ func TestContentsStreamFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		var logs bytes.Buffer
+		var logs lockedBuffer
 		logger := slog.New(slog.NewTextHandler(&logs, nil))
 		server := httptest.NewServer(httpgzip.JSON(New(f.svc, f.auth, logger)))
 		defer server.Close()
