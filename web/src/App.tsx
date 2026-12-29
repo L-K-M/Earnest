@@ -1,7 +1,7 @@
 import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
-import {request, RequestError, setCSRF} from './request'
+import {request, RequestError, SESSION_ENDED, setCSRF} from './request'
 import {readUnreadCounts} from './counts'
 import {River, type SessionSummary} from './River'
 import {FrontPage} from './FrontPage'
@@ -53,6 +53,8 @@ const THEME_COLORS: Record<string, string> = {light:'#f8f6ef', dark:'#1d1d1b', b
 // most useful first. j and k need an article list's key handler; the Front
 // page and a list that is gone have none, so their reader recalls the help.
 const HELP_HINT: KeyHint = {keys:['?'], label:'All shortcuts'}
+// Said once above the form when a session ended by itself.
+const SESSION_ENDED_NOTICE = 'Your session ended. Sign in to continue where you left off.'
 const LIST_READER_HINTS: readonly KeyHint[] = [{keys:['j','k'], label:'Next or previous'}, HELP_HINT]
 const READER_HINTS: readonly KeyHint[] = [HELP_HINT]
 
@@ -123,10 +125,13 @@ function inField(target: EventTarget | null): boolean {
 
 export function App() {
   const [session, setSession] = useState(0)
-  return <Session key={session} onLogout={() => setSession(value => value + 1)} />
+  // Why the last session ended, so sign-in can say it in one line. It
+  // survives the remount that ends a session.
+  const [ended, setEnded] = useState<'expired' | null>(null)
+  return <Session key={session} ended={ended} onEnded={reason => {setEnded(reason);setSession(value => value + 1)}} onResumed={() => setEnded(null)} onLogout={() => {setEnded(null);setSession(value => value + 1)}} />
 }
 
-function Session({onLogout}: {onLogout: () => void}) {
+function Session({ended, onEnded, onResumed, onLogout}: {ended: 'expired' | null; onEnded: (reason: 'expired') => void; onResumed: () => void; onLogout: () => void}) {
   const queryClient = useQueryClient()
   // A request started by a signed-out session can resolve after the next one
   // signs in; everything that navigates or opens an article checks this.
@@ -138,6 +143,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   const go = useCallback((to: string, options?: {replace?: boolean; from?: string}) => alive.current && navigate(to, options), [])
   const [identity, setIdentity] = useState<Identity | null>(null)
   const sessionRevoked = useRef(false)
+  // Set while signing out, so the server's answer to that one request is
+  // not also taken for a session that ended by itself.
+  const signingOut = useRef(false)
   const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('earnest.csrf')))
   const [resettingGeneration, setResettingGeneration] = useState(false)
   const [error, setError] = useState('')
@@ -672,7 +680,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     try {
       const result = await request<{csrf_token: string}>('/v1/session/login', {method:'POST', body:JSON.stringify(credentials)})
       setCSRF(result.csrf_token)
-      startVisit(await request<Identity>('/v1/me')); setError('')
+      startVisit(await request<Identity>('/v1/me')); setError(''); onResumed()
       return null
     } catch (error) {
       // The server's problem titles are terse; say what to do instead.
@@ -682,7 +690,26 @@ function Session({onLogout}: {onLogout: () => void}) {
       return error.message || 'Sign in failed.'
     }
   }
+  // The server ended this session (request announces its own 401s). Like
+  // signing out, but nothing is revoked and nothing of the reader's is
+  // cleared: the address, the last visit and unsent reading actions all
+  // stay, so signing in again lands on this page.
+  const expire = useEffectEvent(() => {
+    if (!alive.current || signingOut.current || sessionRevoked.current || identity === null) return
+    sessionRevoked.current = true
+    void queryClient.cancelQueries().catch(() => undefined).then(() => {
+      queryClient.clear()
+      localStorage.removeItem('earnest.csrf'); sessionStorage.removeItem('earnest.csrf')
+      if (alive.current) onEnded('expired')
+    })
+  })
+  useEffect(() => {
+    window.addEventListener(SESSION_ENDED, expire)
+    return () => window.removeEventListener(SESSION_ENDED, expire)
+  }, [])
   async function logout() {
+    if (signingOut.current) return
+    signingOut.current = true
     try {
       // Cache clearing can need a retry after the server has revoked the session.
       if (!sessionRevoked.current) {
@@ -697,6 +724,7 @@ function Session({onLogout}: {onLogout: () => void}) {
         }
         sessionRevoked.current = true
       }
+      signingOut.current = false
       await clearOffline()
       clearFrontCache()
       await queryClient.cancelQueries()
@@ -708,12 +736,12 @@ function Session({onLogout}: {onLogout: () => void}) {
       // Remount every session-owned hook, including callbacks still awaiting I/O.
       onLogout()
     }
-    catch (error) { setError(error instanceof Error ? error.message : 'Could not sign out.') }
+    catch (error) { signingOut.current = false; setError(error instanceof Error ? error.message : 'Could not sign out.') }
   }
 
   if (checking) return <main className="login" aria-busy="true"><Brand /><p role="status" className="muted center">Checking your session…</p></main>
   if (resettingGeneration) return <main className="login"><Brand /><p role="status" className="muted center">Refreshing reading copies…</p>{error && <p role="alert">{error} <button onClick={() => refreshResources('generation')}>Retry</button></p>}</main>
-  if (!identity) return <Login onSignIn={login} />
+  if (!identity) return <Login notice={ended === 'expired' ? SESSION_ENDED_NOTICE : undefined} onSignIn={login} />
 
   const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && (onboardingStarted || (subscriptions.isSuccess && subscriptions.data.length === 0 && preferences.isSuccess && preferences.data.rev === 0))
   const reading = openID !== undefined

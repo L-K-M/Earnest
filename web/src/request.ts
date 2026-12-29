@@ -6,6 +6,22 @@ export class RequestError extends Error {
   constructor(public readonly status: number, message: string) { super(message) }
 }
 
+// Earnest ends a session with its own problem document. Each such answer is
+// announced, so the app returns to sign-in in one place. Another server's 401
+// (a captive portal, a proxy) is an ordinary error, and a refused sign-in
+// answers the form: no session has ended.
+export const SESSION_ENDED = 'earnest:session-ended'
+
+function sessionEnded(path: string, response: Response): boolean {
+  if (response.status !== 401 || !(response.headers.get('Content-Type') ?? '').includes('application/problem+json')) return false
+  try {
+    const url = new URL(path, window.location.href)
+    return url.origin === window.location.origin && url.pathname.startsWith('/v1/') && url.pathname !== '/v1/session/login'
+  } catch {
+    return false
+  }
+}
+
 async function fetchResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers)
   const method = options.method ?? 'GET'
@@ -21,6 +37,7 @@ async function fetchResponse(path: string, options: RequestInit = {}): Promise<R
       const problem = await response.json() as {detail?: string; title?: string}
       detail = problem.detail || problem.title || detail
     } catch { /* A proxy may return plain text instead of a problem document. */ }
+    if (sessionEnded(path, response)) window.dispatchEvent(new Event(SESSION_ENDED))
     throw new RequestError(response.status, detail)
   }
   return response
