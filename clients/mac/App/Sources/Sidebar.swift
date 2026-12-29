@@ -259,7 +259,6 @@ struct SubscriptionNode: Identifiable {
 
 }
 
-
 /// A small sheet that asks for a name, used to save and rename searches.
 struct NameSheet: View {
     let title: String
