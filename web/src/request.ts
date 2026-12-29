@@ -6,6 +6,22 @@ export class RequestError extends Error {
   constructor(public readonly status: number, message: string) { super(message) }
 }
 
+// Session expiry is one policy, not one catch per call site: any 401 that is
+// not itself a sign-in or sign-out attempt notifies every registered handler,
+// and the app decides what expiry means. A failed sign-in is a wrong password,
+// not an expired session, and sign-out already handles its own 401.
+type UnauthorizedHandler = () => void
+const unauthorizedHandlers = new Set<UnauthorizedHandler>()
+
+export function onUnauthorized(handler: UnauthorizedHandler): () => void {
+  unauthorizedHandlers.add(handler)
+  return () => { unauthorizedHandlers.delete(handler) }
+}
+
+const notifyUnauthorized = (): void => {
+  for (const handler of unauthorizedHandlers) handler()
+}
+
 async function fetchResponse(path: string, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers)
   const method = options.method ?? 'GET'
@@ -16,6 +32,8 @@ async function fetchResponse(path: string, options: RequestInit = {}): Promise<R
   if (typeof options.body === 'string' && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, {...options, headers, credentials: 'same-origin'})
   if (!response.ok) {
+    const pathname = path.split('?')[0]
+    if (response.status === 401 && pathname !== '/v1/session/login' && pathname !== '/v1/session/logout') notifyUnauthorized()
     let detail = `Request failed (${response.status}).`
     try {
       const problem = await response.json() as {detail?: string; title?: string}

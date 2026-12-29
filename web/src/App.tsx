@@ -1,7 +1,7 @@
 import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
-import {request, RequestError, setCSRF} from './request'
+import {request, RequestError, setCSRF, onUnauthorized} from './request'
 import {readUnreadCounts} from './counts'
 import {River, type SessionSummary} from './River'
 import {FrontPage} from './FrontPage'
@@ -138,6 +138,23 @@ function Session({onLogout}: {onLogout: () => void}) {
   const go = useCallback((to: string, options?: {replace?: boolean; from?: string}) => alive.current && navigate(to, options), [])
   const [identity, setIdentity] = useState<Identity | null>(null)
   const sessionRevoked = useRef(false)
+  const [expired, setExpired] = useState(false)
+  const identityRef = useRef<Identity | null>(null)
+  const loggingOut = useRef(false)
+  useEffect(() => { identityRef.current = identity }, [identity])
+  // One expiry path for the whole app: any 401 outside sign-in and sign-out
+  // lands here. The reading outbox lives in IndexedDB and is deliberately not
+  // touched — stopping sync only stops the loop, and the next sign-in resumes
+  // and flushes it. Only session-scoped state is cleared.
+  useEffect(() => onUnauthorized(() => {
+    if (!identityRef.current || loggingOut.current) return
+    setExpired(true)
+    setIdentity(null)
+    localStorage.removeItem('earnest.csrf')
+    sessionStorage.removeItem('earnest.csrf')
+    queryClient.clear()
+    void clearOffline().catch(() => undefined)
+  }), [queryClient])
   const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('earnest.csrf')))
   const [resettingGeneration, setResettingGeneration] = useState(false)
   const [error, setError] = useState('')
@@ -217,7 +234,11 @@ function Session({onLogout}: {onLogout: () => void}) {
   useEffect(() => {
     let active = true
     if (!localStorage.getItem('earnest.csrf')) return
-    void request<Identity>('/v1/me').then(value => { if (active) startVisit(value) }).catch(() => { /* Sign in again when the saved session expires. */ }).finally(() => { if (active) setChecking(false) })
+    void request<Identity>('/v1/me').then(value => { if (active) startVisit(value) }).catch(error => {
+      // The saved session is already dead: say so instead of showing a bare
+      // sign-in form, and keep the outbox for the next sign-in.
+      if (active && error instanceof RequestError && error.status === 401) setExpired(true)
+    }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
   }, [startVisit])
   const subscriptions = useQuery({queryKey: ['subscriptions'], enabled: signedIn, queryFn: ({signal}) => request<components['schemas']['Subscription'][]>('/v1/subscriptions',{signal})})
@@ -672,7 +693,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     try {
       const result = await request<{csrf_token: string}>('/v1/session/login', {method:'POST', body:JSON.stringify(credentials)})
       setCSRF(result.csrf_token)
-      startVisit(await request<Identity>('/v1/me')); setError('')
+      startVisit(await request<Identity>('/v1/me')); setError(''); setExpired(false)
       return null
     } catch (error) {
       // The server's problem titles are terse; say what to do instead.
@@ -683,6 +704,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     }
   }
   async function logout() {
+    loggingOut.current = true
     try {
       // Cache clearing can need a retry after the server has revoked the session.
       if (!sessionRevoked.current) {
@@ -708,12 +730,12 @@ function Session({onLogout}: {onLogout: () => void}) {
       // Remount every session-owned hook, including callbacks still awaiting I/O.
       onLogout()
     }
-    catch (error) { setError(error instanceof Error ? error.message : 'Could not sign out.') }
+    catch (error) { loggingOut.current = false; setError(error instanceof Error ? error.message : 'Could not sign out.') }
   }
 
   if (checking) return <main className="login" aria-busy="true"><Brand /><p role="status" className="muted center">Checking your session…</p></main>
   if (resettingGeneration) return <main className="login"><Brand /><p role="status" className="muted center">Refreshing reading copies…</p>{error && <p role="alert">{error} <button onClick={() => refreshResources('generation')}>Retry</button></p>}</main>
-  if (!identity) return <Login onSignIn={login} />
+  if (!identity) return <Login onSignIn={login} notice={expired ? 'Your session expired. Reading actions saved on this device are kept and will sync when you sign in again.' : undefined} />
 
   const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && (onboardingStarted || (subscriptions.isSuccess && subscriptions.data.length === 0 && preferences.isSuccess && preferences.data.rev === 0))
   const reading = openID !== undefined
