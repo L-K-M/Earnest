@@ -15,6 +15,13 @@ import {longDate} from './format'
 // what they do, such as j and k for the next or previous article.
 export type KeyHint = {keys: readonly string[]; label: string}
 
+// A signed content URL is a capability the server issues for hours. Reuse it
+// for a bounded time instead of discarding it on every unmount, which made
+// every reopen of an article refetch the URL. The window stays far under the
+// ticket's lifetime, so an expired URL is never served from the cache, and
+// the account is part of the key so a URL is never reused across accounts.
+const CONTENT_URL_REUSE_MS = 30 * 60_000
+
 // A slim reading-progress edge at the top of the reader pane. It reads the
 // scroller directly and writes a transform, so ordinary scrolling causes no
 // React re-render. The bar is decorative: the article itself and the scroll
@@ -54,7 +61,7 @@ function ReadingProgress({scroller, entryID}: {scroller: RefObject<HTMLDivElemen
   return <div className="reader-progress" aria-hidden="true"><span ref={bar} /></div>
 }
 
-export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = []}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]}) {
+export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = [], userID = 0}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]; userID?: number}) {
   const online = useOnline()
   const ids = useId()
   const title = useRef<HTMLHeadingElement>(null)
@@ -80,7 +87,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
     query.addEventListener('change', changed)
     return () => query.removeEventListener('change', changed)
   }, [])
-  const content = useQuery({queryKey: ['content', entry.id, typography.theme, typography.measure, typography.font], enabled:online, gcTime:0, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
+  const content = useQuery({queryKey: ['content', userID, entry.id, typography.theme, typography.measure, typography.font], enabled:online, staleTime:CONTENT_URL_REUSE_MS, gcTime:CONTENT_URL_REUSE_MS, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
   const state = actions.state(entry)
   // The reading surface takes the article frame's palette, so a per-feed
   // theme never leaves a light frame floating on a dark pane.

@@ -121,3 +121,25 @@ it('refreshes progress when content size changes without a scroll event',async (
   const bar = container.querySelector('.reader-progress span') as HTMLElement
   expect(bar.style.transform).toBe('scaleX(0.5)')
 })
+
+it('reuses a fresh signed content URL across remounts and never across accounts', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const view = (userID: number) => <QueryClientProvider client={client}>
+    <Reader userID={userID} entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const contentRequests = () => vi.mocked(request).mock.calls.filter(([path]) => String(path).includes('content-url')).length
+  vi.mocked(request).mockClear()
+  const first = render(view(1))
+  await waitFor(() => expect(contentRequests()).toBe(1))
+  first.unmount()
+  // Reopening the same article reuses the still-valid signed URL.
+  const second = render(view(1))
+  await screen.findByText('An article')
+  expect(contentRequests()).toBe(1)
+  second.unmount()
+  // Another account never reuses the first account's capability.
+  render(view(2))
+  await waitFor(() => expect(contentRequests()).toBe(2))
+})
