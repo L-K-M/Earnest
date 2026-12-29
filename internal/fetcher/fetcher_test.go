@@ -208,6 +208,66 @@ func TestRedirectAndRetryDate(t *testing.T) {
 	}
 }
 
+// The stored error_message is the sentence the owner reads on the feed health
+// page and in the API (and on the native clients), so it must be actionable
+// prose, not a Go error string, and must never echo the class prefix or a
+// credential.
+func TestFetchErrorSentence(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		class  string
+		status int
+	}{
+		{"dns", 0}, {"network", 0}, {"tls", 0}, {"timeout", 0}, {"policy", 0},
+		{"size", 0}, {"gone", 410}, {"rate_limit", 429}, {"challenge", 403},
+		{"http", 503}, {"http", 401}, {"http", 0}, {"parse", 200}, {"weird", 0},
+	}
+	for _, c := range cases {
+		msg := fetchErrorSentence(c.class, c.status)
+		if msg == "" {
+			t.Errorf("fetchErrorSentence(%q,%d) empty", c.class, c.status)
+		}
+		if strings.Contains(msg, c.class+":") || strings.Contains(msg, "http_") && c.class != "http" {
+			t.Errorf("fetchErrorSentence(%q,%d) leaks class prefix: %q", c.class, c.status, msg)
+		}
+	}
+	if got := fetchErrorSentence("gone", 410); !strings.Contains(got, "HTTP 410") || !strings.Contains(got, "moved") {
+		t.Errorf("gone message = %q, want it to name the status and the remedy", got)
+	}
+	if got := fetchErrorSentence("parse", 200); !strings.Contains(got, "readable feed") {
+		t.Errorf("parse message = %q", got)
+	}
+}
+
+func TestFetchStoresReadableErrorMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/gone" {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		if r.URL.Path == "/limited" {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	f, s := testFetcher(t, server)
+	for _, p := range []string{"/gone", "/limited"} {
+		if err := f.Fetch(t.Context(), service.FeedToFetch{URL: server.URL + p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.outcomes[0]; got.ErrorClass != "gone" || !strings.Contains(got.ErrorMessage, "HTTP 410") || strings.Contains(got.ErrorMessage, "http_4xx") {
+		t.Fatalf("gone outcome = %+v", got)
+	}
+	if got := s.outcomes[1]; got.ErrorClass != "rate_limit" || !strings.Contains(got.ErrorMessage, "limiting") || strings.Contains(got.ErrorMessage, "http_429") {
+		t.Fatalf("rate_limit outcome = %+v", got)
+	}
+}
+
 func TestBodyLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(50<<20))

@@ -199,6 +199,46 @@ func persistedErrorClass(class outbound.Class) string {
 	return "parse"
 }
 
+// fetchErrorSentence renders a failed fetch as one sentence a non-programmer
+// can act on. The machine-readable error_class is stored separately; this text
+// is what the feed health page and the API show as error_message, and what the
+// native clients display, so it says what happened and what to do rather than
+// quoting a Go error. It never contains credentials or the feed URL's query.
+func fetchErrorSentence(class string, httpStatus int) string {
+	switch class {
+	case "dns":
+		return "The feed's address cannot be found (DNS lookup failed). Check the feed URL for typos."
+	case "network":
+		return "The site cannot be reached. Check the address, or the site is down right now."
+	case "tls":
+		return "The site's security certificate could not be verified, so Earnest will not connect. The certificate may have expired or be for another site."
+	case "timeout":
+		return "The site takes too long to answer. Earnest keeps retrying on its own."
+	case "policy":
+		return "Earnest refused the address for safety: it points at a private network, or it would send a password or token over plain HTTP."
+	case "size":
+		return "The feed response is too large to process."
+	case "gone":
+		return fmt.Sprintf("The feed address answers HTTP %d: the feed has moved or been removed for good. Find its new address and update the subscription.", httpStatus)
+	case "rate_limit":
+		return "The site is limiting how often Earnest may fetch. Earnest waits as asked and retries on its own."
+	case "challenge":
+		return "The site blocked the request (HTTP 403), usually a bot check. The feed may need credentials, or the site may not allow fetchers."
+	case "http":
+		if httpStatus >= 500 {
+			return fmt.Sprintf("The site's server failed (HTTP %d). Earnest keeps retrying.", httpStatus)
+		}
+		if httpStatus > 0 {
+			return fmt.Sprintf("The site answered HTTP %d for the feed address. Check that the URL points at the feed, not a page.", httpStatus)
+		}
+		return "The feed redirects in a loop, so the fetch was stopped."
+	case "parse":
+		return "The address answered, but not with a readable feed. It may point at a web page instead of the feed; look for a \"feed\" or \"RSS\" link on the site."
+	default:
+		return "The feed could not be fetched."
+	}
+}
+
 func credentials(c *service.FeedCredentials) outbound.Credentials {
 	var result outbound.Credentials
 	if c != nil {
@@ -282,7 +322,7 @@ func (f *Fetcher) Fetch(ctx context.Context, item service.FeedToFetch) error {
 			}
 		}
 		out.ErrorClass = persistedErrorClass(class)
-		out.ErrorMessage = err.Error()
+		out.ErrorMessage = fetchErrorSentence(out.ErrorClass, out.HTTPStatus)
 		out.Items = nil
 		var oe *outbound.Error
 		if errors.As(err, &oe) && (out.HTTPStatus == 429 || out.HTTPStatus == 503) {
