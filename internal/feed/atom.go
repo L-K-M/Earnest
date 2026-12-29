@@ -65,6 +65,18 @@ func parseAtomEntry(n *node, feedLang string, is03 bool, feedLink, feedURL strin
 	content := n.child("content")
 	it.ContentHTML = atomContent(content, effectiveBase(content, feedLink, feedURL), is03)
 
+	// Media feeds such as YouTube carry the body only in media:description and
+	// have neither <summary> nor <content>; without this fallback their entries
+	// would open with no text at all.
+	if it.SummaryHTML == "" && it.ContentHTML == "" {
+		for _, d := range mediaDescriptions(n) {
+			if html := mediaDescriptionHTML(d, effectiveBase(d, feedLink, feedURL)); html != "" {
+				it.SummaryHTML = html
+				break
+			}
+		}
+	}
+
 	for _, l := range links {
 		if !strings.EqualFold(strings.TrimSpace(l.attrAny("rel")), "enclosure") {
 			continue
