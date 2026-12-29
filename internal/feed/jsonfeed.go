@@ -216,10 +216,13 @@ func jsonFeedAuthor(m map[string]any) string {
 // numbers, but rejects other versions rather than guessing at their shape.
 func supportedJSONFeedVersion(v string) bool {
 	v = strings.ToLower(strings.TrimSpace(v))
-	if v == "1.0" || v == "1.1" {
+	switch v {
+	case "1.0", "1.1",
+		"http://jsonfeed.org/version/1", "http://jsonfeed.org/version/1.0", "http://jsonfeed.org/version/1.1",
+		"https://jsonfeed.org/version/1", "https://jsonfeed.org/version/1.0", "https://jsonfeed.org/version/1.1":
 		return true
 	}
-	return strings.Contains(v, "jsonfeed.org/version/1")
+	return false
 }
 
 // expectDelim checks a JSON delimiter token.
