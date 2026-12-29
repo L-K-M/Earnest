@@ -420,7 +420,7 @@ enum ListScope: Hashable {
             } else {
                 frontPageRefreshError = ErrorPresentation.message(error)
             }
-            if ErrorPresentation.isConnection(error) { app.connectionNote = ErrorPresentation.message(error) }
+            if ErrorPresentation.isConnection(error) { app.setConnectionNote(ErrorPresentation.message(error), .offline) }
         }
     }
 
@@ -737,7 +737,7 @@ enum ListScope: Hashable {
         guard let entry = entries.first(where: { $0.id == target && !isGone($0) }), let engine = app.engine,
               app.principalID > 0 else { return }
         guard let generation = try? engine.snapshot().cursor?.generation else {
-            app.connectionNote = "Still syncing; try again in a moment."
+            app.setConnectionNote("Still syncing; try again in a moment.", .degraded)
             return
         }
         let state = effectiveState(of: entry)
@@ -1208,7 +1208,7 @@ enum ListScope: Hashable {
                             // Never opened before: say so, and retry after the next successful sync.
                             guard self.selected == id else { throw error }
                             self.articleUnavailable = true
-                            app.connectionNote = ErrorPresentation.message(error)
+                            app.setConnectionNote(ErrorPresentation.message(error), .degraded)
                             return
                         }
                         article = saved
@@ -1225,7 +1225,7 @@ enum ListScope: Hashable {
                 self.imageOrigin = origin
                 self.offlineCopy = offline
                 if let contentError, ErrorPresentation.isConnection(contentError) {
-                    app.connectionNote = ErrorPresentation.message(contentError)
+                    app.setConnectionNote(ErrorPresentation.message(contentError), .offline)
                 }
                 if app.unreadMarks[id, default: 0] == self.unreadMarksAtOpen {
                     self.markSeen(entryID: id, entry: self.entries.first(where: { $0.id == id }))

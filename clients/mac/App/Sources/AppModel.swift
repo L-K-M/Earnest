@@ -12,6 +12,19 @@ struct ReaderPreferencesScope: Equatable {
     let generation: String
 }
 
+/// The kind of condition a connection note describes.
+enum ConnectionStatus: Equatable, Sendable {
+    /// No note; the account is caught up or idle.
+    case ok
+    /// A connection failure; cached content is being shown.
+    case offline
+    /// The live event stream was interrupted and is reconnecting.
+    case retrying
+    /// Anything else that is not a full outage (queued actions expired,
+    /// still syncing, a failed counts fetch).
+    case degraded
+}
+
 /// One per app: server login, identity, connection and the shared sync
 /// engine. What one window shows lives in WindowModel; AppModel keeps weak
 /// references to the open windows so shared changes refresh every window's
@@ -34,6 +47,16 @@ struct ReaderPreferencesScope: Equatable {
     @Published var principalNames: [Int64: String] = [:]
     @Published var error: String?
     @Published var connectionNote: String?
+    /// What the connection note means, so surfaces label it honestly:
+    /// `.offline` is a connection failure, `.retrying` an interrupted live
+    /// stream, `.degraded` anything else short of a full outage.
+    @Published private(set) var connectionStatus: ConnectionStatus = .ok
+
+    /// Set the note together with its meaning; nil clears both.
+    func setConnectionNote(_ note: String?, _ status: ConnectionStatus = .degraded) {
+        connectionNote = note
+        connectionStatus = note == nil ? .ok : status
+    }
     @Published var code: DeviceAuthorization?
     @Published var loggingIn = false
     @Published var loggedIn = false
@@ -47,9 +70,9 @@ struct ReaderPreferencesScope: Equatable {
     /// Last successfully synced unread totals. nil means never synced or the
     /// last fetch failed; it is never treated as zero.
     @Published private(set) var unreadCounts: APIUnreadCounts?
-    @Published private(set) var unreadCountsError: String?
+    @Published var unreadCountsError: String?
     /// When the last synchronization finished, for the sidebar status line.
-    @Published private(set) var lastSyncedAt: Date?
+    @Published var lastSyncedAt: Date?
     /// Incremented to ask the frontmost window to open the Settings window.
     @Published var openSettingsRequest = 0
     /// Sign Out was chosen; the active window asks for confirmation.
@@ -199,7 +222,7 @@ struct ReaderPreferencesScope: Equatable {
         loggedIn = false
         syncing = false
         pendingOps = 0
-        connectionNote = nil
+        setConnectionNote(nil)
         sessionActions = SessionCounts()
         readerSettings = APIReaderSettings()
         readerSettingsGeneration = nil
@@ -280,7 +303,7 @@ struct ReaderPreferencesScope: Equatable {
                     // Transient failures keep retrying as a note; permanent
                     // ones surface and stop the loop.
                     if ErrorPresentation.isTransient(error) {
-                        self.connectionNote = ErrorPresentation.message(error)
+                        self.setConnectionNote(ErrorPresentation.message(error), .offline)
                     } else {
                         self.report(error)
                         return
@@ -345,7 +368,7 @@ struct ReaderPreferencesScope: Equatable {
         // unchanged session leaves them alone.
         for settings in llmSettingsModels { settings.refreshScope() }
         if case .offline = resolution {
-            connectionNote = "Offline. Showing what was last synced."
+            setConnectionNote("Offline. Showing what was last synced.", .offline)
             return false
         }
         return true
@@ -425,7 +448,7 @@ struct ReaderPreferencesScope: Equatable {
                 guard !Task.isCancelled, self.session == s else { return }
                 // A graceful server close also interrupts live hints; reconnect
                 // with the same backoff as a transient transport failure.
-                self.connectionNote = "Live updates interrupted; retrying."
+                self.setConnectionNote("Live updates interrupted; retrying.", .retrying)
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -479,9 +502,9 @@ struct ReaderPreferencesScope: Equatable {
                 }
                 try self.restoreReaderPreferences()
                 if !report.droppedOperationIDs.isEmpty {
-                    self.connectionNote = "\(report.droppedOperationIDs.count) queued action(s) expired or no longer apply."
+                    self.setConnectionNote("\(report.droppedOperationIDs.count) queued action(s) expired or no longer apply.", .degraded)
                 } else {
-                    self.connectionNote = nil
+                    self.setConnectionNote(nil)
                 }
                 self.lastSyncedAt = Date()
                 self.rebuildPresentation()
@@ -502,10 +525,30 @@ struct ReaderPreferencesScope: Equatable {
         if ErrorPresentation.isUnauthorized(error) { signOut() }
         let message = ErrorPresentation.message(error)
         if ErrorPresentation.isConnection(error) {
-            connectionNote = message
+            setConnectionNote(message, .offline)
             return
         }
         self.error = message
+    }
+
+    /// The sidebar foot's line: what sync is doing, what is waiting, and
+    /// when the account last caught up. A counts failure leads, so stale
+    /// badges cannot hide behind "Updated just now".
+    func syncStatusLine(now: Date) -> String {
+        if let transfer { return transfer }
+        if syncing { return "Syncing…" }
+        var parts: [String] = []
+        if let error = unreadCountsError { parts.append(error) }
+        if let note = connectionNote { parts.append(note) }
+        if pendingOps > 0 {
+            parts.append("\(pendingOps) change\(pendingOps == 1 ? "" : "s") waiting to sync.")
+        }
+        if parts.isEmpty, let synced = lastSyncedAt {
+            parts.append(now.timeIntervalSince(synced) < 60
+                         ? "Updated just now"
+                         : "Updated \(synced.formatted(.relative(presentation: .named)))")
+        }
+        return parts.joined(separator: " ")
     }
 
     // MARK: - Device login
@@ -913,7 +956,7 @@ struct ReaderPreferencesScope: Equatable {
                 return
             }
             guard let self, self.loggedIn, self.session == expectedSession else { return }
-            self.connectionNote = nil
+            self.setConnectionNote(nil)
             await self.refreshFeeds()
             self.rebuildPresentation()
         }
