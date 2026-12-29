@@ -57,8 +57,27 @@ func (c *Client) BeginBootstrap(cursor Revision) {
 func (c *Client) MergeEntry(e Entry) {
 	if old, ok := c.entries[e.ID]; !ok || (!old.Deleted && e.Rev > old.Rev) {
 		c.entries[e.ID] = e
+		if e.Deleted {
+			c.discardEntryStates(e.ID)
+		}
 	}
 }
+
+func (c *Client) discardEntryStates(entry ID) {
+	for key := range c.states {
+		if key.entry == entry {
+			delete(c.states, key)
+		}
+	}
+}
+
+func (c *Client) mergeAcknowledgedState(state State) {
+	if entry, ok := c.entries[state.EntryID]; !ok || entry.Deleted {
+		return
+	}
+	c.MergeState(state)
+}
+
 func mergeState(old, next State) State {
 	if next.Seen.Rev > old.Seen.Rev {
 		old.Seen = next.Seen
@@ -305,12 +324,15 @@ func (c *Client) Acknowledge(generation string, results []Result) error {
 		return ErrGeneration
 	}
 	for _, r := range results {
-		c.MergeState(r.State)
 		if r.Status == Gone {
 			if e, ok := c.entries[r.State.EntryID]; ok {
 				e.Deleted = true
 				c.entries[e.ID] = e
 			}
+			// Gone applies to the entry, not just the acknowledging principal.
+			c.discardEntryStates(r.State.EntryID)
+		} else {
+			c.mergeAcknowledgedState(r.State)
 		}
 		c.pending = slices.DeleteFunc(c.pending, func(p Pending) bool { return p.operation().OpID == r.OpID })
 	}
@@ -324,18 +346,15 @@ func (c *Client) AcknowledgeRange(opID, generation string, r RangeResult) error 
 		return ErrGeneration
 	}
 	for _, result := range r.Results {
-		c.MergeState(result.State)
 		if result.Status == Gone {
 			if e, ok := c.entries[result.State.EntryID]; ok {
 				e.Deleted = true
 				c.entries[e.ID] = e
 			}
 			// Gone applies to the entry, not just the acknowledging principal.
-			for key := range c.states {
-				if key.entry == result.State.EntryID {
-					delete(c.states, key)
-				}
-			}
+			c.discardEntryStates(result.State.EntryID)
+		} else {
+			c.mergeAcknowledgedState(result.State)
 		}
 	}
 	c.pending = slices.DeleteFunc(c.pending, func(p Pending) bool { return p.operation().OpID == opID })
