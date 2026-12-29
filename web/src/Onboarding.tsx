@@ -124,7 +124,9 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
         <p>{firehoses.length} {firehoses.length === 1 ? 'feed posts' : 'feeds post'} more than 20 a day. Put {firehoses.length === 1 ? 'it' : 'them'} in This week?</p>
         <button disabled={busy} onClick={() => { void moveFirehoses() }}>Move to This week</button>
       </>}
-      <button disabled={busy || checking} onClick={() => setStep('mode')}>{firehoses.length > 0 && !checking ? 'Keep in the river' : 'Continue'}</button>
+      {/* Continue is never blocked on the optional volume measurement; the
+          firehose advice stays available in Manage feeds. */}
+      <button disabled={busy} onClick={() => setStep('mode')}>{firehoses.length > 0 && !checking ? 'Keep in the river' : 'Continue'}</button>
       {error && <p role="alert">{error}</p>}
     </section>
   }
