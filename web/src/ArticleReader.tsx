@@ -65,7 +65,18 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const typography = {...settings, ...settings.feed_overrides[feedOverrideKey]}
   // The draft holds only the typography triple, so saving stores a clean
   // per-feed override instead of the whole settings document.
-  const [overrideDraft, setOverrideDraft] = useState<Pick<ReadingSettings, 'theme' | 'measure' | 'font'>>(() => ({theme: typography.theme, measure: typography.measure, font: typography.font}))
+  const draftFrom = (value: {theme: ReadingSettings['theme']; measure: number; font: ReadingSettings['font']}) => ({theme: value.theme, measure: value.measure, font: value.font})
+  const [overrideDraft, setOverrideDraft] = useState(() => draftFrom(typography))
+  // Adopt a typography change saved elsewhere (another tab, a feed override
+  // saved from Settings) unless the popover has unsaved edits of its own.
+  // This mirrors the baseline pattern in Settings.tsx; the values are
+  // compared field by field because typography is rebuilt each render.
+  const [draftBase, setDraftBase] = useState(() => draftFrom(typography))
+  if (typography.theme !== draftBase.theme || typography.measure !== draftBase.measure || typography.font !== draftBase.font) {
+    const clean = overrideDraft.theme === draftBase.theme && overrideDraft.measure === draftBase.measure && overrideDraft.font === draftBase.font
+    setDraftBase(draftFrom(typography))
+    if (clean) setOverrideDraft(draftFrom(typography))
+  }
   const [savingOverride, setSavingOverride] = useState(false)
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   // Some feeds carry no publisher link. Copying or sharing then uses the
@@ -120,7 +131,9 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
     try {
       const next = withoutFeedOverride(settings, feedOverrideKey)
       onSettings(await request<ReadingSettings>('/v1/settings', {method: 'PUT', body: JSON.stringify(settingsInput(next))}))
-      setOverrideDraft({theme: next.theme, measure: next.measure, font: next.font})
+      const reset = {theme: next.theme, measure: next.measure, font: next.font}
+      setOverrideDraft(reset)
+      setDraftBase(reset)
       setError('')
       onNotify?.('This feed uses your account typography again.')
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not reset feed typography.') }

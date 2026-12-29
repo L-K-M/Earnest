@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, expect, it, vi} from 'vitest'
-import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {Reader, type KeyHint} from './ArticleReader'
 import {defaultSettings} from './Settings'
@@ -120,4 +120,39 @@ it('refreshes progress when content size changes without a scroll event',async (
   await act(async () => { for (const observer of MockResizeObserver.instances) observer.fire() })
   const bar = container.querySelector('.reader-progress span') as HTMLElement
   expect(bar.style.transform).toBe('scaleX(0.5)')
+})
+
+it('adopts a typography change saved elsewhere when the popover draft is clean', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const reader = (settings: typeof defaultSettings) => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={settings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const {container, rerender} = render(reader(defaultSettings))
+  // The popover content is in the DOM even when closed; find its fields.
+  const popover = container.querySelector('[popover]')!
+  const themeSelect = within(popover as HTMLElement).getByLabelText('Theme') as HTMLSelectElement
+  expect(themeSelect.value).toBe('system')
+  // Another tab saves a different theme; the clean draft adopts it.
+  rerender(reader({...defaultSettings, theme: 'dark'}))
+  expect(themeSelect.value).toBe('dark')
+})
+
+it('keeps an edited popover draft when typography changes elsewhere', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const reader = (settings: typeof defaultSettings) => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={settings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const {container, rerender} = render(reader(defaultSettings))
+  const popover = container.querySelector('[popover]')!
+  const themeSelect = within(popover as HTMLElement).getByLabelText('Theme') as HTMLSelectElement
+  // The reader edits the draft in the popover.
+  fireEvent.change(themeSelect, {target: {value: 'eink'}})
+  expect(themeSelect.value).toBe('eink')
+  // Another tab saves a different theme; the dirty draft is preserved.
+  rerender(reader({...defaultSettings, theme: 'dark'}))
+  expect(themeSelect.value).toBe('eink')
 })
