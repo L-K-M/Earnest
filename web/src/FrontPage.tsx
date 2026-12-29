@@ -10,6 +10,7 @@ import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontSto
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
+import {Colophon} from './Colophon'
 
 // The server owns ranking and selection. The client keeps the visit's order
 // until the reader asks for the newer revision the background fetch found.
@@ -268,5 +269,6 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     <div className="front-session">
       <SessionChanges since={sessionStart} />
     </div>
+    <Colophon stories={sections.flatMap(section => section.stories)} period={period} />
   </section>
 }

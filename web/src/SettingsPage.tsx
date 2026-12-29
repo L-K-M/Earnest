@@ -1,5 +1,5 @@
 import {useEffect, type ReactNode} from 'react'
-import {Settings, type ReadingSettings} from './Settings'
+import {Settings, ColophonSetting, type ReadingSettings} from './Settings'
 import {LabelSettings} from './labels/LabelSettings'
 import {Push, Tokens, Webhooks} from './account/Account'
 import {Integrations} from './integrations/Integrations'
@@ -23,7 +23,7 @@ const SECTIONS = [
 export function SettingsPage({device, settings, onSaved}: {device: boolean; settings: ReadingSettings; onSaved: (settings: ReadingSettings) => void}) {
   const location = useLocation()
   const panes: Record<string, ReactNode> = {
-    reading: <Settings settings={settings} onSaved={onSaved} />,
+    reading: <><Settings settings={settings} onSaved={onSaved} /><ColophonSetting /></>,
     labels: <LabelSettings />,
     tokens: <Tokens />,
     push: <Push />,
