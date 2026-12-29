@@ -62,7 +62,8 @@ Reads (synchronous, served from cache + pending overlay):
   label definitions) keyed `"subscription" | "folder" | "label" | "labeldef"`.
   Entry projections are not cached raw: the decoded entries in the engine
   are the cache, and a raw copy per entry would double the heap and the
-  IndexedDB write volume on large accounts for no reader.
+  IndexedDB write volume on large accounts for no reader. Copies that an
+  earlier version stored are dropped at the next start.
 - `sync.cursor()`, `sync.status()`.
 
 Writes (durable before return; queued intent survives reloads):

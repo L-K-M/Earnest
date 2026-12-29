@@ -134,6 +134,23 @@ describe("IdbSyncStore", () => {
     expect((await neighbour.load())?.entries.map((e) => e.id)).toEqual([4n]);
   });
 
+  it("drops the raw entry copies and keeps every other record", async () => {
+    const name = freshName();
+    const one = new IdbSyncStore(name, "one");
+    const two = new IdbSyncStore(name, "two");
+    const subscriptionCopy: [string, { title: string }] = ["subscription:1", { title: "Feed" }];
+    const full = (): ClientSnapshot => {
+      const base = snapshot([1n, 2n, 3n], 1);
+      return { ...base, rawItems: [...(base.rawItems ?? []), subscriptionCopy] };
+    };
+    await one.save(full());
+    await two.save(full());
+    await one.dropRawEntries();
+    expect(normalize(await one.load())).toEqual(normalize({ ...full(), rawItems: [subscriptionCopy] }));
+    expect(normalize(await two.load())).toEqual(normalize(full()));
+    expect(await one.loadVersion()).toBe(1);
+  });
+
   it("moves the cache while an older tab is open and keeps its rollback outbox current", async () => {
     const name = freshName();
     const device = "principal:1";
