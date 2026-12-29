@@ -65,6 +65,7 @@ class RotationReadStateTest {
     private val paths = CopyOnWriteArrayList<String>()
     private val batches = CopyOnWriteArrayList<String>()
     @Volatile private var entryStatus = 200
+    @Volatile private var contentStatus = 200
 
     /** Holds the model's off-main-thread account restore until [restore] opens. */
     private class Sessions(initial: AuthenticatedSession, private val restore: CountDownLatch) : SessionStore {
@@ -100,6 +101,7 @@ class RotationReadStateTest {
             // Without a signed URL the reader shows the stored copy.
             path.endsWith("/content-url") -> 404
             path == "/v1/entries/$ENTRY" -> entryStatus
+            path == "/v1/entries/$ENTRY/content" -> contentStatus
             else -> 200
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
@@ -236,6 +238,40 @@ class RotationReadStateTest {
         expectUnread("an article that did not load must stay unread", unmarked = true)
 
         entryStatus = 200
+        compose.onNodeWithText("Try again").performClick()
+        awaitSeen()
+    }
+
+    @Test fun anArticleWhoseContentCannotLoadStaysUnreadUntilItDoes() {
+        // The metadata loads; the content does not. Opening must not mark read.
+        contentStatus = 503
+        val model = model()
+        compose.setContent { Screen(model) }
+        model.awaitAccount()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(TITLE).onFirst().performClick()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+        expectUnread("an article whose content did not load must stay unread", unmarked = true)
+
+        contentStatus = 200
+        compose.onNodeWithText("Try again").performClick()
+        awaitSeen()
+    }
+
+    @Test fun anExpandedArticleWhoseContentCannotLoadStaysUnreadUntilItLoads() {
+        app.setArticleLayout(ArticleLayout.READING)
+        contentStatus = 503
+        val model = model()
+        compose.setContent { Screen(model) }
+        model.awaitAccount()
+        // The article is cached, as after a sync.
+        runBlocking(Dispatchers.IO) { model.loadEntry(ENTRY) }
+        compose.onNodeWithText("Articles").performClick()
+        compose.onNodeWithText(TITLE).performClick()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+        expectUnread("an expanded article whose content did not load must stay unread", unmarked = true)
+
+        contentStatus = 200
         compose.onNodeWithText("Try again").performClick()
         awaitSeen()
     }

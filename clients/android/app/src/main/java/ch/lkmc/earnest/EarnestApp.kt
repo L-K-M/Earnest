@@ -253,6 +253,9 @@ internal fun MainScaffold(
     // so a rotation during its load still marks it once and a rotation
     // afterwards marks nothing.
     var readOnLoad by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The expanded in-feed article whose open still owes a read mark, consumed
+    // once its content loads. Saved like readOnLoad for the same reason.
+    var pendingInlineRead by rememberSaveable { mutableStateOf<Long?>(null) }
     // The list the open article came from, which sideways swipes move through.
     var articleSequence by rememberArticleSequence(state.accountKey)
 
@@ -267,8 +270,13 @@ internal fun MainScaffold(
     fun openArticle(entryId: Long, agentPick: Boolean = false, within: ArticleSequence = ArticleSequence.NONE) {
         articleSequence = within
         if (agentPick) agentSelected = agentSelected + entryId
-        // An article the reader already shows is not loaded again.
-        if (entryId == selected && readerEntry != null) model.markSeen(entryId) else readOnLoad = entryId
+        // An article the reader already shows is not loaded again, and is
+        // marked read only when its content actually loaded.
+        if (entryId == selected && readerEntry != null && reader.entryId == entryId && reader.content != null) {
+            model.markSeen(entryId)
+        } else {
+            readOnLoad = entryId
+        }
         if (selected != null && destination?.pane == ListDetailPaneScaffoldRole.Detail) {
             replacement = entryId
         } else {
@@ -327,11 +335,15 @@ internal fun MainScaffold(
     LaunchedEffect(selected, state.accountKey, readerRetry) {
         reader.load(selected, state.accountKey) { id ->
             if (model.loadEntry(id) == null) throw java.io.IOException("This entry is no longer available.")
-            if (readOnLoad == id) {
+            val content = model.openEntry(id, agentSelected = id in agentSelected)
+            // Mark read only once the article can actually be shown: one that
+            // cannot load stays unread, and the pending mark survives for the
+            // next load to consume.
+            if (readOnLoad == id && content != null) {
                 readOnLoad = null
                 model.markSeen(id)
             }
-            model.openEntry(id, agentSelected = id in agentSelected)
+            content
         }
     }
     LaunchedEffect(section.view, state.accountKey, activityRequest) {
@@ -402,6 +414,7 @@ internal fun MainScaffold(
     /** Marks [entryId] unread, which also withdraws the mark its open still owes. */
     fun markUnread(entryId: Long) {
         if (readOnLoad == entryId) readOnLoad = null
+        if (pendingInlineRead == entryId) pendingInlineRead = null
         model.markUnread(entryId, undoable)
     }
 
@@ -679,8 +692,17 @@ internal fun MainScaffold(
                                     // Wide screens keep the existing side-by-side reader.
                                     layoutOverride = ArticleLayout.HEADLINES.takeIf { directive.maxHorizontalPartitions > 1 },
                                     typography = { entry -> state.readerSettings.typographyFor(entry.feedId) },
-                                    onExpand = { id -> model.markSeen(id) },
-                                    onLoadContent = { id -> model.openEntry(id, agentSelected = id in agentSelected) },
+                                    onExpand = { id -> pendingInlineRead = id },
+                                    onLoadContent = { id ->
+                                        val content = model.openEntry(id, agentSelected = id in agentSelected)
+                                        // The open marks read once its content loads; a rotation
+                                        // reload finds no pending mark and marks nothing.
+                                        if (content != null && pendingInlineRead == id) {
+                                            pendingInlineRead = null
+                                            model.markSeen(id)
+                                        }
+                                        content
+                                    },
                                 ) }
                             }
                             }
