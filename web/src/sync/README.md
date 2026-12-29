@@ -97,7 +97,11 @@ visibility), `onError`, `device` (storage/lock namespace per device).
   only the named op ids are ever cleared.
 - Cross-tab: every reload→mutate→persist runs inside a Web Lock
   (`navigator.locks` when present); a second lock elects one leader that
-  polls/flushes while followers share the snapshot; `BroadcastChannel`
-  wakes peers on change.
+  polls/flushes while followers share the snapshot; `BroadcastChannel` wakes
+  peers on change. Notices are coalesced on a short trailing debounce and
+  bootstrap flushes stay silent until completion, so a burst of leader
+  persists costs a follower one cache reload instead of one per message;
+  reloads inside `mutate()` stay immediate, so a tab's own writes never read
+  stale state.
 - `/v1/events` is a hint channel only; payloads always come from
   `/v1/changes`.

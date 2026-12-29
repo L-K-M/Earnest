@@ -265,6 +265,84 @@ describe("ReaderSync", () => {
     await follower.stop();
   });
 
+  it("coalesces a burst of cross-tab change notices into one follower reload", async () => {
+    const e = env();
+    e.model.ingest(entry(1n), T);
+    let loads = 0;
+    class Counting extends MemorySyncStore {
+      load(): Promise<ClientSnapshot | null> {
+        loads++;
+        return super.load();
+      }
+    }
+    const store = new Counting();
+    const ch1 = new FakeChannel();
+    const ch2 = new FakeChannel();
+    ch1.peers = [ch1, ch2];
+    ch2.peers = ch1.peers;
+    const leader = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel: ch1, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    const follower = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel: ch2, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    await leader.start();
+    await follower.start();
+    await drive(leader);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const baseline = loads;
+    // Each leader step persists and broadcasts; a follower that reloaded per
+    // notice would read the whole cache several times per action.
+    for (let i = 0; i < 5; i++) {
+      await leader.queue(1n, "seen", "seen");
+      await leader.stepOnce();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(loads - baseline).toBeLessThanOrEqual(2);
+    await leader.stop();
+    await follower.stop();
+  });
+
+  it("broadcasts once when a multi-page bootstrap completes, not per flush", async () => {
+    const e = env();
+    for (let id = 1n; id <= 20n; id++) e.model.ingest(entry(id), T);
+    const posted: string[] = [];
+    const channel: ChannelLike = { postMessage: (m: string) => posted.push(m), onMessage: () => undefined, close: () => undefined };
+    // Driven through stepOnce without start(), so no background poll loop
+    // races the count.
+    const rs = new ReaderSync({ request: e.request, principal: 1n, store: e.store, locks: e.locks, channel, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}`, bootstrapLimit: 1 });
+    await drive(rs, 8);
+    expect(rs.status().bootstrapped).toBe(true);
+    // 20 entry pages at limit 1 flush the buffer three times, and the empty
+    // polls afterwards change nothing. Peers only need the single completion
+    // notice: one reload each, not one per flushed batch or per empty poll.
+    expect(posted.length).toBe(1);
+    await rs.stop();
+  });
+
+  it("does not persist or broadcast when a poll finds no changes", async () => {
+    const e = env();
+    e.model.ingest(entry(1n), T);
+    const posted: string[] = [];
+    let saves = 0;
+    class Counting extends MemorySyncStore {
+      saveDelta(delta: SnapshotDelta): Promise<void> {
+        saves++;
+        return super.saveDelta(delta);
+      }
+    }
+    const store = new Counting();
+    const channel: ChannelLike = { postMessage: (m: string) => posted.push(m), onMessage: () => undefined, close: () => undefined };
+    const rs = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    await rs.start();
+    for (let i = 0; i < 200 && !rs.status().bootstrapped; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(rs.status().bootstrapped).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const postedBefore = posted.length;
+    const savesBefore = saves;
+    await rs.stepOnce();
+    expect(posted.length).toBe(postedBefore);
+    expect(saves).toBe(savesBefore);
+    await rs.stop();
+  });
+
   it("ignores a flush response delivered under a superseded generation", async () => {
     const e = env();
     e.model.ingest(entry(1n), T);
