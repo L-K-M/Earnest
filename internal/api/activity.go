@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -13,8 +14,11 @@ type activityInput struct {
 	Action      string    `query:"action"`
 	Since       time.Time `query:"since"`
 	AfterID     int64     `query:"after_id" minimum:"0"`
-	Limit       int       `query:"limit" default:"100" minimum:"1" maximum:"1000"`
-	Grouped     bool      `query:"grouped"`
+	// BeforeID pages newest-first together with order=desc.
+	BeforeID int64  `query:"before_id" minimum:"0"`
+	Order    string `query:"order" enum:"asc,desc" default:"asc"`
+	Limit    int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+	Grouped  bool   `query:"grouped"`
 }
 type activityGroup struct {
 	PrincipalID   int64              `json:"principal_id"`
@@ -43,7 +47,10 @@ type triageRevertBody struct {
 
 func (s *server) activityRoutes() {
 	route(s, http.MethodGet, "/v1/activity", "list-activity", func(ctx context.Context, in *activityInput) (activityPage, error) {
-		filter := service.ActivityFilter{PrincipalID: in.PrincipalID, Action: in.Action, Since: in.Since, AfterID: in.AfterID, Limit: in.Limit}
+		if in.Order != "asc" && in.Order != "desc" {
+			return activityPage{}, fmt.Errorf("order must be asc or desc: %w", service.ErrInvalid)
+		}
+		filter := service.ActivityFilter{PrincipalID: in.PrincipalID, Action: in.Action, Since: in.Since, AfterID: in.AfterID, BeforeID: in.BeforeID, Desc: in.Order == "desc", Limit: in.Limit}
 		if !in.Grouped {
 			rows, err := s.svc.ListActivity(ctx, actor(ctx), filter)
 			return activityPage{Activities: rows}, err

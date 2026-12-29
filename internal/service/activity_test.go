@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,47 @@ func TestTriageAndRevert(t *testing.T) {
 		}
 	})
 }
+func TestListActivityDescending(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := newCoreFixture(t, template)
+	ctx := context.Background()
+	a := surfaceAgent(t, f, "Morning", 3)
+	for i := range 5 {
+		id := f.ingest(t, "article")
+		if _, err := f.s.PutAnnotation(ctx, a, PutAnnotationRequest{OpID: fmt.Sprintf("note-%d", i), EntryIDs: []int64{id}, Kind: AnnotationNote, Value: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asc, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Limit: 100})
+	if err != nil || len(asc) != 5 {
+		t.Fatal(asc, err)
+	}
+	for i := 1; i < len(asc); i++ {
+		if asc[i].ID <= asc[i-1].ID {
+			t.Fatalf("ascending page not ascending: %v", asc)
+		}
+	}
+	desc, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, Limit: 3})
+	if err != nil || len(desc) != 3 {
+		t.Fatal(desc, err)
+	}
+	if desc[0].ID != asc[4].ID || desc[2].ID != asc[2].ID {
+		t.Fatalf("descending page = ids %v, want the newest three of %v", desc, asc)
+	}
+	for i := 1; i < len(desc); i++ {
+		if desc[i].ID >= desc[i-1].ID {
+			t.Fatalf("descending page not descending: %v", desc)
+		}
+	}
+	older, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, BeforeID: desc[2].ID, Limit: 100})
+	if err != nil || len(older) != 2 || older[0].ID != asc[1].ID {
+		t.Fatalf("before_id page = %v, want the two older rows", older)
+	}
+	if _, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, AfterID: 1}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("after_id with desc = %v, want ErrInvalid", err)
+	}
+}
+
 func TestAnnotationRevert(t *testing.T) {
 	template := storetest.NewTemplate(t)
 	f := newCoreFixture(t, template)

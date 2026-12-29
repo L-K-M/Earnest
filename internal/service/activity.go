@@ -39,7 +39,11 @@ type ActivityFilter struct {
 	Action      string
 	Since       time.Time
 	AfterID     int64
-	Limit       int
+	// BeforeID pages descending: with Desc, rows with id < BeforeID are
+	// returned newest first. AfterID and Desc cannot be combined.
+	BeforeID int64
+	Desc     bool
+	Limit    int
 }
 type ActivityGroup struct {
 	PrincipalID   int64
@@ -215,14 +219,23 @@ func (s *Service) ListActivity(ctx context.Context, a Actor, f ActivityFilter) (
 	if f.Limit == 0 {
 		f.Limit = 100
 	}
-	if f.Limit < 1 || f.Limit > 1000 || f.AfterID < 0 {
+	if f.Limit < 1 || f.Limit > 1000 || f.AfterID < 0 || f.BeforeID < 0 {
 		return nil, ErrInvalid
+	}
+	if f.Desc && f.AfterID != 0 {
+		return nil, fmt.Errorf("after_id cannot be combined with descending order; use before_id: %w", ErrInvalid)
+	}
+	// The direction is one of two fixed literals, never caller text.
+	direction := "ASC"
+	if f.Desc {
+		direction = "DESC"
 	}
 	out := []Activity{}
 	err := s.store.WithTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT a.id,a.principal_id,p.name,a.action,a.target,a.before,a.after,a.generation::text,a.created_at
  FROM activity a JOIN principals p ON p.id=a.principal_id WHERE a.user_id=$1 AND ($2::bigint=0 OR a.principal_id=$2)
- AND ($3::text='' OR a.action=$3) AND a.created_at>=$4 AND a.id>$5 ORDER BY a.id LIMIT $6`, a.UserID, f.PrincipalID, f.Action, f.Since, f.AfterID, f.Limit)
+ AND ($3::text='' OR a.action=$3) AND a.created_at>=$4 AND a.id>$5 AND ($6::bigint=0 OR a.id<$6)
+ ORDER BY a.id `+direction+` LIMIT $7`, a.UserID, f.PrincipalID, f.Action, f.Since, f.AfterID, f.BeforeID, f.Limit)
 		if err != nil {
 			return err
 		}

@@ -244,7 +244,7 @@ func extractJSONFlag(args []string) ([]string, bool) {
 		}
 		// These are the value-taking flags registered by the client commands.
 		switch name {
-		case "text", "kind", "note", "entry", "category", "dedupe-key", "view", "feed", "folder", "limit", "cursor", "action", "principal", "since":
+		case "text", "kind", "note", "entry", "category", "dedupe-key", "view", "feed", "folder", "limit", "cursor", "action", "principal", "since", "before-id":
 			i++
 			out = append(out, args[i])
 		}
