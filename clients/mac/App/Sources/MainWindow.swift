@@ -511,7 +511,7 @@ struct WindowAccessor: NSViewRepresentable {
             FrontPageView()
         case .allArticles:
             if !window.rows.isEmpty {
-                EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions, takeFocusRequest: window.takeListFocusRequest, media: model.media)
+                entryList
             } else if window.listLoaded {
                 ContentUnavailableView {
                     Label {
@@ -532,7 +532,7 @@ struct WindowAccessor: NSViewRepresentable {
             }
         case .later, .kept, .done:
             if !window.rows.isEmpty {
-                EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions, takeFocusRequest: window.takeListFocusRequest, media: model.media)
+                entryList
             } else if window.listLoaded {
                 ContentUnavailableView {
                     Label {
