@@ -518,8 +518,13 @@ struct LastVisitStore {
     private func startEvents() {
         let s = session
         runTask("events") { [weak self] in
+            // A stream that closes or fails at once backs off exponentially,
+            // so a closing proxy cannot cause a perpetual request loop; a
+            // healthy stream resets the backoff.
+            var backoff = ReconnectBackoff(base: .seconds(2), cap: .seconds(60))
             while !Task.isCancelled {
                 guard let self, let api = self.api, self.session == s else { return }
+                let started = Date()
                 do {
                     let cursor = try self.engine?.snapshot().cursor
                     let text = cursor.map { "\($0.generation):\($0.rev)" }
@@ -537,10 +542,13 @@ struct LastVisitStore {
                     }
                 }
                 guard !Task.isCancelled, self.session == s else { return }
+                if backoff.wasHealthy(started: started, now: Date()) {
+                    backoff.reset()
+                }
                 // A graceful server close also interrupts live hints; reconnect
                 // with the same backoff as a transient transport failure.
                 self.setConnectionNote("Live updates interrupted; retrying.", .retrying)
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: backoff.next())
             }
         }
         // Poll as well as following hints so a quiet or interrupted stream
