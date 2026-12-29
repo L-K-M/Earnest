@@ -114,7 +114,9 @@ func (c *Client) ApplyPage(changes []Change, next Revision) error {
 	}
 	expected := c.cursor.Rev
 	for _, change := range changes {
-		if change.Rev <= expected {
+		// Only revisions already covered by the cursor are replayed. A
+		// repeated new revision is a malformed page, not another replay.
+		if change.Rev <= c.cursor.Rev {
 			continue
 		}
 		if change.Rev != expected+1 {
