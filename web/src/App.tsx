@@ -287,12 +287,20 @@ function Session({onLogout}: {onLogout: () => void}) {
       const open = routeRef.current
       // Back to the list the article was opened from, as closing it would.
       if (open.name === 'river' && open.entry !== undefined) returnTo(viewHref(open.view))
+      if (open.name === 'front' && open.entry !== undefined) returnTo(frontHref(open.period))
       // Old revision numbers must not re-enter sync from an offline response.
       clearFrontCache()
       void clearOffline().then(async () => {
         await request<Identity>('/v1/me')
+        // Cached pages, articles and content URLs belong to the old
+        // generation: reset them with the river and position queries, so a
+        // remounted screen cannot adopt them as current and write them back
+        // to local storage.
         await queryClient.resetQueries({queryKey:['position']})
         await queryClient.resetQueries({queryKey:['river']})
+        await queryClient.resetQueries({queryKey:['front']})
+        await queryClient.resetQueries({queryKey:['entry']})
+        await queryClient.resetQueries({queryKey:['content']})
         invalidateResources()
         setError('')
         setResettingGeneration(false)
