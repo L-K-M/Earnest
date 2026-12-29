@@ -155,11 +155,10 @@ public struct Write: Codable, Equatable, Sendable {
         try container.encode(inFlight, forKey: .inFlight)
     }
 }
-/// The durable client cache: everything under `cursor` plus the ordered
-/// outbox. Saving must atomically replace the whole snapshot.
 /// One element of a persisted collection. A row that no longer decodes is
 /// absent rather than fatal, so one corrupt row cannot lose the whole
-/// snapshot; the next sync re-fetches what is missing.
+/// snapshot; skipping it clears `bootstrapComplete`, so the next sync uses
+/// the normal bootstrap path to re-fetch everything that went missing.
 private struct FailableRow<Wrapped: Codable>: Codable {
     let value: Wrapped?
     init(from decoder: Decoder) { value = try? Wrapped(from: decoder) }
@@ -169,6 +168,8 @@ private struct FailableRow<Wrapped: Codable>: Codable {
     }
 }
 
+/// The durable client cache: everything under `cursor` plus the ordered
+/// outbox. Saving must atomically replace the whole snapshot.
 public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var cursor: Cursor?
     public var bootstrapComplete = false
@@ -185,22 +186,34 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public init() {}
     private enum CodingKeys: String, CodingKey { case cursor, bootstrapComplete, entries, states, objects, labelDefinitions, annotations, positions, unreadCounts, outbox }
 
-    /// Decode a collection row by row: one undecodable row is skipped.
-    private static func tolerantRows<Wrapped: Codable>(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [Wrapped] {
-        let boxed = (try? container.decodeIfPresent([FailableRow<Wrapped>].self, forKey: key)) ?? nil
-        return boxed?.compactMap(\.value) ?? []
+    /// Decode a collection row by row: one undecodable row is skipped and
+    /// marks the snapshot incomplete so the next sync bootstraps again.
+    private static func tolerantRows<Wrapped: Codable>(_ container: KeyedDecodingContainer<CodingKeys>,
+                                                       _ key: CodingKeys,
+                                                       incomplete: inout Bool) -> [Wrapped] {
+        guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return [] }
+        guard let boxed = try? container.decode([FailableRow<Wrapped>].self, forKey: key) else {
+            incomplete = true
+            return []
+        }
+        let values = boxed.compactMap(\.value)
+        if values.count != boxed.count { incomplete = true }
+        return values
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         cursor = try container.decodeIfPresent(Cursor.self, forKey: .cursor)
         bootstrapComplete = try container.decodeIfPresent(Bool.self, forKey: .bootstrapComplete) ?? false
-        entries = Self.tolerantRows(container, .entries)
-        states = Self.tolerantRows(container, .states)
-        objects = Self.tolerantRows(container, .objects)
-        labelDefinitions = Self.tolerantRows(container, .labelDefinitions)
-        annotations = Self.tolerantRows(container, .annotations)
-        positions = Self.tolerantRows(container, .positions)
+        var incomplete = false
+        entries = Self.tolerantRows(container, .entries, incomplete: &incomplete)
+        states = Self.tolerantRows(container, .states, incomplete: &incomplete)
+        objects = Self.tolerantRows(container, .objects, incomplete: &incomplete)
+        labelDefinitions = Self.tolerantRows(container, .labelDefinitions, incomplete: &incomplete)
+        annotations = Self.tolerantRows(container, .annotations, incomplete: &incomplete)
+        positions = Self.tolerantRows(container, .positions, incomplete: &incomplete)
+        // Missing rows make the cache a partial snapshot, not a complete one.
+        if incomplete { bootstrapComplete = false }
         unreadCounts = try container.decodeIfPresent(APIUnreadCounts.self, forKey: .unreadCounts)
         // The outbox stays strict: a queued action must never be dropped
         // silently; a corrupt one fails the load so the caller can recover.

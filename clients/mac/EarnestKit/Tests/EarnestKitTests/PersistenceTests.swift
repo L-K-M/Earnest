@@ -92,9 +92,18 @@ import Testing
     let good2 = #"{"id":2,"subscription_id":1,"feed_id":2,"seq":2,"title":"Good two","url":"https://publisher.test/2","author":"","published_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-11-04T09:00:00Z","rev":1,"deleted":false,"_has_body":true}"#
     let corruptEntry = #"{"id":"not-a-number","title":"broken"}"#
     let corruptState = #"{"principal":"not-a-number"}"#
-    let json = Data(#"{"cursor":{"generation":"g1","rev":2},"entries":[\#(good1),\#(corruptEntry),\#(good2)],"states":[\#(corruptState),{"principal":7,"entry_id":1,"state_rev":1,"seen":{"value":"seen","rev":1,"occurred_at":"2026-11-04T08:00:00Z","actor":7,"source":"sync"},"shelf":{"value":"none","rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""},"kept":{"value":false,"rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""}}]}"#.utf8)
+    let json = Data(#"{"cursor":{"generation":"g1","rev":2},"bootstrapComplete":true,"entries":[\#(good1),\#(corruptEntry),\#(good2)],"states":[\#(corruptState),{"principal":7,"entry_id":1,"state_rev":1,"seen":{"value":"seen","rev":1,"occurred_at":"2026-11-04T08:00:00Z","actor":7,"source":"sync"},"shelf":{"value":"none","rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""},"kept":{"value":false,"rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""}}]}"#.utf8)
     let snapshot = try JSONDecoder().decode(SyncSnapshot.self, from: json)
     #expect(snapshot.entries.map(\.id) == [1, 2], "The corrupt entry row is skipped, the good rows survive")
     #expect(snapshot.states.count == 1 && snapshot.states.first?.principal == 7, "The corrupt state row is skipped")
+    #expect(!snapshot.bootstrapComplete, "Skipping a row makes the next sync bootstrap again")
     #expect(try JSONDecoder().decode(SyncSnapshot.self, from: JSONEncoder().encode(snapshot)) == snapshot)
+}
+
+@Test func allCorruptRowsDecodeAsAnIncompleteCache() throws {
+    let json = Data(#"{"cursor":{"generation":"g1","rev":2},"bootstrapComplete":true,"entries":[{"id":"bad"},{"id":"worse"}],"states":[{"principal":"bad"}]}"#.utf8)
+    let snapshot = try JSONDecoder().decode(SyncSnapshot.self, from: json)
+    #expect(snapshot.entries.isEmpty)
+    #expect(snapshot.states.isEmpty)
+    #expect(!snapshot.bootstrapComplete, "An empty decoded list must not claim to be a complete cache")
 }
