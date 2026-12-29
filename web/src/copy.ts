@@ -1,7 +1,8 @@
 // Calm empty-state lines, rotated by day so the river does not repeat itself
-// verbatim on every visit. Plain statements only: a joke read often stops
-// being one.
+// verbatim on every visit. Sincere and a little dry, with the occasional
+// line in an empty state, per docs/research/ux.md, "Personality".
 export const EMPTY_STATES = [
+  'Nothing new. A rare and beautiful thing.',
   'Nothing new since your last visit.',
   'The river is quiet.',
 ] as const
