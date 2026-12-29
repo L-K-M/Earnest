@@ -202,3 +202,24 @@ it('spans the lead across two rows only when it carries a picture', () => {
   expect(wide).not.toMatch(/\.front-story\.lead\s*\{[^}]*grid-row/)
   expect(wide).toMatch(/\.front-story\.lead\s*\{[^}]*align-self:\s*start/)
 })
+
+// The front page lives in the list pane, which the river-oriented print
+// rules hide, while front-layout.css hides the reader pane when no article
+// is open: without front-page print rules the paper prints as a blank
+// sheet. Printing the paper shows it in one column, keeps stories whole
+// across page breaks, and prints in daylight whatever the screen theme.
+it('prints the front page instead of a blank sheet', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.list-pane\s*\{[^}]*display:\s*block/)
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.front-story\s*\{[^}]*break-inside:\s*avoid/)
+  expect(print).toMatch(/:root\s*\{[^}]*color-scheme:\s*light/)
+})
+
+// A printed sheet is white paper: the screen theme paints the body in its
+// paper tone, which would leave a tinted block under the last story on the
+// final page, and the skip link is fixed chrome that repeats on every page.
+it('prints on plain white paper without the skip link', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.skip-link\s*\{[^}]*display:\s*none/)
+  expect(print).toMatch(/html,\s*body\s*\{[^}]*background:\s*#fff/)
+})
