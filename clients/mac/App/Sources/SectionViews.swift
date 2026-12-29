@@ -70,7 +70,9 @@ extension FeedInfo {
 
     var body: some View {
         Group {
-            if model.feeds.isEmpty {
+            if !model.feeds.isEmpty {
+                table
+            } else if model.feedsLoaded {
                 ContentUnavailableView {
                     Label {
                         Text("No Subscriptions")
@@ -86,7 +88,7 @@ extension FeedInfo {
                     }
                 }
             } else {
-                table
+                LoadingSurface()
             }
         }
     }
@@ -342,7 +344,9 @@ extension FeedInfo {
     @EnvironmentObject private var window: WindowModel
 
     var body: some View {
-        if model.activityGroups.isEmpty {
+        if !model.activityGroups.isEmpty {
+            activityList
+        } else if model.activityLoaded {
             ContentUnavailableView {
                 Label {
                     Text("No Agent Activity")
@@ -353,14 +357,18 @@ extension FeedInfo {
                 Text("Changes your agents make, and the notifications they send, appear here.")
             }
         } else {
-            List(selection: Binding(get: { window.selectedActivityID }, set: { id in
-                window.selectActivity(model.activityGroups.flatMap(\.items).first { $0.id == id })
-            })) {
-                ForEach(model.activityGroups) { group in
-                    SwiftUI.Section(group.name) {
-                        ForEach(group.items) { item in
-                            row(item).tag(item.id)
-                        }
+            LoadingSurface()
+        }
+    }
+
+    private var activityList: some View {
+        List(selection: Binding(get: { window.selectedActivityID }, set: { id in
+            window.selectActivity(model.activityGroups.flatMap(\.items).first { $0.id == id })
+        })) {
+            ForEach(model.activityGroups) { group in
+                SwiftUI.Section(group.name) {
+                    ForEach(group.items) { item in
+                        row(item).tag(item.id)
                     }
                 }
             }

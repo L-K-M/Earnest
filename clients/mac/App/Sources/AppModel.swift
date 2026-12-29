@@ -40,6 +40,10 @@ struct ReaderPreferencesScope: Equatable {
     @Published var connected = false
     @Published var syncing = false
     @Published var pendingOps = 0
+    /// Whether Feeds' and Activity's first loads have settled, so a cold
+    /// launch shows progress instead of a definitive empty state.
+    @Published private(set) var feedsLoaded = false
+    @Published private(set) var activityLoaded = false
     /// The shared account reader settings, restored from the durable snapshot
     /// on cold launch and refreshed after every sync. Windows keep their own
     /// drafts; this value is the account truth.
@@ -199,6 +203,8 @@ struct ReaderPreferencesScope: Equatable {
         loggedIn = false
         syncing = false
         pendingOps = 0
+        feedsLoaded = false
+        activityLoaded = false
         connectionNote = nil
         sessionActions = SessionCounts()
         readerSettings = APIReaderSettings()
@@ -396,6 +402,7 @@ struct ReaderPreferencesScope: Equatable {
         }, uniquingKeysWith: { _, last in last })
         feedMap = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         briefs = try cache.resource("briefs", generation: generation).compactMap(BriefItem.init)
+        feedsLoaded = true
         for window in windows { window.restoreCachedEntries(entries) }
         try restoreReaderPreferences()
         rebuildPresentation()
@@ -643,8 +650,14 @@ struct ReaderPreferencesScope: Equatable {
             let subs = values.compactMap(FeedInfo.init).filter { !$0.deleted }
             feeds = subs
             feedMap = Dictionary(subs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            feedsLoaded = true
         } catch is CancellationError {
-        } catch { if session == expectedSession { report(error) } }
+        } catch {
+            if session == expectedSession {
+                report(error)
+                feedsLoaded = true
+            }
+        }
     }
 
     func refreshBriefs() async {
@@ -712,8 +725,14 @@ struct ReaderPreferencesScope: Equatable {
                 }
             }
             activityGroups = groups
+            activityLoaded = true
         } catch is CancellationError {
-        } catch { if session == expectedSession { report(error) } }
+        } catch {
+            if session == expectedSession {
+                report(error)
+                activityLoaded = true
+            }
+        }
     }
 
     private func notePrincipalNames(_ items: [ActivityItem]) {
