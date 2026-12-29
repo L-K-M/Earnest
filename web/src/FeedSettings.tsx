@@ -278,7 +278,7 @@ export function OPMLTools({busy, act}: {busy: boolean; act: Act}) {
   }
 
   const summary = report && summarizeImport(report)
-  return <section className="card" aria-labelledby="opml-heading"><h3 id="opml-heading">OPML</h3>
+  return <section id="opml" className="card" aria-labelledby="opml-heading"><h3 id="opml-heading">OPML</h3>
     <label>Import a subscription file<input type="file" accept=".opml,.xml,text/x-opml,application/xml,text/xml" disabled={working} onChange={e => { setFile(e.target.files?.[0] ?? null); setReport(null); setError('') }} /></label>
     <button disabled={busy || working || !file} onClick={() => { void upload() }}>Import</button>
     <button disabled={busy || working} onClick={() => { void download() }}>Export subscriptions</button>

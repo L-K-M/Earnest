@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import type {Entry, ReaderActions} from './reader'
+import type {Entry, ReaderActions, Subscription} from './reader'
 import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
@@ -116,6 +116,16 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   </article>
 }
 
+// An account without a single subscription has no window to match, so the
+// usual "nothing matched" line would blame the wrong thing. The paper says
+// what is actually missing and offers the two ways to give it sources.
+function EmptyPaper() {
+  return <div className="empty-state">
+    <h2>No feeds, no news.</h2>
+    <p>A paper needs sources. <Link to="/feeds#opml">Import an OPML file</Link> or <Link to="/feeds#subscribe">subscribe by address</Link>, and the first edition sets itself.</p>
+  </div>
+}
+
 export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart}: {
   period: FrontPeriod
   userID: number
@@ -127,6 +137,8 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   sessionStart: string
 }) {
   const online = useOnline()
+  const subscriptions = useQuery({queryKey: ['subscriptions'], queryFn: ({signal}) => request<Subscription[]>('/v1/subscriptions', {signal})})
+  const noFeeds = subscriptions.isSuccess && (subscriptions.data ?? []).every(sub => sub.deleted)
   const [stored] = useState<StoredFrontPage | undefined>(() => loadFrontPage(userID, period))
   const [page, setPage] = useState<StoredFrontPage | undefined>(stored)
   const [available, setAvailable] = useState<FrontPageData | undefined>()
@@ -224,6 +236,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   if (!page) return <section className="front" aria-label="Front page">
     {error
       ? <div className="problem" role="alert"><h2>Front page did not load</h2><p>{error?.message ?? 'Something went wrong.'} Check your connection and try again.</p><p className="button-row"><button type="button" className="primary" onClick={() => {void query.refetch()}}>Try again</button></p></div>
+      : noFeeds ? <EmptyPaper />
       : <div className="empty-state"><h2>No stories in this window</h2><p>New coverage appears as your feeds publish.</p></div>}
   </section>
 
@@ -256,7 +269,8 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       <TodayAgents since={since} onOpen={entry => onOpen(entry)} />
     </div>
     {sections.length === 0
-      ? <div className="empty-state"><h2>No stories in this window</h2><p>Nothing matched the past {period === 'weekly' ? '7 days' : '24 hours'}.</p></div>
+      ? noFeeds ? <EmptyPaper />
+      : <div className="empty-state"><h2>No stories in this window</h2><p>Nothing matched the past {period === 'weekly' ? '7 days' : '24 hours'}.</p></div>
       : <div className="front-sections">
         {sections.map(section => <section className="front-section" key={section.name} aria-labelledby={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>
           <h3 className="front-section-name" id={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>{section.name}</h3>

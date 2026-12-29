@@ -45,11 +45,14 @@ function page(revision: string, stories: FrontStory[], name = 'Across your feeds
 }
 
 let current: FrontPageData
+let subscriptions: {id: number; deleted: boolean}[] = [{id: 8, deleted: false}]
 beforeEach(() => {
   current = page('rev-1', [story('entry:1', 'Lead story'), story('entry:2', 'Second story')])
+  subscriptions = [{id: 8, deleted: false}]
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/front-page?period=daily') return current
     if (path === '/v1/front-page?period=weekly') return {...current, period: 'weekly'}
+    if (path === '/v1/subscriptions') return subscriptions
     throw new Error(`Unexpected request: ${path}`)
   })
 })
@@ -267,5 +270,33 @@ describe('front page opening and refresh', () => {
     mount('daily', 2)
     await screen.findByText('No stories in this window')
     expect(screen.queryByText('Private cached story')).toBeNull()
+  })
+})
+
+describe('the empty paper', () => {
+  it('offers import and subscribe instead of blaming the window when no feeds exist', async () => {
+    subscriptions = []
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No feeds, no news.')).toBeTruthy()
+    expect(screen.queryByText('No stories in this window')).toBeNull()
+    const opml = screen.getByRole('link', {name: 'Import an OPML file'})
+    const subscribe = screen.getByRole('link', {name: 'subscribe by address'})
+    expect(opml.getAttribute('href')).toBe('/feeds#opml')
+    expect(subscribe.getAttribute('href')).toBe('/feeds#subscribe')
+  })
+
+  it('treats an all-deleted subscription list as no feeds', async () => {
+    subscriptions = [{id: 8, deleted: true}]
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No feeds, no news.')).toBeTruthy()
+  })
+
+  it('keeps the window message when feeds exist but nothing matched', async () => {
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No stories in this window')).toBeTruthy()
+    expect(screen.queryByText('No feeds, no news.')).toBeNull()
   })
 })
