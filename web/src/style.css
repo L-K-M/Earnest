@@ -641,6 +641,11 @@ button.front-refresh-waiting {color: var(--brand); border-color: color-mix(in ok
 .front-source {font-weight: 600}
 .front-read {display: inline-flex; align-items: center; gap: .2rem; color: var(--green); font-weight: 600}
 .front-claim, .front-excerpt {margin: 0; font-family: var(--font-read); font-size: var(--step-0); line-height: 1.5}
+/* The paper is set in the typeface the reader chose, as the reader is; the
+   colophon says so, so the choice must show on this page too. Serif is the
+   default and leaves every rule above untouched. */
+.front[data-font=sans] :is(.front-title, .front-section-name, .front-headline, .front-claim, .front-excerpt, .front-colophon h3, .empty-state h2) {font-family: var(--font-ui)}
+.front[data-font=dyslexic] :is(.front-title, .front-section-name, .front-headline, .front-claim, .front-excerpt, .front-colophon h3, .empty-state h2) {font-family: Verdana, Arial, sans-serif}
 .front-excerpt {color: var(--ink)}
 .front-provenance, .front-notice {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-citations {display: grid; gap: var(--s1); justify-items: start}
@@ -651,6 +656,12 @@ button.front-refresh-waiting {color: var(--brand); border-color: color-mix(in ok
 .front-coverage {display: grid; gap: var(--s1); justify-items: start}
 .front-coverage-list {margin: 0; padding-left: var(--s4); display: grid; gap: var(--s1); font-size: var(--step--1)}
 .front-session {padding: 0 var(--s4) var(--s6); color: var(--ink-muted); font-size: var(--step--1)}
+/* The colophon is the paper's last word: small, centered, behind a rule, and
+   quiet enough to scroll past. It carries its own switch. */
+.front-colophon {padding: var(--s4) var(--s4) var(--s6); border-top: 1px solid var(--line); color: var(--ink-muted); font-size: var(--step--1); text-align: center}
+.front-colophon h3 {margin: 0 0 var(--s2); font-family: var(--font-read); font-size: var(--step--1); font-weight: 600; letter-spacing: .12em; text-transform: uppercase}
+.front-colophon p {margin: var(--s1) 0}
+.front-colophon p:last-child {margin-top: var(--s3)}
 .front .empty-state, .front .problem {margin: var(--s5) var(--s4)}
 @media (min-width: 48rem) {
   .front-stories {grid-template-columns: repeat(2, minmax(0, 1fr))}
@@ -659,7 +670,7 @@ button.front-refresh-waiting {color: var(--brand); border-color: color-mix(in ok
   .front-stories {grid-template-columns: repeat(3, minmax(0, 1fr))}
 }
 @media (max-width: 47.99rem) {
-  .front-masthead, .front-agents, .front-sections, .front-session {padding-left: var(--s3); padding-right: var(--s3)}
+  .front-masthead, .front-agents, .front-sections, .front-session, .front-colophon {padding-left: var(--s3); padding-right: var(--s3)}
   .front-tabs {overflow-x: auto}
   .front-tab {flex: 1 0 auto; text-align: center}
 }

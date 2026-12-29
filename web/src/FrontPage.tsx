@@ -10,6 +10,8 @@ import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontSto
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
+import {Colophon} from './Colophon'
+import type {ReadingSettings} from './Settings'
 
 // The server owns ranking and selection. The client keeps the visit's order
 // until the reader asks for the newer revision the background fetch found.
@@ -113,7 +115,7 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   </article>
 }
 
-export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart}: {
+export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart, font}: {
   period: FrontPeriod
   userID: number
   actions: ReaderActions
@@ -122,6 +124,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   onOpen: (entry: Entry, mode?: 'push' | 'replace') => void
   since: string
   sessionStart: string
+  font: ReadingSettings['font']
 }) {
   const online = useOnline()
   const [stored] = useState<StoredFrontPage | undefined>(() => loadFrontPage(userID, period))
@@ -226,7 +229,9 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
 
   const data = page.page
   const dated = data.selected_at || data.window_end
-  return <section className="front" aria-label="Front page">
+  // The paper is set in the typeface the reader chose, as the reader is; the
+  // colophon at its end says so, so the claim must be true on this page.
+  return <section className="front" aria-label="Front page" data-font={font}>
     <header className="front-masthead">
       <div>
         <h2 ref={heading} tabIndex={-1} className="front-title">Front page</h2>
@@ -273,5 +278,6 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     <div className="front-session">
       <SessionChanges since={sessionStart} />
     </div>
+    {sections.length > 0 && <Colophon period={period} setAt={dated} font={font} />}
   </section>
 }
