@@ -193,3 +193,12 @@ it('prints the front page instead of a blank sheet', () => {
   expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.front-story\s*\{[^}]*break-inside:\s*avoid/)
   expect(print).toMatch(/:root\s*\{[^}]*color-scheme:\s*light/)
 })
+
+// A printed sheet is white paper: the screen theme paints the body in its
+// paper tone, which would leave a tinted block under the last story on the
+// final page, and the skip link is fixed chrome that repeats on every page.
+it('prints on plain white paper without the skip link', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.skip-link\s*\{[^}]*display:\s*none/)
+  expect(print).toMatch(/html,\s*body\s*\{[^}]*background:\s*#fff/)
+})
