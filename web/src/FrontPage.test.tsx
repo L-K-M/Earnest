@@ -4,6 +4,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import type {Entry, EntryState, ReaderActions} from './reader'
 import type {FrontPage as FrontPageData, FrontStory} from './front'
+import {newStoryCount} from './front'
 import {request} from './request'
 import {FrontPage} from './FrontPage'
 import {frontCacheKey} from './front-store'
@@ -229,11 +230,32 @@ describe('front page opening and refresh', () => {
     current = page('rev-2', [story('entry:14', 'New coverage')])
     await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
     await waitFor(() => expect(screen.getByText('New coverage available')).toBeTruthy())
+    expect(screen.getByText('· 1 new story')).toBeTruthy()
     expect(screen.queryByText('New coverage')).toBeNull()
     expect(screen.getByText('Old coverage')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', {name: 'Refresh'}).at(-1)!)
     await screen.findByText('New coverage')
     expect(screen.queryByText('Old coverage')).toBeNull()
+  })
+
+  it('counts the new stories beside the refresh offer', async () => {
+    current = page('rev-1', [story('entry:21', 'Kept story')])
+    const {client} = mount()
+    await screen.findByText('Kept story')
+    current = page('rev-2', [story('entry:21', 'Kept story'), story('entry:22', 'Fresh one'), story('entry:23', 'Fresh two')])
+    await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
+    await waitFor(() => expect(screen.getByText('· 2 new stories')).toBeTruthy())
+    expect(screen.getByText('New coverage available')).toBeTruthy()
+  })
+
+  it('keeps the plain offer when a new revision brings no new story', async () => {
+    current = page('rev-1', [story('entry:24', 'Same story')])
+    const {client} = mount()
+    await screen.findByText('Same story')
+    current = page('rev-2', [story('entry:24', 'Same story')])
+    await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
+    await waitFor(() => expect(screen.getByText('New coverage available')).toBeTruthy())
+    expect(screen.queryByText(/· \d+ new/)).toBeNull()
   })
 
   // On first run the page loads before the first fetches land. An empty page
@@ -267,5 +289,15 @@ describe('front page opening and refresh', () => {
     mount('daily', 2)
     await screen.findByText('No stories in this window')
     expect(screen.queryByText('Private cached story')).toBeNull()
+  })
+})
+
+describe('newStoryCount', () => {
+  it('counts only the stories the waiting edition adds, ignoring re-ranking', () => {
+    const displayed = page('rev-1', [story('entry:1', 'A'), story('entry:2', 'B')])
+    expect(newStoryCount(displayed, page('rev-2', [story('entry:2', 'B'), story('entry:1', 'A')]))).toBe(0)
+    expect(newStoryCount(displayed, page('rev-2', [story('entry:3', 'C'), story('entry:1', 'A')]))).toBe(1)
+    expect(newStoryCount(displayed, page('rev-2', []))).toBe(0)
+    expect(newStoryCount(page('rev-1', []), page('rev-2', [story('entry:4', 'D')]))).toBe(1)
   })
 })
