@@ -223,7 +223,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
 
   if (!page) return <section className="front" aria-label="Front page">
     {error
-      ? <div className="problem" role="alert"><h2>Front page did not load</h2><p>{error?.message ?? 'Something went wrong.'} Check your connection and try again.</p><p className="button-row"><button type="button" className="primary" onClick={() => {void query.refetch()}}>Try again</button></p></div>
+      ? <div className="problem" role="alert"><h2>Front page did not load</h2><p>{error?.message ? `${error.message} ` : ''}Check your connection and try again.</p><p className="button-row"><button type="button" className="primary" onClick={() => {void query.refetch()}}>Try again</button></p></div>
       : <div className="empty-state"><h2>No stories in this window</h2><p>New coverage appears as your feeds publish.</p></div>}
   </section>
 
@@ -256,7 +256,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       <TodayAgents since={since} onOpen={entry => onOpen(entry)} />
     </div>
     {sections.length === 0
-      ? <div className="empty-state"><h2>No stories in this window</h2><p>Nothing matched the past {period === 'weekly' ? '7 days' : '24 hours'}.</p></div>
+      ? <div className="empty-state"><h2>No stories in this window</h2><p>Nothing was chosen from the past {period === 'weekly' ? '7 days' : '24 hours'}.</p></div>
       : <div className="front-sections">
         {sections.map(section => <section className="front-section" key={section.name} aria-labelledby={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>
           <h3 className="front-section-name" id={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>{section.name}</h3>

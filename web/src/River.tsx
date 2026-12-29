@@ -439,7 +439,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       {list.hasNextPage && <p className="more-row"><button type="button" disabled={list.isFetchingNextPage} onClick={() => { void list.fetchNextPage() }}>{list.isFetchingNextPage ? 'Loading more…' : 'More articles'}</button></p>}
       {list.isSuccess && !list.hasNextPage && <section className="session-end" aria-label="Session end">
         <h3>{entries.length ? 'That is everything in this view.' : emptyLine(view)}</h3>
-        {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} seen, {summary.done} Done, {summary.later} Later, {summary.kept} Keep. Sync status shows any actions still waiting.</p>}
+        {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} marked read, {summary.done} Done, {summary.later} Later, {summary.kept} Kept. Sync status shows any actions still waiting.</p>}
         <SessionChanges since={sessionStart}/>
         {entries.length > 0 && <p className="muted">You can leave the rest here.</p>}
       </section>}

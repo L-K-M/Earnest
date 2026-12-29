@@ -17,7 +17,7 @@ export function ImportExportSettings() {
       await client.invalidateQueries()
       return true
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not finish the import. Please try again.')
+      setError(cause instanceof Error ? cause.message : 'Could not finish the import. Try again.')
       return false
     } finally {
       setBusy(false)

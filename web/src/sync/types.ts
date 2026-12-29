@@ -64,8 +64,8 @@ export class SyncError extends Error {
 }
 
 export const errInvalid = (detail = "invalid sync operation") => new SyncError("invalid", detail);
-export const errGeneration = () => new SyncError("generation", "database generation changed: re-bootstrap required");
-export const errCursorGone = () => new SyncError("cursor_gone", "cursor outside retained log: re-bootstrap required");
+export const errGeneration = () => new SyncError("generation", "The server rebuilt its reading state; the local copy must be restored.");
+export const errCursorGone = () => new SyncError("cursor_gone", "The local reading copy is out of date; it must be restored from the server.");
 export const errWithheld = (payload?: unknown) => new SyncError("withheld", "notifications withheld after restore", payload);
 export const errAttempted = (payload?: unknown) => new SyncError("attempted", "notification attempt already recorded", payload);
 

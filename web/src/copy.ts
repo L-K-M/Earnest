@@ -1,10 +1,9 @@
 // Calm empty-state lines, rotated by day so the river does not repeat itself
-// verbatim on every visit. The first line is the original.
+// verbatim on every visit. Plain statements only: a joke read often stops
+// being one.
 export const EMPTY_STATES = [
-  'Nothing new. A rare and beautiful thing.',
-  'The river is calm. Enjoy the quiet.',
-  'All caught up. The next wave will come.',
   'Nothing new since your last visit.',
+  'The river is quiet.',
 ] as const
 
 const DAY_MS = 86_400_000

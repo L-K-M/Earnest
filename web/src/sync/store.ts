@@ -170,7 +170,7 @@ function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => vo
       };
       resolve(db);
     };
-    req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+    req.onerror = () => reject(req.error ?? new Error("Browser storage could not be opened."));
     req.onblocked = () => {
       abandoned = true;
       reject(new Error("Another Earnest tab is still running an older version. Reload or close it to finish updating this browser's copy of your reading state."));
@@ -181,15 +181,15 @@ function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => vo
 function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("indexedDB request failed"));
+    req.onerror = () => reject(req.error ?? new Error("Browser storage failed for an unknown reason."));
   });
 }
 
 function idbDone(tx: IDBTransaction): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    tx.onerror = () => reject(tx.error ?? new Error("Browser storage could not save the change."));
+    tx.onabort = () => reject(tx.error ?? new Error("Browser storage stopped before saving the change."));
   });
 }
 

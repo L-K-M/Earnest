@@ -42,7 +42,7 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
       if (!navigator.locks) throw new Error('Shared reading actions need Web Locks. Open Earnest over HTTPS or localhost in a current browser.')
       if (!window.indexedDB) throw new Error('IndexedDB is unavailable. Allow browser storage to save reading actions.')
       const sync=new ReaderSync({request:syncRequest, principal:BigInt(principal), device:`user:${userID}:principal:${principal}`, onDropped:dropped => {
-        if (alive) setError(`${dropped.length} reading operation(s) were not saved: ${dropped.map(item=>`${item.opId} (${item.status})`).join(', ')}.`)
+        if (alive) setError(dropped.length === 1 ? 'One reading action could not be saved and was dropped.' : `${dropped.length} reading actions could not be saved and were dropped.`)
       }, onError:error=>{if(alive)setError(error instanceof Error ? error.message : 'Sync failed.')}})
       runtime.current=sync
       let lastCursor=''
@@ -51,7 +51,7 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
         if (!alive) return
         setReady(value.bootstrapped)
         setGeneration(value.cursor.generation)
-        setStatus(value.bootstrapped ? (value.outboxSize ? `${value.outboxSize} reading action(s) waiting to sync.` : 'Reading actions synced.') : 'Restoring reading state…')
+        setStatus(value.bootstrapped ? (value.outboxSize ? `${value.outboxSize} reading ${value.outboxSize === 1 ? 'action' : 'actions'} waiting to sync.` : 'Reading actions synced.') : 'Restoring reading state…')
         const cursor=`${value.cursor.generation}:${value.cursor.rev}`
         if (cursor !== lastCursor) {
           const rotated=lastGeneration !== '' && value.cursor.generation !== lastGeneration
@@ -80,8 +80,8 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
       // Before the first await, so no timer can run between choice and count.
       if (register === 'seen' && kind === 'explicit') seenChoices.current.set(entry.id, (seenChoices.current.get(entry.id) ?? 0) + 1)
       const sync=runtime.current
-      if (!sync) throw new Error('Reading state is not ready. Try again after sync opens.')
-      if (!sync.status().bootstrapped) throw new Error('Reading state is being restored. Try again when sync finishes.')
+      if (!sync) throw new Error('Reading actions are still being set up. Try again in a moment.')
+      if (!sync.status().bootstrapped) throw new Error('Reading actions are still being restored. Try again in a moment.')
       const generation=sync.cursor().generation
       await sync.observe(decodeEntry(parseJson(JSON.stringify(entry))), decodeState(parseJson(JSON.stringify(entry.state))), generation)
       await sync.queue(BigInt(entry.id),register,value,kind)
@@ -89,8 +89,8 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
     },
     actRange:async (scope:{kind:'all'|'subscriptions'|'folder'; ids:number[]}, throughSeq:number):Promise<void> => {
       const sync=runtime.current
-      if (!sync) throw new Error('Reading state is not ready. Try again after sync opens.')
-      if (!sync.status().bootstrapped) throw new Error('Reading state is being restored. Try again when sync finishes.')
+      if (!sync) throw new Error('Reading actions are still being set up. Try again in a moment.')
+      if (!sync.status().bootstrapped) throw new Error('Reading actions are still being restored. Try again in a moment.')
       await sync.queueRange({kind:scope.kind, ids:scope.ids.map(id => BigInt(id))}, {throughSeq:BigInt(throughSeq)})
       sync.kick()
     },

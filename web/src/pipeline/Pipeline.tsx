@@ -6,7 +6,7 @@ import {request, RequestError} from '../request'
 import {usePipeline} from '../search/pipeline'
 
 type GroundedClaim = components['schemas']['GroundedClaim']
-const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.'
+const message = (error: unknown) => error instanceof Error ? error.message : 'The request did not go through.'
 // An answer draws on several sources, so the summary's singular excerpt notice is wrong here.
 const askExcerptNotice = 'Some sources gave excerpts only.'
 

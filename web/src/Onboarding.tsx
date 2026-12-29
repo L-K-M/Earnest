@@ -75,7 +75,7 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
       for (const sub of subs.filter(isFirehose)) await patchSubscription(sub.id, {cadence: 'week', op_id: newOp()})
       setStep('mode')
     } catch (cause) {
-      setError(message(cause, 'Could not move every firehose. Feeds can move the rest.'))
+      setError(message(cause, 'Some feeds could not be moved to This week. You can move the rest in Feeds.'))
     } finally {
       setBusy(false)
     }
