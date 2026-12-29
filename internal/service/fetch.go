@@ -68,6 +68,7 @@ func (s *Service) ClaimDueFeeds(ctx context.Context, now time.Time, limit int, l
 			if err := rows.Scan(&f.FeedID, &f.URL, &f.FetchURL, &f.ETag, &f.LastModified, &encrypted, &seconds, &f.LeaseUntil, &failures, &private, &extract); err != nil {
 				return fmt.Errorf("scan feed lease: %w", err)
 			}
+			f.Private = private
 			f.Extract = ExtractNone
 			if extract {
 				f.Extract = ExtractAlways

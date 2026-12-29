@@ -1,9 +1,11 @@
 package fetcher
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -234,6 +236,193 @@ func TestRedirectAndRetryDate(t *testing.T) {
 	}
 	if s.outcomes[2].RetryAfter < 119*time.Minute {
 		t.Fatalf("retry %+v", s.outcomes[2])
+	}
+}
+
+// The stored error_message is the sentence the owner reads on the feed health
+// page and in the API (and on the native clients), so it must be actionable
+// prose, not a Go error string, and must never echo the class prefix or a
+// credential.
+func TestFetchErrorSentence(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		class  string
+		status int
+		want   []string
+	}{
+		{"dns", 0, []string{"DNS"}},
+		{"network", 0, []string{"cannot be reached"}},
+		{"tls", 0, []string{"certificate"}},
+		{"timeout", 0, []string{"too long"}},
+		{"policy", 0, []string{"safety"}},
+		{"size", 0, []string{"too large"}},
+		{"gone", 410, []string{"HTTP 410", "moved"}},
+		{"gone", 404, []string{"HTTP 404", "moved"}},
+		{"rate_limit", 429, []string{"limiting"}},
+		{"challenge", 403, []string{"blocked"}},
+		{"http", 503, []string{"server failed", "HTTP 503"}},
+		{"http", 401, []string{"sign-in", "sign in", "credentials", "HTTP 401"}},
+		{"http", 0, []string{"redirects in a loop"}},
+		{"parse", 200, []string{"readable feed"}},
+		{"weird", 0, []string{"could not be fetched"}},
+	}
+	for _, c := range cases {
+		msg := fetchErrorSentence(c.class, c.status)
+		if msg == "" {
+			t.Errorf("fetchErrorSentence(%q,%d) empty", c.class, c.status)
+		}
+		if strings.Contains(msg, c.class+":") || strings.Contains(msg, "http_") && c.class != "http" {
+			t.Errorf("fetchErrorSentence(%q,%d) leaks class prefix: %q", c.class, c.status, msg)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(msg, want) {
+				t.Errorf("fetchErrorSentence(%q,%d) = %q, want %q", c.class, c.status, msg, want)
+			}
+		}
+	}
+}
+
+func TestFetchStoresReadableErrorMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gone":
+			w.WriteHeader(http.StatusGone)
+			return
+		case "/missing":
+			w.WriteHeader(http.StatusNotFound)
+			return
+		case "/limited":
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		case "/unauthorized":
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	f, s := testFetcher(t, server)
+	cases := []struct {
+		path  string
+		class string
+		want  []string
+	}{
+		{"/gone", "gone", []string{"HTTP 410", "moved"}},
+		{"/missing", "gone", []string{"HTTP 404", "moved"}},
+		{"/limited", "rate_limit", []string{"limiting"}},
+		{"/unauthorized", "http", []string{"sign-in", "sign in", "credentials", "HTTP 401"}},
+	}
+	for i, tc := range cases {
+		if err := f.Fetch(t.Context(), service.FeedToFetch{URL: server.URL + tc.path}); err != nil {
+			t.Fatal(err)
+		}
+		got := s.outcomes[i]
+		if got.ErrorClass != tc.class {
+			t.Fatalf("%s outcome = %+v", tc.path, got)
+		}
+		for _, want := range tc.want {
+			if !strings.Contains(got.ErrorMessage, want) {
+				t.Fatalf("%s message = %q, want %q", tc.path, got.ErrorMessage, want)
+			}
+		}
+		if strings.Contains(got.ErrorMessage, "http_") {
+			t.Fatalf("%s message leaks class prefix: %q", tc.path, got.ErrorMessage)
+		}
+	}
+}
+
+func TestFetchFailureLogsCause(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	f, s := testFetcher(t, server)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+	if err := f.Fetch(t.Context(), service.FeedToFetch{FeedID: 42, URL: server.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.outcomes[0]; got.ErrorClass != "http" {
+		t.Fatalf("outcome = %+v", got)
+	}
+	text := logs.String()
+	if got := strings.Count(text, `msg="feed fetch failed"`); got != 1 {
+		t.Fatalf("failure log count = %d, want 1: %s", got, text)
+	}
+	for _, want := range []string{"feed_id=42", "class=http", "status=500", "error=", "http_5xx", "HTTP 500"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("log = %q, want %q", text, want)
+		}
+	}
+}
+
+func TestFetchFailureLogRedactsPrivateTargetAndSecrets(t *testing.T) {
+	creds := &service.FeedCredentials{Username: "secret-user", Password: "secret-pass", Headers: map[string]string{"Authorization": "Bearer hidden-token"}}
+	cases := []struct {
+		name        string
+		private     bool
+		credentials *service.FeedCredentials
+	}{
+		{"private feed", true, nil},
+		{"feed with credentials", false, creds},
+		{"private feed with credentials", true, creds},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			u, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, s := testFetcher(t, server)
+			server.Close()
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			target := server.URL + "/private/feed?token=hidden-value"
+			if err := f.Fetch(t.Context(), service.FeedToFetch{FeedID: 7, URL: target, Private: tc.private, Credentials: tc.credentials}); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.outcomes) != 1 || s.outcomes[0].Status != service.FetchFailed || s.outcomes[0].ErrorClass != "network" {
+				t.Fatalf("outcome = %+v", s.outcomes)
+			}
+			text := logs.String()
+			if got := strings.Count(text, `msg="feed fetch failed"`); got != 1 {
+				t.Fatalf("failure log count = %d, want 1: %s", got, text)
+			}
+			for _, want := range []string{"feed_id=7", "class=network", "status=0", "error=", "connection refused"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("log = %q, want %q", text, want)
+				}
+			}
+			for _, leak := range []string{u.Host, u.Hostname(), server.URL, "/private/feed", "hidden-value", "secret-user", "secret-pass", "hidden-token"} {
+				if strings.Contains(text, leak) {
+					t.Fatalf("log leaks %q: %s", leak, text)
+				}
+			}
+		})
+	}
+}
+
+func TestRedactFetchCause(t *testing.T) {
+	item := service.FeedToFetch{
+		Private:     true,
+		Credentials: &service.FeedCredentials{Username: "secret-user", Password: "secret-pass", Headers: map[string]string{"Authorization": "Bearer hidden-token"}},
+	}
+	target := "https://feeds.example/private?token=hidden-value"
+	cause := redactFetchCause(`connect: Get "`+target+`": dial tcp 203.0.113.9:443: connect: connection refused for secret-user/secret-pass hidden-token`, item, []string{target})
+	for _, leak := range []string{"feeds.example", "203.0.113.9", "hidden-value", "secret-user", "secret-pass", "hidden-token"} {
+		if strings.Contains(cause, leak) {
+			t.Fatalf("redacted cause leaks %q: %s", leak, cause)
+		}
+	}
+	if !strings.Contains(cause, "connection refused") {
+		t.Fatalf("redacted cause = %q, want the technical cause preserved", cause)
 	}
 }
 

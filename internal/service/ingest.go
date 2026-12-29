@@ -49,6 +49,7 @@ type FeedToFetch struct {
 	ETag         string
 	LastModified string
 	Credentials  *FeedCredentials // nil for public feeds
+	Private      bool             // owner-private feed; its address must not be logged
 	Extract      ExtractMode
 	LeaseUntil   time.Time
 }
