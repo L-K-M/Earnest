@@ -212,11 +212,12 @@ func jsonFeedAuthor(m map[string]any) string {
 	return ""
 }
 
-// supportedJSONFeedVersion accepts both published version strings and bare
-// numbers, but rejects other versions rather than guessing at their shape.
+// supportedJSONFeedVersion accepts the published version strings and the
+// bare version numbers of JSON Feed 1.x, but rejects other versions rather
+// than guessing at their shape.
 func supportedJSONFeedVersion(v string) bool {
 	v = strings.ToLower(strings.TrimSpace(v))
-	if v == "1.0" || v == "1.1" {
+	if v == "1" || v == "1.0" || v == "1.1" {
 		return true
 	}
 	return strings.Contains(v, "jsonfeed.org/version/1")
