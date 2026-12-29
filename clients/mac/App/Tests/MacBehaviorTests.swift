@@ -28,6 +28,107 @@ import EarnestKit
         return model
     }
 
+    private func feedJSON(cadence: String) -> String {
+        #"{"id":1,"feed_id":2,"title":"Feed","url":"https://feed.test/rss","site_url":"https://feed.test","cadence":"\#(cadence)","extract":"","rev":1,"private":false,"deleted":false,"folder_id":0,"muted":false,"initial_fetch_pending":false,"initial_through_seq":0,"health":{"next_fetch_at":"2026-11-05T00:00:00Z","consecutive_failures":0,"http_status":200,"posts_per_day":0,"firehose":false}}"#
+    }
+
+    private func subscriptionPatch(cadence: String, onBody: @escaping (String?) -> Void) -> ContentHTTP.Reply {
+        .init(path: "/v1/subscriptions/1", body: feedJSON(cadence: cadence), method: "PATCH", checkBody: { data in
+            let object = try? JSONDecoder().decode(APIValue.self, from: data)
+            onBody(object?["cadence"]?.stringValue)
+        })
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testRapidCadenceEditsSendOnlyTheLatestEditAndReportConfirmedValues() async throws {
+        let lock = NSLock()
+        var sent: [String] = []
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            subscriptionPatch(cadence: "week") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "week"))]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        XCTAssertEqual(model.feeds.first?.cadence, "today")
+
+        XCTAssertEqual(model.setCadence(1, "now"), "today")
+        XCTAssertEqual(model.setCadence(1, "week"), "today",
+                       "The second edit still sees the confirmed value, not the unsent one")
+        try await waitUntil { model.feeds.first?.cadence == "week" && lock.withLock { !sent.isEmpty } }
+        XCTAssertEqual(lock.withLock { sent }, ["week"], "Only the latest rapid edit reaches the server")
+        XCTAssertNil(model.error)
+        ContentHTTP.assertFinished()
+    }
+
+    func testCancellingACadenceEditBeforeSendingRestoresTheOldValue() async throws {
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "DELETE"),
+            .init(path: "/v1/subscriptions", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        model.feeds = [FeedInfo(.object([
+            "id": .integer(1), "title": .string("Feed"), "url": .string("https://feed.test/rss"),
+            "cadence": .string("today"),
+        ]))!]
+
+        model.setCadence(1, "now")
+        model.unsubscribe(1)
+        try await waitUntil { model.error != nil }
+        XCTAssertEqual(model.feeds.first?.cadence, "today",
+                       "A cadence write cancelled before sending is rolled back")
+        ContentHTTP.assertFinished()
+    }
+
+    func testUndoOfARapidCadenceEditReturnsToTheConfirmedValue() async throws {
+        let lock = NSLock()
+        var sent: [String] = []
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            subscriptionPatch(cadence: "week") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "week"))]"),
+            subscriptionPatch(cadence: "today") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        let window = WindowModel(app: model, section: .feeds)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        window.undoManager = undo
+
+        undo.beginUndoGrouping()
+        window.setCadence(try XCTUnwrap(model.feeds.first), "now")
+        undo.endUndoGrouping()
+        undo.beginUndoGrouping()
+        window.setCadence(try XCTUnwrap(model.feeds.first), "week")
+        undo.endUndoGrouping()
+        try await waitUntil { model.feeds.first?.cadence == "week" && lock.withLock { sent.count == 1 } }
+
+        undo.undo()
+        try await waitUntil { model.feeds.first?.cadence == "today" && lock.withLock { sent.count == 2 } }
+        XCTAssertEqual(lock.withLock { sent }, ["week", "today"],
+                       "Undo skips the unsent optimistic value and returns to the confirmed one")
+        ContentHTTP.assertFinished()
+    }
+
     /// Opening an article marks it seen without pulling it out of the list.
     private func markSeen(_ id: Int64, in model: AppModel) throws {
         try model.engine?.queue(Write(opID: "seen-\(id)", principal: 7, entryID: id, register: .seen,

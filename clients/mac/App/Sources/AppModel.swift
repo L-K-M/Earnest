@@ -22,6 +22,9 @@ struct ReaderPreferencesScope: Equatable {
         // The lookup always matches the list, whoever changes it.
         didSet { feedMap = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }) }
     }
+    /// Last cadence the server confirmed for each feed, for undo and for
+    /// rolling back an optimistic edit that was cancelled before it was sent.
+    private var confirmedCadences: [Int64: String] = [:]
     /// The account's folders, from the synced folder objects, so renames and
     /// moves arrive with sync and the sidebar works offline.
     @Published private(set) var folders: [FolderInfo] = []
@@ -187,6 +190,7 @@ struct ReaderPreferencesScope: Equatable {
         coordinator = nil
         principalID = 0
         feeds = []
+        confirmedCadences = [:]
         feedMap = [:]
         folders = []
         activityGroups = []
@@ -334,6 +338,7 @@ struct ReaderPreferencesScope: Equatable {
                 // a fatal error: clear it and let the next sync rebuild it.
                 for window in windows { window.restoreCachedEntries([]) }
                 feeds = []
+                confirmedCadences = [:]
                 feedMap = [:]
                 principalNames = [:]
                 briefs = []
@@ -390,6 +395,7 @@ struct ReaderPreferencesScope: Equatable {
                 return FeedInfo(.object(fields))
             }
         }
+        confirmCadences()
         principalNames = Dictionary(try cache.resource("principal_names", generation: generation).compactMap { value in
             guard let id = value["id"]?.int64Value, let name = value["name"]?.stringValue else { return nil }
             return (id, name)
@@ -642,6 +648,7 @@ struct ReaderPreferencesScope: Equatable {
             }
             let subs = values.compactMap(FeedInfo.init).filter { !$0.deleted }
             feeds = subs
+            confirmCadences()
             feedMap = Dictionary(subs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         } catch is CancellationError {
         } catch { if session == expectedSession { report(error) } }
@@ -865,26 +872,69 @@ struct ReaderPreferencesScope: Equatable {
         }
     }
 
-    func setCadence(_ subscriptionID: Int64, _ cadence: String) {
-        guard let api, let index = feeds.firstIndex(where: { $0.id == subscriptionID }) else { return }
+    /// Record the server-confirmed cadences; called whenever feeds come from
+    /// the server or the durable snapshot.
+    private func confirmCadences() {
+        confirmedCadences = Dictionary(feeds.map { ($0.id, $0.cadence) }, uniquingKeysWith: { _, last in last })
+    }
+
+    /// Roll an optimistic cadence edit back only while it is still the value
+    /// on screen; a newer edit has already replaced it.
+    private func restoreCadence(_ subscriptionID: Int64, attempted: String, previous: String) {
+        guard let index = feeds.firstIndex(where: { $0.id == subscriptionID }),
+              feeds[index].cadence == attempted else { return }
+        feeds[index].cadence = previous
+        rebuildPresentation()
+    }
+
+    /// Change a feed's cadence. Returns the last confirmed cadence so an
+    /// undo action can return to a value the server once had, not an
+    /// optimistic value that may never have been sent.
+    @discardableResult
+    func setCadence(_ subscriptionID: Int64, _ cadence: String) -> String? {
+        guard let api, let index = feeds.firstIndex(where: { $0.id == subscriptionID }) else { return nil }
+        let previous = feeds[index].cadence
+        let confirmed = confirmedCadences[subscriptionID] ?? previous
+        guard previous != cadence else { return confirmed }
         feeds[index].cadence = cadence
         rebuildPresentation()
         let expectedSession = session
-        runTask("feeds") { [weak self] in
+        let key = "cadence-\(subscriptionID)"
+        tasks[key]?.cancel()
+        tasks[key] = Task { [weak self] in
+            guard let self else { return }
+            // A newer edit or cancellation before this task started: put the
+            // old value back only if nothing newer has replaced it.
+            if Task.isCancelled || self.session != expectedSession || !self.loggedIn {
+                self.restoreCadence(subscriptionID, attempted: cadence, previous: previous)
+                return
+            }
+            var sent = false
             do {
+                sent = true
                 _ = try await api.setCadence(subscriptionID: subscriptionID, cadence: cadence)
             } catch is CancellationError {
+                if !sent { self.restoreCadence(subscriptionID, attempted: cadence, previous: previous) }
                 return
-            } catch { if self?.session == expectedSession { self?.report(error) } }
-            guard let self, self.session == expectedSession, self.loggedIn, !Task.isCancelled else { return }
+            } catch {
+                guard self.session == expectedSession else { return }
+                self.restoreCadence(subscriptionID, attempted: cadence, previous: previous)
+                self.report(error)
+                return
+            }
+            guard self.session == expectedSession, self.loggedIn, !Task.isCancelled else { return }
+            self.confirmedCadences[subscriptionID] = cadence
             await self.refreshFeeds()
             self.rebuildPresentation()
             self.scheduleSync()
         }
+        return confirmed
     }
 
     func unsubscribe(_ subscriptionID: Int64) {
         guard let api else { return }
+        // A cadence edit still in flight for this feed must not outlive it.
+        tasks["cadence-\(subscriptionID)"]?.cancel()
         let expectedSession = session
         runTask("feeds") { [weak self] in
             do {
