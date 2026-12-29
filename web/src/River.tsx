@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
+import {useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
@@ -62,6 +62,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   const key = viewKey(view)
   const scroller = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const headingID = useId()
   const [scrollMargin, setScrollMargin] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const pending = useRef(new Map<number, {entry: Entry; seenRev: number; seenChoices: number | undefined}>())
@@ -432,7 +433,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   return <section className="river" aria-label="Articles">
     <header className="pane-header">
       <div className="pane-heading">
-        <h2 ref={heading} tabIndex={-1}>{view.title}</h2>
+        <h2 ref={heading} id={headingID} tabIndex={-1}>{view.title}</h2>
         <button type="button" className="icon-button" title="Refresh articles" disabled={!list.isSuccess || list.isRefetching} onClick={() => {void reload()}}><Icon name="refresh" /><span className="sr-only">Refresh articles</span></button>
       </div>
       <div className="pane-tools">
@@ -452,7 +453,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       {view.kind === 'today' && <TodayAgents since={since} onOpen={onOpen}/>}
       {loading && <div className="skeleton-rows" aria-hidden="true">{Array.from({length: SKELETON_ROWS}, (_, index) => <div key={index} className="skeleton-row"><div className="skeleton line" /><div className="skeleton line short" /></div>)}</div>}
       {loading && <p role="status" className="sr-only">Loading articles…</p>}
-      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list">
+      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list" aria-labelledby={headingID}>
         {visible.map(row => {
           const entry = entries[row.index]
           const state = actions.state(entry)
@@ -463,7 +464,11 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
           const isUnread = state.seen.value !== 'seen' && state.shelf.value !== 'done'
           const shelf = shelfLabel(state)
           const date = entry.published_at || entry.first_seen_at
-          return <div className="virtual-row" key={entry.id} role="listitem" data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
+          // Position in the set keeps screen-reader users oriented in a
+          // virtualized list. The size is only stated once the list is
+          // complete; while another page can load the total is unknown, so
+          // the attribute stays off rather than understating the set.
+          return <div className="virtual-row" key={entry.id} role="listitem" aria-posinset={row.index + 1} aria-setsize={list.hasNextPage ? undefined : entries.length} data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
             {group && <h3 className="feed-group">{source}</h3>}
             <a className="entry" href={viewHref({kind: view.kind, id: view.id}, entry.id)} tabIndex={entry.id === tabStop ? 0 : -1} data-unread={isUnread || undefined} data-selected={selected?.id === entry.id || undefined} aria-current={reading && selected?.id === entry.id ? 'page' : undefined} onFocus={() => onSelect(entry)} onClick={event => { if (newTabClick(event)) return; event.preventDefault(); open(entry) }} onContextMenu={onMenu ? event => rowMenu(event, entry) : undefined} {...(onMenu ? {[MENU_ATTRIBUTE]: ''} : {})}>
               <span className="entry-body">
