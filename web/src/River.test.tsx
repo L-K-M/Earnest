@@ -376,6 +376,19 @@ describe('river interactions', () => {
     fireEvent.keyDown(document.body,{key:'e'})
     expect(act).not.toHaveBeenCalled()
   })
+  it('keeps one window keydown listener when list controls rerender', async () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    mount()
+    await screen.findByText('Article 1')
+    const keydown = (calls: unknown[][]) => calls.filter(([type]) => type === 'keydown').length
+    const added = keydown(add.mock.calls)
+    const removed = keydown(remove.mock.calls)
+    fireEvent.click(screen.getByText('One per story'))
+    await waitFor(() => expect(vi.mocked(request).mock.calls.some(([path]) => path.includes('group=cluster'))).toBe(true))
+    expect(keydown(add.mock.calls)).toBe(added)
+    expect(keydown(remove.mock.calls)).toBe(removed)
+  })
   it('exposes each row to the virtualizer measurement hook', async () => {
     measureElementMock.mockClear()
     mount()

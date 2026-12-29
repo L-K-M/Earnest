@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
@@ -345,7 +345,14 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
   }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
 
-  function keyboard(event: KeyboardEvent) {
+  const keyboardState = useRef({entries, selected, shortcuts, open, move, actions, reading, advancePastEnd})
+  useLayoutEffect(() => {
+    keyboardState.current = {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd}
+  })
+
+  useEffect(() => {
+    function keyboard(event: KeyboardEvent) {
+      const {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd} = keyboardState.current
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
       // A held key repeats keydown. Only movement may repeat, so one press
       // cannot toggle an action several times before the state settles.
@@ -420,16 +427,9 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
       const action = event.key === 'e' ? ['shelf', 'done'] as const : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const : event.key === 'f' ? ['kept', state.kept.value !== true] as const : markUnread ? ['seen', 'unseen'] as const : null
       if (action) { event.preventDefault(); if (action[0] === 'seen') pending.current.delete(entry.id); void actions.act(entry, action[0], action[1]).catch(error => setError(error instanceof Error ? error.message : 'Could not save action.')) }
-  }
-  // Keep one window listener for the life of the list instead of detaching
-  // and reattaching it on every render (including every scroll frame of the
-  // virtualizer); the ref always calls the handler with the latest state.
-  const keyboardRef = useRef(keyboard)
-  keyboardRef.current = keyboard
-  useEffect(() => {
-    function listen(event: KeyboardEvent) { keyboardRef.current(event) }
-    window.addEventListener('keydown', listen)
-    return () => window.removeEventListener('keydown', listen)
+    }
+    window.addEventListener('keydown', keyboard)
+    return () => window.removeEventListener('keydown', keyboard)
   }, [])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
