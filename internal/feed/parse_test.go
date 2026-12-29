@@ -365,8 +365,9 @@ func TestParseJSONFeed(t *testing.T) {
 	}
 }
 
-// The JSON Feed 1.0 spec allows a bare "1" version; a version 2 document must
-// still be rejected rather than guessed at.
+// Some publishers send a bare "1" version even though the JSON Feed
+// specification defines the version as a URL; accept it, but still reject a
+// version 2 document rather than guessing at its shape.
 func TestParseJSONFeedBareVersion1(t *testing.T) {
 	t.Parallel()
 
