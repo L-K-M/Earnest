@@ -41,6 +41,8 @@ function answer(path: string): Response {
   if (path === '/v1/settings') return json({...defaultSettings, rev: 1})
   if (path === '/v1/front-page?period=daily') return json(emptyFrontPage)
   if (path === '/v1/pipeline') return json({ask: 'disabled'})
+  // One feed: an account without any gets another empty page.
+  if (path === '/v1/subscriptions') return json([{id: 8, title: 'Harbour Notes', url: 'https://example.test/feed', deleted: false}])
   return json([])
 }
 
