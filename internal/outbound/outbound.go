@@ -123,8 +123,10 @@ type Client struct {
 	transports map[Protocol]*http.Transport
 }
 type hostLimiter struct {
-	gate chan struct{}
-	next time.Time
+	gate       chan struct{}
+	next       time.Time
+	refs       int
+	evictTimer *time.Timer
 }
 type Result struct {
 	Response          *http.Response
@@ -544,13 +546,25 @@ func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
 		h = &hostLimiter{gate: make(chan struct{}, 1)}
 		c.hosts[host] = h
 	}
+	if h.evictTimer != nil {
+		h.evictTimer.Stop()
+		h.evictTimer = nil
+	}
+	// refs includes waiters as well as the request holding the gate. An idle
+	// timer must never remove a limiter that a waiter is about to use.
+	h.refs++
 	c.mu.Unlock()
+
 	select {
 	case h.gate <- struct{}{}:
 	case <-ctx.Done():
+		c.releaseHost(host, h, false)
 		return nil, ctx.Err()
 	}
+
+	c.mu.Lock()
 	wait := time.Until(h.next)
+	c.mu.Unlock()
 	if wait > 0 {
 		t := time.NewTimer(wait)
 		defer t.Stop()
@@ -558,11 +572,53 @@ func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
 		case <-t.C:
 		case <-ctx.Done():
 			<-h.gate
+			c.releaseHost(host, h, false)
 			return nil, ctx.Err()
 		}
 	}
+	c.mu.Lock()
 	h.next = time.Now().Add(c.config.Spacing)
-	return func() { <-h.gate }, nil
+	c.mu.Unlock()
+	return func() { c.releaseHost(host, h, true) }, nil
+}
+
+func (c *Client) releaseHost(host string, h *hostLimiter, gateHeld bool) {
+	if gateHeld {
+		<-h.gate
+	}
+	c.mu.Lock()
+	h.refs--
+	if h.refs == 0 {
+		c.scheduleEvictionLocked(host, h)
+	}
+	c.mu.Unlock()
+}
+
+// scheduleEvictionLocked keeps the limiter until its next spacing deadline,
+// then removes it if no request or waiter has arrived in the meantime.
+func (c *Client) scheduleEvictionLocked(host string, h *hostLimiter) {
+	if h.evictTimer != nil {
+		h.evictTimer.Stop()
+	}
+	delay := time.Until(h.next)
+	if delay < 0 {
+		delay = 0
+	}
+	h.evictTimer = time.AfterFunc(delay, func() { c.evictIdle(host, h) })
+}
+
+func (c *Client) evictIdle(host string, h *hostLimiter) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.hosts[host] != h || h.refs != 0 {
+		return
+	}
+	h.evictTimer = nil
+	if delay := time.Until(h.next); delay > 0 {
+		c.scheduleEvictionLocked(host, h)
+		return
+	}
+	delete(c.hosts, host)
 }
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
 	raw := &countReader{r: resp.Body}
