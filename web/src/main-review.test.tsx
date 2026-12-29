@@ -12,7 +12,7 @@ import type {FrontPage} from './front'
 const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), state:vi.fn<(entry: Entry) => Entry["state"]>(), initiallyReady: true, setReady: null as null | ((ready: boolean) => void)}))
 let app: ReactElement<{client: QueryClient}>
 vi.mock('react-dom/client',() => ({createRoot:() => ({render:(node:ReactNode) => {app=node as typeof app}})}))
-vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,request:vi.fn(),setCSRF:vi.fn()}))
+vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,SESSION_ENDED:(await importOriginal<typeof import('./request')>()).SESSION_ENDED,request:vi.fn(),setCSRF:vi.fn()}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn()}))
 vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {
   const [ready, setReady] = useState(sync.initiallyReady)

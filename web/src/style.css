@@ -177,6 +177,7 @@ dd {margin: 0}
 .login form {position: relative; overflow: hidden; padding: var(--s5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r3); box-shadow: var(--shadow)}
 [data-theme=eink] .login::before {display: none}
 .login form label:first-child {margin-top: 0}
+.login-notice {margin: 0 0 var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r2); background: var(--surface-2); font-size: var(--step--1)}
 .login label > input:not([type=checkbox]):not([type=radio]) {margin-top: .45rem}
 .login label.check {margin: .25rem 0}
 .login button.primary {width: 100%; margin-top: var(--s4)}

@@ -6,8 +6,9 @@ export type SignIn = components['schemas']['LoginBody']
 
 // Sign-in keeps the reader's place: whatever URL they opened is still in the
 // address bar and renders once the session exists. Remembering this computer
-// keeps the session through browser restarts and longer breaks.
-export function Login({onSignIn}: {onSignIn: (credentials: SignIn) => Promise<string | null>}) {
+// keeps the session through browser restarts and longer breaks. A notice
+// explains an arrival that nobody asked for, such as a session that ended.
+export function Login({onSignIn, notice}: {onSignIn: (credentials: SignIn) => Promise<string | null>; notice?: string}) {
   const ids = useId()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -26,6 +27,7 @@ export function Login({onSignIn}: {onSignIn: (credentials: SignIn) => Promise<st
   return <main className="login">
     <Brand />
     <form onSubmit={event => {void submit(event)}} aria-busy={pending}>
+      {notice && <p role="status" className="login-notice">{notice}</p>}
       <label>Username<input name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required aria-invalid={error ? true : undefined} aria-describedby={describedBy} /></label>
       <label>Password<input name="password" type={reveal ? 'text' : 'password'} autoComplete="current-password" required aria-invalid={error ? true : undefined} aria-describedby={describedBy} /></label>
       <label className="check"><input type="checkbox" checked={reveal} onChange={event => setReveal(event.target.checked)} /> Show password</label>
