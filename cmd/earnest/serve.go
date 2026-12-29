@@ -72,9 +72,7 @@ func serve() error {
 	slog.SetLogLoggerLevel(cfg.LogLevel)
 	logger := slog.Default()
 	logger.Info("configuration", "config", cfg)
-	if unknown := config.UnknownEnvironment(os.Environ()); len(unknown) > 0 {
-		logger.Warn("unknown EARNEST_ variables ignored", "names", unknown)
-	}
+	config.WarnUnknownEnvironment(logger, os.Environ())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

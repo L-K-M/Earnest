@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -181,9 +180,6 @@ func (c Config) Limits() map[string]USD {
 // Load reads the EARNEST_LLM_* variables into a validated Config. With no
 // variables set every task is disabled.
 func Load() (Config, error) {
-	if err := validateTaskEnvNames(); err != nil {
-		return Config{}, err
-	}
 	providers, err := loadProviders()
 	if err != nil {
 		return Config{}, err
@@ -197,33 +193,6 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return Config{Providers: providers, Tasks: tasks, Models: models}, nil
-}
-
-// validateTaskEnvNames rejects misspelled task names or settings instead of
-// silently ignoring them while loadTasks reads only the known tasks.
-func validateTaskEnvNames() error {
-	for _, entry := range os.Environ() {
-		name, value, _ := strings.Cut(entry, "=")
-		rest, ok := strings.CutPrefix(name, envTaskPrefix)
-		if !ok || strings.TrimSpace(value) == "" {
-			continue
-		}
-		setting := ""
-		for _, candidate := range []string{"_PROVIDER", "_MODEL"} {
-			if strings.HasSuffix(rest, candidate) {
-				setting = candidate
-				break
-			}
-		}
-		if setting == "" {
-			return fmt.Errorf("%s%s: unknown task setting", envTaskPrefix, rest)
-		}
-		task := Task(strings.ToLower(strings.TrimSuffix(rest, setting)))
-		if !slices.Contains(taskOrder, task) {
-			return fmt.Errorf("%s%s: unknown task %q", envTaskPrefix, rest, task)
-		}
-	}
-	return nil
 }
 
 // loadProviders scans the EARNEST_LLM_PROVIDER_* variables. A provider is

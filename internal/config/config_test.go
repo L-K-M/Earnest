@@ -87,11 +87,13 @@ func TestUnknownEnvironment(t *testing.T) {
 		"EARNEST_LOG_LVL=debug",
 		"EARNEST_LLM_PROVIDER_LOCAL_KIND=openai",
 		"EARNEST_LLM_TASK_EMBED_PROVIDER=local",
+		"EARNEST_LLM_TASK_SUMRY_PROVIDER=local",
+		"EARNEST_LLM_TASK_EMBED_TYPO=local",
 		"EARNEST_LLM_TYPO=1",
 		"EARNEST_RETENTION_DAY=31",
 		"PATH=/bin",
 	})
-	want := []string{"EARNEST_LLM_TYPO", "EARNEST_LOG_LVL", "EARNEST_RETENTION_DAY"}
+	want := []string{"EARNEST_LLM_TASK_EMBED_TYPO", "EARNEST_LLM_TASK_SUMRY_PROVIDER", "EARNEST_LLM_TYPO", "EARNEST_LOG_LVL", "EARNEST_RETENTION_DAY"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("UnknownEnvironment() = %q, want %q", got, want)
 	}

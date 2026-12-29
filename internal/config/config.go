@@ -139,8 +139,9 @@ func (c Config) String() string {
 }
 
 // knownEnvironment lists EARNEST_ variables read by the server, Compose,
-// the CLI, tests or release tooling. LLM provider and task variables are
-// matched by prefix and validated by internal/llm.
+// the CLI, tests or release tooling. LLM provider variables are matched by
+// prefix and validated by internal/llm; LLM task variables are recognized
+// only for valid task and setting names so typos can be reported.
 var knownEnvironment = map[string]bool{
 	envHTTPAddr:                          true,
 	envContentAddr:                       true,
@@ -186,6 +187,24 @@ var knownEnvironment = map[string]bool{
 	"EARNEST_RELEASE_FIXTURE_BUILD_ROOT": true,
 }
 
+var (
+	llmTaskNames    = []string{"EMBED", "CLASSIFY", "BLURB", "SUMMARY", "EDITION", "COMPILE_RULE", "ASK"}
+	llmTaskSettings = []string{"PROVIDER", "MODEL"}
+)
+
+func validLLMTaskEnvironment(name string) bool {
+	rest, ok := strings.CutPrefix(name, envLLMTaskPrefix)
+	if !ok {
+		return false
+	}
+	for _, setting := range llmTaskSettings {
+		if task, ok := strings.CutSuffix(rest, "_"+setting); ok {
+			return slices.Contains(llmTaskNames, task)
+		}
+	}
+	return false
+}
+
 // UnknownEnvironment returns the sorted EARNEST_ variables that Earnest does
 // not recognize. It never returns values, so a typo in a secret's variable
 // name is safe to log.
@@ -197,7 +216,7 @@ func UnknownEnvironment(environ []string) []string {
 		if !strings.HasPrefix(name, "EARNEST_") || knownEnvironment[name] {
 			continue
 		}
-		if strings.HasPrefix(name, envLLMProviderPrefix) || strings.HasPrefix(name, envLLMTaskPrefix) {
+		if strings.HasPrefix(name, envLLMProviderPrefix) || validLLMTaskEnvironment(name) {
 			continue
 		}
 		if seen[name] {
@@ -208,6 +227,25 @@ func UnknownEnvironment(environ []string) []string {
 	}
 	slices.Sort(unknown)
 	return unknown
+}
+
+// WarnUnknownEnvironment logs unknown EARNEST_ names without values. If an
+// LLM task variable is unknown, the same warning names the valid tasks and
+// settings so a typo is easy to correct.
+func WarnUnknownEnvironment(logger *slog.Logger, environ []string) {
+	unknown := UnknownEnvironment(environ)
+	if len(unknown) == 0 {
+		return
+	}
+	attrs := []any{"names", unknown}
+	for _, name := range unknown {
+		if strings.HasPrefix(name, envLLMTaskPrefix) {
+			attrs = append(attrs, "hint", "LLM task variables are EARNEST_LLM_TASK_<TASK>_PROVIDER or _MODEL with TASK in "+
+				strings.Join(llmTaskNames, ", ")+" and setting in "+strings.Join(llmTaskSettings, ", "))
+			break
+		}
+	}
+	logger.Warn("unknown EARNEST_ variables ignored", attrs...)
 }
 
 // Load reads the environment into a validated Config. Errors name the
