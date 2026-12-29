@@ -58,6 +58,14 @@ Each layer talks only to the layer below it. HTTP handlers, the Google Reader ad
 - **Time** is UTC `timestamptz` in the database and RFC 3339 in JSON.
 - **Errors** over HTTP are `application/problem+json` (RFC 9457).
 - **Mutations** take a client-generated `op_id`, deduplicated per principal.
+- **Lock order** (see `store.LockCore`): every mutation transaction takes the
+  `seq_counter` row lock first, then `rev_counters` rows in ascending user ID
+  order, then all other row locks. Because the first lock serialises all
+  domain mutations, later row locks cannot deadlock against another mutation.
+  Transactions that allocate no revisions (job queues, feed leases, spend
+  months) lock only their own resources and never take the seq lock; read
+  paths (`/v1/changes`, bootstrap) take no locks and use repeatable-read
+  snapshots.
 - **Agent text** is plain text everywhere.
 - **Logs** use `log/slog`. Tokens, passwords and feed credentials never reach a log.
 - **Tests** that need Postgres read `EARNEST_TEST_DATABASE_URL` and skip without it. CI provides one.

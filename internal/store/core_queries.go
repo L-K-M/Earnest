@@ -12,6 +12,19 @@ import (
 // LockCore takes the global counter lock before discovering exact mutation counts.
 // Hold it through commit; then AllocateCounters can allocate only used numbers.
 // This also serialises subscription membership with fan-out ingest.
+//
+// Lock order for every mutation transaction, in one place:
+//  1. the seq_counter row (this lock, or the seq UPDATE inside AllocateCounters
+//     for the two callers that allocate without LockCore), which serialises all
+//     domain mutations;
+//  2. rev_counters rows, in ascending user_id (AllocateCounters);
+//  3. all other row locks, in whatever order the statements run.
+// Taking the seq lock first is what makes the order deadlock-free: only one
+// mutation transaction holds it at a time, so its later row locks cannot
+// interleave with another mutation's. Transactions that never allocate
+// revisions (job queues, feed leases, spend months) lock only their own
+// resources and never take the seq lock. Read paths take no locks at all:
+// they use repeatable-read snapshots.
 func LockCore(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, "SELECT value FROM seq_counter WHERE singleton FOR UPDATE"); err != nil {
 		return fmt.Errorf("lock domain commit: %w", err)
