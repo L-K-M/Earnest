@@ -546,7 +546,9 @@ function Session({onLogout}: {onLogout: () => void}) {
     // Capture phase: the second key of "g e" must not also reach the list's
     // single-key handler as "e" (Done).
     function keyboard(event: KeyboardEvent) {
-      if (!alive.current || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      // Every key here is discrete (close, go-to, unread, undo), so a held
+      // key's repeats must not fire it again before the state settles.
+      if (!alive.current || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return
       const reading = (routeRef.current.name === 'river' || routeRef.current.name === 'front') && routeRef.current.entry !== undefined
       if (event.key === 'Escape') {
         if (reading && !inField(event.target) && !document.querySelector(':popover-open')) { event.preventDefault(); closeReaderRef.current() }
