@@ -126,6 +126,92 @@ import EarnestKit
         try await waitUntil { model.feeds.first?.cadence == "today" && lock.withLock { sent.count == 2 } }
         XCTAssertEqual(lock.withLock { sent }, ["week", "today"],
                        "Undo skips the unsent optimistic value and returns to the confirmed one")
+    }
+
+    private func parseISO(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text)
+    }
+
+    func testLastVisitFallsBackAndRecordsMonotonically() {
+        let suite = "Earnest.MacBehaviorTests.LastVisit.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LastVisitStore(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fallback = now.addingTimeInterval(-LastVisitStore.fallback)
+
+        XCTAssertEqual(store.since(identity: "first", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        defaults.set("not a date", forKey: "earnest.lastVisit.corrupt")
+        XCTAssertEqual(store.since(identity: "corrupt", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        defaults.set(now.addingTimeInterval(3600), forKey: "earnest.lastVisit.future")
+        XCTAssertEqual(store.since(identity: "future", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        let past = now.addingTimeInterval(-7200)
+        defaults.set(past, forKey: "earnest.lastVisit.past")
+        XCTAssertEqual(store.since(identity: "past", now: now).timeIntervalSince1970,
+                       past.timeIntervalSince1970, accuracy: 0.001)
+
+        store.record(identity: "mono", now: now)
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.timeIntervalSince1970, accuracy: 0.001)
+        store.record(identity: "mono", now: now.addingTimeInterval(60))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(60).timeIntervalSince1970, accuracy: 0.001)
+        store.record(identity: "mono", now: now.addingTimeInterval(30))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(60).timeIntervalSince1970, accuracy: 0.001,
+                       "A heartbeat shortly behind a stored time does not move it backwards")
+        store.record(identity: "mono", now: now.addingTimeInterval(120))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(120).timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testRefreshAgentChangesPassesTheStoredLastVisitAndRecordsAFreshOne() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let suite = "Earnest.MacBehaviorTests.LastVisitModel.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try AccountIdentity(server: URL(string: "https://api.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let engine = SyncEngine(store: cache)
+        try engine.bootstrap(Cursor(generation: "g", rev: 1))
+        try engine.finishBootstrap()
+        let oldVisit = Date().addingTimeInterval(-3600)
+        let visitStore = LastVisitStore(defaults: defaults)
+        visitStore.record(identity: identity.cacheKey, now: oldVisit)
+
+        var sinceQuery: String?
+        let session = ContentHTTP.install([
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/activity/agent-changes", body: "[]", checkQuery: { query in
+                sinceQuery = URLComponents(string: "?" + (query ?? ""))?.queryItems?.first { $0.name == "since" }?.value
+            }),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = AppModel(api: api, serverURL: identity.server, tokens: ContentTokens(),
+                             identities: IdentityStore(defaults: defaults), cacheDirectory: directory, defaults: defaults)
+        defer { model.signOut() }
+        model.loggedIn = true
+        let online = try await model.establishSession()
+        XCTAssertTrue(online)
+        await model.refreshAgentChanges()
+
+        XCTAssertNil(model.error)
+        let parsed = try XCTUnwrap(parseISO(sinceQuery))
+        XCTAssertEqual(parsed.timeIntervalSince1970, oldVisit.timeIntervalSince1970, accuracy: 1,
+                       "The request asks since the stored last visit")
+        let updated = try XCTUnwrap(visitStore.stored(identity: identity.cacheKey))
+        XCTAssertGreaterThan(updated.timeIntervalSince(oldVisit), 3000,
+                             "A successful fetch records the new visit")
         ContentHTTP.assertFinished()
     }
 

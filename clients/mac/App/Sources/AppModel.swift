@@ -25,6 +25,49 @@ enum ConnectionStatus: Equatable, Sendable {
     case degraded
 }
 
+/// The per-identity "while you were out" window, mirroring the web client:
+/// first visit falls back to a day, a future or unreadable timestamp falls
+/// back too, and heartbeats never move a recent value backwards.
+struct LastVisitStore {
+    static let fallback: TimeInterval = 24 * 60 * 60
+    static let heartbeat: TimeInterval = 60
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func key(_ identity: String) -> String { "earnest.lastVisit.\(identity)" }
+
+    func stored(identity: String) -> Date? {
+        defaults.object(forKey: key(identity)) as? Date
+    }
+
+    func since(identity: String, now: Date = Date()) -> Date {
+        Self.since(stored: stored(identity: identity), now: now)
+    }
+
+    static func since(stored: Date?, now: Date) -> Date {
+        guard let stored, stored <= now else { return now.addingTimeInterval(-fallback) }
+        return stored
+    }
+
+    func record(identity: String, now: Date = Date()) {
+        guard let next = Self.recorded(stored: stored(identity: identity), now: now) else { return }
+        defaults.set(next, forKey: key(identity))
+    }
+
+    static func recorded(stored: Date?, now: Date) -> Date? {
+        guard let stored else { return now }
+        if stored >= now {
+            return stored.timeIntervalSince(now) <= heartbeat ? nil : now
+        }
+        return now
+    }
+
+    func remove(identity: String) {
+        defaults.removeObject(forKey: key(identity))
+    }
+}
+
 /// One per app: server login, identity, connection and the shared sync
 /// engine. What one window shows lives in WindowModel; AppModel keeps weak
 /// references to the open windows so shared changes refresh every window's
@@ -99,6 +142,7 @@ enum ConnectionStatus: Equatable, Sendable {
     private var serverURL: URL?
     private let identities: IdentityStore
     private let cacheDirectory: URL?
+    private let lastVisit: LastVisitStore
     private var identity: AccountIdentity?
     private(set) var cache: Cache?
     private(set) var engine: SyncEngine?
@@ -176,11 +220,13 @@ enum ConnectionStatus: Equatable, Sendable {
     #endif
 
     init(api: EarnestAPI? = nil, engine: SyncEngine? = nil, principalID: Int64 = 0,
-         serverURL: URL? = nil, tokens: (any TokenStore)? = nil, identities: IdentityStore = IdentityStore(), cacheDirectory: URL? = nil) {
+         serverURL: URL? = nil, tokens: (any TokenStore)? = nil, identities: IdentityStore = IdentityStore(),
+         cacheDirectory: URL? = nil, defaults: UserDefaults = .standard) {
         self.serverURL = serverURL
         self.tokens = tokens
         self.identities = identities
         self.cacheDirectory = cacheDirectory
+        self.lastVisit = LastVisitStore(defaults: defaults)
         self.api = api
         self.engine = engine
         self.principalID = principalID
@@ -312,6 +358,7 @@ enum ConnectionStatus: Equatable, Sendable {
     }
 
     func signOut() {
+        if let identity { lastVisit.remove(identity: identity.cacheKey) }
         if let serverURL { identities.remove(server: serverURL) }
         // The front page is private reading data; an explicit sign-out drops
         // it even though the shared cache survives for an offline relaunch.
@@ -330,6 +377,7 @@ enum ConnectionStatus: Equatable, Sendable {
                 do {
                     if try await self.establishSession() {
                         guard self.session == s, !Task.isCancelled else { return }
+                        self.recordVisit()
                         self.startEvents()
                         self.scheduleSync()
                         return
@@ -502,6 +550,25 @@ enum ConnectionStatus: Equatable, Sendable {
                 self.scheduleSync()
             }
         }
+        // A long-lived session refreshes its visit window so a crash or a
+        // sleep cannot leave the next visit with an old timestamp.
+        runTask("visit") { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(LastVisitStore.heartbeat))
+                guard !Task.isCancelled, let self, self.session == s, self.loggedIn else { return }
+                self.recordVisit()
+            }
+        }
+    }
+
+    private func lastVisitSince(now: Date = Date()) -> Date {
+        guard let identity else { return now.addingTimeInterval(-LastVisitStore.fallback) }
+        return lastVisit.since(identity: identity.cacheKey, now: now)
+    }
+
+    private func recordVisit(now: Date = Date()) {
+        guard let identity else { return }
+        lastVisit.record(identity: identity.cacheKey, now: now)
     }
 
     /// Counts an article's Mark as Unread actions, in any window, so a load
@@ -760,10 +827,11 @@ enum ConnectionStatus: Equatable, Sendable {
         guard let api else { return }
         let expectedSession = session
         do {
-            let items = try await api.agentChanges().map(ActivityItem.init)
+            let items = try await api.agentChanges(since: lastVisitSince()).map(ActivityItem.init)
             guard loggedIn, session == expectedSession, !Task.isCancelled else { return }
             agentChanges = items
             notePrincipalNames(items)
+            recordVisit()
         } catch is CancellationError {
         } catch { if session == expectedSession { report(error) } }
     }

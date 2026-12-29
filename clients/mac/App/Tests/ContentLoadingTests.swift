@@ -1005,6 +1005,7 @@ final class ContentHTTP: URLProtocol {
         var beforeResponse: (@Sendable () -> Void)?
         var query: String?
         var checkBody: ((Data) -> Void)?
+        var checkQuery: ((String?) -> Void)?
 
         static func signed(mode: String) -> Self {
             .init(path: "/v1/entries/42/content-url", body: #"{"url":"https://content.test:8081/article/42?signature=abc","expires_at":"2099-01-01T00:00:00Z"}"#, mode: mode)
@@ -1038,6 +1039,7 @@ final class ContentHTTP: URLProtocol {
         if let checkBody = reply.checkBody, let body = Self.body(of: request) {
             checkBody(body)
         }
+        if let checkQuery = reply.checkQuery { checkQuery(request.url?.query) }
         if let failure = reply.failure {
             client?.urlProtocol(self, didFailWithError: URLError(failure))
             return
