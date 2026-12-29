@@ -8,10 +8,11 @@ import {request} from './request'
 import type {Entry} from './reader'
 
 vi.mock('./request', () => ({request: vi.fn().mockResolvedValue({url: 'https://content.test/content/1'})}))
-vi.mock('./offline/Offline', () => ({useOnline: () => true, OfflineArticle: () => null}))
+vi.mock('./offline/Offline', () => ({useOnline: vi.fn(() => true), OfflineArticle: () => null}))
 vi.mock('./pipeline/Pipeline', () => ({Summary: () => null}))
 vi.mock('./search/Search', () => ({MoreLikeThis: () => null}))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+import {useOnline} from './offline/Offline'
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.mocked(useOnline).mockReturnValue(true); vi.mocked(request).mockReset().mockResolvedValue({url: 'https://content.test/content/1'}) })
 
 it('opens the article title in a new tab without giving the publisher an opener', () => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
@@ -120,4 +121,41 @@ it('refreshes progress when content size changes without a scroll event',async (
   await act(async () => { for (const observer of MockResizeObserver.instances) observer.fire() })
   const bar = container.querySelector('.reader-progress span') as HTMLElement
   expect(bar.style.transform).toBe('scaleX(0.5)')
+})
+
+it('hides the content error banner while offline', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  vi.mocked(request).mockRejectedValue(new Error('Network unavailable'))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const {rerender} = render(<QueryClientProvider client={client}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  // Online with a failed fetch: the error banner shows with Try again.
+  await screen.findByRole('alert')
+  expect(screen.getByRole('alert').textContent).toMatch(/Network unavailable/)
+  // Going offline hides the banner: Try again cannot work while disabled.
+  vi.mocked(useOnline).mockReturnValue(false)
+  rerender(<QueryClientProvider client={client}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
+it('reuses the cached content URL when the reader remounts', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const contentCalls = () => vi.mocked(request).mock.calls.filter(([path]) => String(path).startsWith('/web/content-url/'))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const reader = () => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const first = render(reader())
+  await waitFor(() => expect(contentCalls()).toHaveLength(1))
+  // Closing and reopening the same article remounts the Reader. The signed
+  // URL is still valid, so no second request is issued.
+  first.unmount()
+  render(reader())
+  await waitFor(() => expect(screen.getByRole('heading', {name: 'An article'})).toBeTruthy())
+  expect(contentCalls()).toHaveLength(1)
 })

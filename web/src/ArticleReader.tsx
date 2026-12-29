@@ -80,7 +80,11 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
     query.addEventListener('change', changed)
     return () => query.removeEventListener('change', changed)
   }, [])
-  const content = useQuery({queryKey: ['content', entry.id, typography.theme, typography.measure, typography.font], enabled:online, gcTime:0, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
+  // The signed content URL is valid for 12 hours server-side. Cache it well
+  // within that window so closing and reopening an article reuses the capabil-
+  // ity instead of issuing a fresh request; the query client is cleared on
+  // sign-out, so a URL never crosses accounts.
+  const content = useQuery({queryKey: ['content', entry.id, typography.theme, typography.measure, typography.font], enabled:online, staleTime: 55 * 60 * 1000, gcTime: 60 * 60 * 1000, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
   const state = actions.state(entry)
   // The reading surface takes the article frame's palette, so a per-feed
   // theme never leaves a light frame floating on a dark pane.
@@ -153,7 +157,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
       </header>
       <Summary entryID={entry.id}/>
       {error && <p role="alert" className="banner problem inline">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
-      {content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
+      {content.error && online && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
       {online && content.isPending && <div className="article-loading" aria-busy="true"><p role="status" className="sr-only">Opening article…</p><div className="skeleton line" /><div className="skeleton line" /><div className="skeleton line short" /></div>}
       <div className="article-body">{(!online && !content.data) || content.isError ? <OfflineArticle entryID={entry.id}/> : content.data && renderBody(readerURL(content.data.url, typography, dark))}</div>
       {onOpen && online && <MoreLikeThis key={entry.id} entryID={entry.id} onOpen={onOpen}/>}
