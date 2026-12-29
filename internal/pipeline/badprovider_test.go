@@ -322,8 +322,8 @@ func TestBadProviderMatrix(t *testing.T) {
 			}
 		}},
 		{mode: modeCutJSON, timeout: 5 * time.Second, check: func(t *testing.T, out matrixOutcome) {
-			if out.summaryErr == nil || out.askErr == nil {
-				t.Fatalf("truncated JSON must fail: %+v", out)
+			if !errors.Is(out.summaryErr, llm.ErrInvalidOutput) || !errors.Is(out.askErr, llm.ErrInvalidOutput) {
+				t.Fatalf("truncated JSON must be ErrInvalidOutput: summary=%v ask=%v", out.summaryErr, out.askErr)
 			}
 			if out.spent <= 0 {
 				t.Fatalf("unreadable 200 keeps the estimate: %+v", out)

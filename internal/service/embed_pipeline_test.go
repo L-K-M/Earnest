@@ -401,21 +401,37 @@ func TestEmbeddingFailureDoesNotStarveQueue(t *testing.T) {
 	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 || len(p.requests()) != calls {
 		t.Fatalf("before due: processed=%d calls=%d want %d err=%v", n, len(p.requests()), calls, err)
 	}
-	for attempt := 2; attempt <= 3; attempt++ {
+	retry := func(healthy int) {
+		t.Helper()
 		if _, err := f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind='embed' AND unique_key=$1`, fmt.Sprintf("embed/%d", bad)); err != nil {
 			t.Fatal(err)
 		}
-		if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 {
-			t.Fatalf("retry %d: processed=%d err=%v", attempt, n, err)
+		if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != healthy {
+			t.Fatalf("retry: processed=%d err=%v, want %d", n, err, healthy)
 		}
+	}
+	job := func() (attempts int, ended bool) {
+		t.Helper()
+		if err := f.db.Pool().QueryRow(ctx, `SELECT attempts,run_at='infinity' FROM jobs WHERE kind='embed' AND unique_key=$1`, fmt.Sprintf("embed/%d", bad)).Scan(&attempts, &ended); err != nil {
+			t.Fatal(err)
+		}
+		return attempts, ended
+	}
+	for range 2 {
+		retry(0)
+	}
+	// Alone in its pass the article may be refused for the provider's sake.
+	if attempts, ended := job(); attempts != 3 || ended {
+		t.Fatalf("after three attempts, the last two alone: attempts=%d ended=%v", attempts, ended)
+	}
+	f.ingest(t, "later healthy article")
+	retry(1)
+	if attempts, ended := job(); attempts != 4 || !ended {
+		t.Fatalf("refused beside a healthy article: attempts=%d ended=%v", attempts, ended)
 	}
 	calls = len(p.requests())
 	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 0 || len(p.requests()) != calls {
 		t.Fatalf("exhausted retry still ran: processed=%d calls=%d want %d err=%v", n, len(p.requests()), calls, err)
-	}
-	var attempts int
-	if err := f.db.Pool().QueryRow(ctx, `SELECT attempts FROM jobs WHERE kind='embed' AND unique_key=$1 AND run_at='infinity'`, fmt.Sprintf("embed/%d", bad)).Scan(&attempts); err != nil || attempts != 3 {
-		t.Fatalf("exhausted job: attempts=%d err=%v", attempts, err)
 	}
 	// A changed source gets a fresh attempt rather than staying deferred.
 	p.mu.Lock()
@@ -427,8 +443,8 @@ func TestEmbeddingFailureDoesNotStarveQueue(t *testing.T) {
 	if n, err := f.s.RunPipeline(ctx, 10); err != nil || n != 1 {
 		t.Fatalf("updated source: processed=%d err=%v", n, err)
 	}
-	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='embed'`).Scan(&attempts); err != nil || attempts != 0 {
-		t.Fatalf("stale job: count=%d err=%v", attempts, err)
+	if err := f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='embed'`).Scan(&deferred); err != nil || deferred != 0 {
+		t.Fatalf("stale job: count=%d err=%v", deferred, err)
 	}
 }
 
@@ -480,6 +496,103 @@ func TestProviderOutageDoesNotGiveUpOnArticles(t *testing.T) {
 			var results, jobs int
 			if err := f.db.Pool().QueryRow(ctx, `SELECT (SELECT count(*) FROM `+tc.results+`),(SELECT count(*) FROM jobs WHERE kind=$1)`, tc.kind).Scan(&results, &jobs); err != nil || results != articles || jobs != 0 {
 				t.Fatalf("results=%d jobs=%d err=%v", results, jobs, err)
+			}
+		})
+	}
+}
+
+// A provider that answers every article with something unusable has a wrong
+// setting or a fault of its own. The articles outlast it, and a pass does not
+// send it the whole backlog.
+func TestRefusingProviderDoesNotGiveUpOnArticles(t *testing.T) {
+	for _, tc := range []struct {
+		kind, results string
+		task          llm.Task
+	}{
+		{"embed", "embeddings", llm.TaskEmbed},
+		{"classify", "classifier_results", llm.TaskClassify},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			f := newCoreFixture(t, storetest.NewTemplate(t))
+			const articles = pipelineRefusalStop + 2
+			for i := range articles {
+				f.ingest(t, fmt.Sprintf("refused article %d", i))
+			}
+			p := &pipelineProvider{classifier: `{"labels":["news"]}`, badEmbed: "refused article", invalidFor: "refused article"}
+			ctx := pipelineTestContext(t, f.db, p, []llm.Task{tc.task}, 0)
+			if n, err := f.s.RunPipeline(ctx, 100); err != nil || n != 0 || len(p.requests()) != pipelineRefusalStop {
+				t.Fatalf("first pass: processed=%d calls=%d err=%v, want %d calls", n, len(p.requests()), err, pipelineRefusalStop)
+			}
+			due := func() {
+				t.Helper()
+				if _, err := f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind=$1 AND run_at<>'infinity'`, tc.kind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 * pipelineMaxAttempts {
+				due()
+				if n, err := f.s.RunPipeline(ctx, 100); err != nil || n != 0 {
+					t.Fatalf("refusing pass: processed=%d err=%v", n, err)
+				}
+			}
+			var attempts, abandoned int
+			if err := f.db.Pool().QueryRow(ctx, `SELECT max(attempts),count(*) FILTER (WHERE run_at='infinity') FROM jobs WHERE kind=$1`, tc.kind).Scan(&attempts, &abandoned); err != nil || attempts <= pipelineMaxAttempts || abandoned != 0 {
+				t.Fatalf("while refused: attempts=%d abandoned=%d err=%v", attempts, abandoned, err)
+			}
+			p.mu.Lock()
+			p.badEmbed, p.invalidFor = "", ""
+			p.mu.Unlock()
+			due()
+			if n, err := f.s.RunPipeline(ctx, 100); err != nil || n != articles {
+				t.Fatalf("recovery: processed=%d err=%v, want %d", n, err, articles)
+			}
+			var results, jobs int
+			if err := f.db.Pool().QueryRow(ctx, `SELECT (SELECT count(*) FROM `+tc.results+`),(SELECT count(*) FROM jobs WHERE kind=$1)`, tc.kind).Scan(&results, &jobs); err != nil || results != articles || jobs != 0 {
+				t.Fatalf("results=%d jobs=%d err=%v", results, jobs, err)
+			}
+		})
+	}
+}
+
+func TestPipelinePassKnowsWhenToStop(t *testing.T) {
+	outage, refusal := errors.New("connection refused"), llm.ErrInvalidOutput
+	repeat := func(err error, n int) (out []error) {
+		for range n {
+			out = append(out, err)
+		}
+		return out
+	}
+	join := func(parts ...[]error) (out []error) {
+		for _, part := range parts {
+			out = append(out, part...)
+		}
+		return out
+	}
+	works := []error{nil}
+	for name, tc := range map[string]struct {
+		results []error
+		stop    int // the failure that ends the pass, counted from 1; 0 for none
+	}{
+		"outages in a row":               {repeat(outage, 5), pipelineOutageStop},
+		"outages apart":                  {join(repeat(outage, 2), works, repeat(outage, 2), works), 0},
+		"outage after work":              {join(works, repeat(outage, 5)), 1 + pipelineOutageStop},
+		"refusals before anything works": {repeat(refusal, 20), pipelineRefusalStop},
+		"refusals beside work":           {join(works, repeat(refusal, 20)), 0},
+		"refusals, then work":            {join(repeat(refusal, pipelineRefusalStop-1), works, repeat(refusal, 20)), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var pass pipelinePass
+			stopped := 0
+			for i, err := range tc.results {
+				if err == nil {
+					pass.succeeded()
+				} else if pass.failed(err) {
+					stopped = i + 1
+					break
+				}
+			}
+			if stopped != tc.stop {
+				t.Fatalf("stopped at %d, want %d", stopped, tc.stop)
 			}
 		})
 	}
