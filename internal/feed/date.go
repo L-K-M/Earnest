@@ -80,10 +80,10 @@ var (
 	parenTailRE   = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 	epochSecsRE   = regexp.MustCompile(`^[0-9]{10}$`)
 	epochMillisRE = regexp.MustCompile(`^[0-9]{13}$`)
-	// weekdayCommaRE matches a leading weekday token followed by a comma, so a
-	// month name ("Jan 2, 2006") is never stripped. Only used as a fallback
-	// after every layout failed.
-	weekdayCommaRE = regexp.MustCompile(`^[A-Za-z]{2,10},\s*`)
+	// weekdayCommaRE matches a leading weekday token, optionally ending in a
+	// full stop, followed by a comma, so a month name ("Jan 2, 2006") is never
+	// stripped. Only used as a fallback after every layout failed.
+	weekdayCommaRE = regexp.MustCompile(`^[\p{L}]{2,10}\.?,\s*`)
 )
 
 // parseDate returns the parsed instant or nil when raw is empty or matches no
