@@ -36,6 +36,48 @@ import EarnestKit
         model.rebuildPresentation()
     }
 
+    func testClosingTheLastWindowKeepsTheAppRunning() {
+        let delegate = AppDelegate()
+        XCTAssertFalse(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+    }
+
+    func testWakeFromSleepSchedulesASync() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let suite = "Earnest.MacBehaviorTests.Wake.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try AccountIdentity(server: URL(string: "https://api.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let engine = SyncEngine(store: cache)
+        try engine.bootstrap(Cursor(generation: "g", rev: 1))
+        try engine.finishBootstrap()
+        let session = ContentHTTP.install([
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/mutes", body: "[]"),
+            .init(path: "/v1/settings", body: #"{"reading_mode":"river","today_decay_days":2,"single_key_shortcuts":true,"theme":"system","measure":68,"font":"serif","feed_overrides":{},"rev":0}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g","rev":1},"next_cursor":"g:1"}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g","rev":1},"next_cursor":"g:1"}"#),
+            .init(path: "/v1/tokens", body: "[]"),
+        ])
+        let api = try EarnestAPI(baseURL: identity.server, tokenStore: ContentTokens(), session: session)
+        let model = AppModel(api: api, serverURL: identity.server, tokens: ContentTokens(),
+                             identities: IdentityStore(defaults: defaults), cacheDirectory: directory)
+        defer { model.signOut(); session.invalidateAndCancel() }
+        model.loggedIn = true
+        let online = try await model.establishSession()
+        XCTAssertTrue(online)
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        let deadline = Date().addingTimeInterval(5)
+        while model.lastSyncedAt == nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(model.lastSyncedAt, "a wake notification starts a sync")
+        ContentHTTP.assertFinished()
+    }
+
     func testOpeningAnArticleMarksItSeenAndKeepsItInAllArticles() throws {
         let model = try makeModel()
         defer { model.signOut() }

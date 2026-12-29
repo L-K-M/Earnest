@@ -141,6 +141,10 @@ struct ReaderPreferencesScope: Equatable {
         return windowRefs.compactMap(\.value)
     }
 
+    #if canImport(AppKit)
+    private var wakeObserver: NSObjectProtocol?
+    #endif
+
     init(api: EarnestAPI? = nil, engine: SyncEngine? = nil, principalID: Int64 = 0,
          serverURL: URL? = nil, tokens: (any TokenStore)? = nil, identities: IdentityStore = IdentityStore(), cacheDirectory: URL? = nil) {
         self.serverURL = serverURL
@@ -150,6 +154,30 @@ struct ReaderPreferencesScope: Equatable {
         self.api = api
         self.engine = engine
         self.principalID = principalID
+        #if canImport(AppKit)
+        // A laptop may sleep through the poll and the event stream; catch up
+        // as soon as it wakes instead of waiting for the next timer.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.wakeFromSleep() }
+        }
+        #endif
+    }
+
+    deinit {
+        #if canImport(AppKit)
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        #endif
+    }
+
+    /// Called when the Mac wakes from sleep, so queued work and new articles
+    /// do not wait for the next poll.
+    func wakeFromSleep() {
+        guard loggedIn else { return }
+        scheduleSync()
     }
 
     // MARK: - Windows
