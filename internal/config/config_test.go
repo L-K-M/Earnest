@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -76,6 +77,39 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load()\n got: %+v\nwant: %+v", got, want)
+	}
+}
+
+func TestUnknownEnvironment(t *testing.T) {
+	got := config.UnknownEnvironment([]string{
+		"EARNEST_SECRET_KEY=secret",
+		"EARNEST_RETENTION_DAY=30",
+		"EARNEST_LOG_LVL=debug",
+		"EARNEST_LLM_PROVIDER_LOCAL_KIND=openai",
+		"EARNEST_LLM_TASK_EMBED_PROVIDER=local",
+		"EARNEST_LLM_TYPO=1",
+		"EARNEST_RETENTION_DAY=31",
+		"PATH=/bin",
+	})
+	want := []string{"EARNEST_LLM_TYPO", "EARNEST_LOG_LVL", "EARNEST_RETENTION_DAY"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("UnknownEnvironment() = %q, want %q", got, want)
+	}
+}
+
+func TestUnknownEnvironmentAcceptsDocumentedTunables(t *testing.T) {
+	data, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		name, _, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(line), "#"), "=")
+		if !ok || !strings.HasPrefix(name, "EARNEST_") {
+			continue
+		}
+		if got := config.UnknownEnvironment([]string{name + "=value"}); len(got) != 0 {
+			t.Errorf("%s from .env.example reported unknown: %q", name, got)
+		}
 	}
 }
 

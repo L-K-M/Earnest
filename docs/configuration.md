@@ -1,6 +1,6 @@
 # Configuration
 
-Copy `.env.example` to `.env` for Compose. Compose reads it for interpolation and passes its entries to the Earnest container; entries under `environment` in Compose take precedence. The binary also accepts these settings directly in its environment. Empty values normally select the default. Protect `.env`: it can contain passwords and API keys. Restart the service after changes.
+Copy `.env.example` to `.env` for Compose. Compose reads it for interpolation and passes its entries to the Earnest container; entries under `environment` in Compose take precedence. The binary also accepts these settings directly in its environment. Empty values normally select the default. Unknown `EARNEST_` names are logged by name in a startup warning and otherwise ignored; misspelled LLM task names or settings with a value fail startup instead. Protect `.env`: it can contain passwords and API keys. Restart the service after changes.
 
 `<NAME>` is a provider name made of letters, digits and single dashes, case insensitive. `<TASK>` is `EMBED`, `CLASSIFY`, `BLURB`, `SUMMARY`, `EDITION`, `COMPILE_RULE` or `ASK`. See [LLM providers](llm-providers.md) for model fields and limitations.
 

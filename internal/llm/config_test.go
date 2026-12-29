@@ -125,6 +125,18 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 			},
 		},
 		{
+			name: "unknown task name",
+			setup: func(t *testing.T) {
+				t.Setenv("EARNEST_LLM_TASK_SUMRY_PROVIDER", "local")
+			},
+		},
+		{
+			name: "unknown task setting",
+			setup: func(t *testing.T) {
+				t.Setenv("EARNEST_LLM_TASK_EMBED_TYPO", "local")
+			},
+		},
+		{
 			name: "unknown provider",
 			setup: func(t *testing.T) {
 				t.Setenv("EARNEST_LLM_TASK_EMBED_PROVIDER", "absent")
