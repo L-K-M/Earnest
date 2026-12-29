@@ -23,6 +23,7 @@ private let vectorFiles: [String] = [
     "31-queued-range-client.json", "32-coalesced-done-clear.json", "33-restore-release-safety.json",
     "34-integer-identity.json", "35-batch-causal-shelf.json", "36-ack-out-of-order-merge.json",
     "37-ack-stale-generation.json", "38-independent-register-merge.json", "39-range-ack-gone.json",
+    "40-two-devices-week-offline.json",
 ]
 
 // MARK: - Coverage model
@@ -126,7 +127,7 @@ func syncVector(_ file: String) throws {
     #expect(failures.isEmpty, "\(file):\n\(failures.joined(separator: "\n"))")
 }
 
-/// Static coverage accounting, asserted rather than narrated: exactly the 36
+/// Static coverage accounting, asserted rather than narrated: exactly the 37
 /// vectors with client-observable steps exercise SyncEngine; the three
 /// notification vectors exercise only server-internal behavior. The report is
 /// also written for the task ledger.
@@ -145,7 +146,7 @@ func syncVector(_ file: String) throws {
     }
     lines.append("totals: full=\(full) server-internal-only=\(internalOnly) partial=\(partial) not-run=\(notRun)")
     try lines.joined(separator: "\n").write(toFile: "/tmp/mac-vector-coverage.txt", atomically: true, encoding: .utf8)
-    #expect(full == 36)
+    #expect(full == 37)
     #expect(internalOnly == 3)
     #expect(partial == 0)
     #expect(notRun == 0)
