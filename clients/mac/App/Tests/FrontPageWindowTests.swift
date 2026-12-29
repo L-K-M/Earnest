@@ -367,7 +367,7 @@ import EarnestKit
                   body: """
                   {"entries":[\(entryJSON(43, "Newest")),\(entryJSON(42, "Older"))]}
                   """,
-                  query: "view=all&unread_only=true&direction=backward"),
+                  query: "view=all&unread_only=true&limit=200&direction=backward"),
         ])
         let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
         let engine = SyncEngine(store: MemorySyncStore())
