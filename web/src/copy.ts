@@ -1,7 +1,6 @@
 // Calm empty-state lines, rotated by day so the river does not repeat itself
-// verbatim on every visit. The voice is sincere and a little dry, in the
-// manner of a good reference librarian: a dry line in an empty state is a
-// reference, not a theme (docs/research/ux.md, Personality).
+// verbatim on every visit. Sincere and a little dry, with the occasional
+// line in an empty state, per docs/research/ux.md, "Personality".
 export const EMPTY_STATES = [
   'Nothing new. A rare and beautiful thing.',
   'Nothing new since your last visit.',
