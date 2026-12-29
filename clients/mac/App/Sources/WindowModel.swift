@@ -72,6 +72,10 @@ enum ListScope: Hashable {
     private var frontPageRequest = 0
     @Published var entries: [APIEntry] = []
     @Published var rows: [EntryRow] = []
+    /// Whether this window's first list load has settled (a fetch or a cache
+    /// restore), so a cold launch shows progress instead of a definitive
+    /// empty state.
+    @Published private(set) var listLoaded = false
     @Published var editionGroups: [EditionGroup] = []
     @Published var selected: Int64? {
         didSet {
@@ -193,6 +197,7 @@ enum ListScope: Hashable {
         }
         self.entries = keepingVisitedArticles(restored)
         cachedPresentation = true
+        listLoaded = true
     }
 
     /// Whether selecting an article would show it in this list: it is listed,
@@ -271,6 +276,7 @@ enum ListScope: Hashable {
 
     /// The shared session ended: drop everything this window fetched or opened.
     func endSession() {
+        listLoaded = false
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
         openedArticleID = nil
@@ -323,6 +329,7 @@ enum ListScope: Hashable {
         beginListVisit()
         entries = []
         selected = nil
+        listLoaded = false
     }
 
     /// Keep the current visit until its requested load succeeds. A load that
@@ -500,9 +507,11 @@ enum ListScope: Hashable {
             }
             cachedPresentation = false
             entries = keepingVisitedArticles(all)
+            listLoaded = true
         } catch is CancellationError {
         } catch {
             guard app.session == expectedSession, (try? engine.snapshot().cursor?.generation) == generation else { return }
+            listLoaded = true
             if ErrorPresentation.isConnection(error) {
                 do { try app.restoreCachedPresentation() }
                 catch { app.report(error) }
