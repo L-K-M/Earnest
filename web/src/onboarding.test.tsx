@@ -78,7 +78,7 @@ describe('Onboarding', () => {
 
     fireEvent.click(screen.getByRole('button', {name: /Skip/}))
     await screen.findByText('How do you like to read?')
-    fireEvent.click(screen.getByLabelText(/Unread counts/))
+    fireEvent.click(screen.getByLabelText(/unread counts/i))
     fireEvent.click(screen.getByRole('button', {name: 'Start reading'}))
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
 
@@ -189,7 +189,7 @@ describe('onboarding import choices', () => {
 
     fireEvent.click(screen.getByRole('button', {name: /^Continue$/}))
     await screen.findByText('How do you like to read?')
-    fireEvent.click(screen.getByLabelText(/Unread counts/))
+    fireEvent.click(screen.getByLabelText(/unread counts/i))
     fireEvent.click(screen.getByRole('button', {name: 'Start reading'}))
     await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
     expect(JSON.parse(String(calls('/v1/settings')[0][1]?.body))).toMatchObject({reading_mode: 'unread_counts'})
