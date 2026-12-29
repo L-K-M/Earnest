@@ -24,6 +24,9 @@ EOF
 chmod +x "$scratch/bin/pg_dump" "$scratch/bin/find"
 export PATH="$scratch/bin:$PATH" DUMP_CALLED="$scratch/called" BACKUP_TEST_FIND="$real_find"
 
+# Exercise restore orchestration with its own fake Docker and scratch directory.
+sh "$script_dir/restore_test.sh"
+
 for keep in 0 00 01 08 -1 invalid; do
     rm -f "$DUMP_CALLED"
     if BACKUP_DIR="$scratch/invalid" BACKUP_KEEP="$keep" sh "$script_dir/backup.sh" > "$scratch/output" 2>&1; then

@@ -61,7 +61,7 @@ scripts/restore.sh /path/to/earnest-backup.dump
 docker compose up -d earnest
 ```
 
-The script stops Earnest, restores with `pg_restore` and rotates the generation before the app can restart. If restore or rotation fails, leave the app stopped and investigate. Verify users and entries, and that clients bootstrap again under the new generation. In the web app's Notifications screen, select **Release current notifications** after checking the restore. Delivery is withheld until that action; pending notifications restored from the old generation remain withheld permanently. Reissue any wanted message as a new operation. See [sync](sync.md#restore-and-notification-delivery). This procedure must be tested in your own environment before relying on the backups.
+The script stops Earnest and the backup service, restores with `pg_restore`, and rotates the generation against Compose's Postgres even when the app uses an external `EARNEST_DATABASE_URL`. After a successful rotation it restarts only the backup service. If restore or rotation fails, leave Earnest stopped and the backup service stopped, and investigate. Verify users and entries, and that clients bootstrap again under the new generation. In the web app's Notifications screen, select **Release current notifications** after checking the restore. Delivery is withheld until that action; pending notifications restored from the old generation remain withheld permanently. Reissue any wanted message as a new operation. See [sync](sync.md#restore-and-notification-delivery). This procedure must be tested in your own environment before relying on the backups.
 
 ## Updates, metrics and logs
 
