@@ -204,6 +204,10 @@ func TestContentScriptHashMatchesScript(t *testing.T) {
 	if !strings.Contains(script, `if(e.shiftKey&&k!==" "&&scroll.has(k))return;`) {
 		t.Fatalf("script must leave selection keys alone: %q", script)
 	}
+	// Same-document footnote links scroll the pane and move focus.
+	if !strings.Contains(script, `closest('a[href^="#"]')`) || !strings.Contains(script, `scrollIntoView({block:"start"})`) {
+		t.Fatalf("script must scroll fragment links into view: %q", script)
+	}
 }
 
 // Without an app origin the page stays script-free and scrolls in its frame.

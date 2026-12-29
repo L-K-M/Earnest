@@ -156,16 +156,19 @@ func NewContent(svc *service.Service, auth *service.Auth, proxy *imageproxy.Prox
 // frame, so Space and the reading shortcuts work after a click in the
 // article; Space on a focused summary still opens its details, keys typed
 // into a form control inside the article stay in that control, and Shift
-// with an arrow, Home, End or a Page key still extends a selection. Every
-// message echoes the host's per-load nonce, so the reader accepts messages
-// only from the document it asked for. Messages go only to the app origin,
-// and only when the page is framed; native clients run no script.
+// with an arrow, Home, End or a Page key still extends a selection. A
+// same-document fragment link (footnotes) scrolls its target into view and
+// moves focus there. Every message echoes the host's per-load nonce, so the
+// reader accepts messages only from the document it asked for. Messages go
+// only to the app origin, and only when the page is framed; native clients
+// run no script.
 func frameScript(appOrigin, nonce string) string {
 	target, _ := json.Marshal(appOrigin)
 	echo, _ := json.Marshal(nonce)
 	return `(()=>{if(parent===self)return;const app=` + string(target) + `;const n=` + string(echo) + `;let last=-1;` +
 		`const send=()=>{const d=document.documentElement;const h=Math.ceil(d.getBoundingClientRect().height+innerHeight-d.clientHeight);if(h!==last){last=h;parent.postMessage({earnest:"height",nonce:n,height:h},app)}};` +
 		`new ResizeObserver(send).observe(document.documentElement);addEventListener("load",send);addEventListener("resize",send);` +
+		`addEventListener("click",e=>{const a=e.target instanceof Element?e.target.closest('a[href^="#"]'):null;if(!a)return;const h=a.getAttribute("href")||"";if(h.length<2)return;let t=document.getElementById(h.slice(1));if(!t){try{t=document.getElementById(decodeURIComponent(h.slice(1)))}catch(_){}}if(!t)return;e.preventDefault();t.scrollIntoView({block:"start"});if(!t.hasAttribute("tabindex")&&!t.matches("a[href],button,input,select,textarea"))t.setAttribute("tabindex","-1");t.focus({preventScroll:true})});` +
 		`const scroll=new Set([" ","PageDown","PageUp","Home","End","ArrowDown","ArrowUp"]);` +
 		`addEventListener("keydown",e=>{if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;const k=e.key;` +
 		`if(e.target instanceof Element&&e.target.closest("input,textarea,select,[contenteditable]"))return;` +
@@ -342,9 +345,11 @@ func (c *Content) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	css := palette.canvasCSS() + fmt.Sprintf("body{max-width:%dch;margin:2rem auto;padding:0 1rem;font:1.1rem/1.65 %s;background:%s;color:%s;%soverflow-wrap:anywhere}"+
 		"h1,h2,h3,h4{line-height:1.25;margin-top:1.6em;margin-bottom:.5em}h1{font-size:1.6em}h2{font-size:1.35em}h3{font-size:1.15em}h4{font-size:1em}"+
 		"p,ul,ol,dl,blockquote,figure,table,pre{margin:.9em 0}"+
+		"ul,ol{padding-inline-start:1.25em}ul ul,ul ol,ol ul,ol ol{padding-inline-start:.9em}"+
 		"img{max-width:100%%;height:auto}"+
 		"a{color:inherit;text-underline-offset:.15em}"+
 		"code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em}"+
+		"ruby{ruby-position:over}rt{font-size:.6em;line-height:1.1}"+
 		"pre{padding:.8em 1em;border-radius:6px;background:%s;overflow:auto}"+
 		"pre code{font-size:1em}"+
 		"blockquote{margin-inline:0;padding-inline-start:1em;border-inline-start:3px solid %s}"+
