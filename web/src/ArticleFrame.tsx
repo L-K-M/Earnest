@@ -46,7 +46,7 @@ function freshToken(): string {
     : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
 }
 
-export type FrameMessage = {earnest: 'height'; height: number} | {earnest: 'key'; key: string; shift: boolean}
+export type FrameMessage = {earnest: 'height'; height: number} | {earnest: 'key'; key: string; shift: boolean; repeat: boolean}
 
 // Validates a message from the article page. Anything unexpected is ignored.
 // The nonce binds the message to the document the frame was pointed at: the
@@ -61,7 +61,7 @@ export function frameMessage(data: unknown, nonce: string): FrameMessage | null 
     return {earnest: 'height', height: Math.min(Math.ceil(value.height), MAX_FRAME_HEIGHT)}
   }
   if (value.earnest === 'key' && typeof value.key === 'string' && forwardedKey(value.key)) {
-    return {earnest: 'key', key: value.key, shift: value.shift === true}
+    return {earnest: 'key', key: value.key, shift: value.shift === true, repeat: value.repeat === true}
   }
   return null
 }
@@ -116,7 +116,7 @@ export function ArticleFrame({src}: {src: string}) {
       // Other keys reach the app's shortcuts as if pressed beside the frame.
       // The page forwards only keys pressed without Ctrl, Alt or Meta (Shift
       // aside), so a modified key never arrives here as a bare one.
-      node.dispatchEvent(new KeyboardEvent('keydown', {key: message.key, shiftKey: message.shift, bubbles: true, cancelable: true}))
+      node.dispatchEvent(new KeyboardEvent('keydown', {key: message.key, shiftKey: message.shift, repeat: message.repeat, bubbles: true, cancelable: true}))
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)

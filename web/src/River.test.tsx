@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest'
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {River} from './River'
+import {ArticleFrame} from './ArticleFrame'
 import type {Entry, ReaderActions, Subscription} from './reader'
 import {request} from './request'
 vi.mock('./request', () => ({request:vi.fn()}))
@@ -564,6 +565,48 @@ describe('reading flow keys', () => {
     return pane
   }
   const markRead = (entry: Entry) => ({...entry, state: {...entry.state, seen: {value: 'seen', rev: 1}}} as Entry)
+
+  async function mountWithFrame(rows: Entry[]) {
+    const {onOpen} = mountRows(rows, true)
+    await screen.findByText('Article 1')
+    const pane = document.createElement('div')
+    pane.className = 'reader-scroll'
+    pane.setAttribute('data-test-pane', '')
+    const body = document.createElement('div')
+    body.className = 'article-body'
+    pane.appendChild(body)
+    document.body.appendChild(pane)
+    let top = 4200
+    Object.defineProperty(pane, 'scrollTop', {get: () => top, set: value => { top = value }, configurable: true})
+    Object.defineProperty(pane, 'clientHeight', {value: 800, configurable: true})
+    Object.defineProperty(pane, 'scrollHeight', {value: 5000, configurable: true})
+    const holder = document.createElement('div')
+    body.appendChild(holder)
+    const view = render(<ArticleFrame src="https://content.test/content/1" />, {container: holder})
+    const frame = view.container.querySelector('iframe')!
+    const nonce = new URL(frame.src).searchParams.get('frame_nonce')!
+    act(() => { window.dispatchEvent(new MessageEvent('message', {data: {nonce, earnest: 'height', height: 4000}, source: frame.contentWindow})) })
+    const key = (key: string, repeat: boolean) => {
+      act(() => { window.dispatchEvent(new MessageEvent('message', {data: {nonce, earnest: 'key', key, shift: false, repeat}, source: frame.contentWindow})) })
+    }
+    return {onOpen, key}
+  }
+
+  it('ignores a held Space from inside the article frame, while one press opens the next', async () => {
+    const {onOpen, key} = await mountWithFrame(entries)
+    key(' ', true)
+    expect(onOpen).not.toHaveBeenCalled()
+    key(' ', false)
+    expect(onOpen).toHaveBeenCalledWith(entries[1], 'replace')
+  })
+
+  it('ignores a held n from inside the article frame, while one press opens the next unread', async () => {
+    const {onOpen, key} = await mountWithFrame([entries[0], markRead(entries[1]), entries[2]])
+    key('n', true)
+    expect(onOpen).not.toHaveBeenCalled()
+    key('n', false)
+    expect(onOpen).toHaveBeenCalledWith(entries[2], 'replace')
+  })
 
   it('opens the next article when Space is pressed at the end while reading', async () => {
     const {onOpen} = mountRows(entries, true)

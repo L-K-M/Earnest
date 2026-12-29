@@ -321,6 +321,7 @@ func TestFrameScriptBindsMessagesToTheHostNonce(t *testing.T) {
 		// Every message echoes it, and keys typed into the article's own
 		// form controls never leave the frame.
 		`input,textarea,select,[contenteditable]`,
+		`repeat:e.repeat`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("frameScript() = %q, want it to contain %q", js, want)
