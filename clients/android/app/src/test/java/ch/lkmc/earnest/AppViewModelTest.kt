@@ -1213,6 +1213,97 @@ class AppViewModelTest {
         assertTrue(SessionCache(app, identity).withEngine { it.snapshot().outbox }.isEmpty())
         Unit
     }
+
+    @Test fun aQueuedActionCannotLandOnTheNextAccount() = runBlocking(Dispatchers.IO) {
+        val sessionA = AuthenticatedSession(identity, "account-a")
+        val identityB = AccountIdentity(identity.server, 2, 2)
+        val sessionB = AuthenticatedSession(identityB, "account-b")
+        val sessions = Sessions(sessionA)
+        val cacheA = SessionCache(app, sessionA.identity)
+        val cacheB = SessionCache(app, identityB)
+        for (cache in listOf(cacheA, cacheB)) {
+            cache.withEngine { it.beginBootstrap(Revision("g1", 0)) }
+        }
+        // A single thread the test holds until the account has switched, so
+        // the action's coroutine runs only afterwards.
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            executor.submit { gate.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+            val model = AppViewModel(app, sessions, actionDispatcher = dispatcher) { session ->
+                EarnestApi(session.identity.server, session.token, OkHttpClient.Builder().addInterceptor { chain ->
+                    val path = chain.request().url.encodedPath
+                    val body = when (path) {
+                        "/v1/settings" -> """{"today_decay_days":2,"rev":0}"""
+                        "/v1/changes" -> """{"changes":[],"next":{"generation":"g1","rev":0},"next_cursor":"g1:0"}"""
+                        else -> "[]"
+                    }
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("test")
+                        .body(body.toResponseBody()).build()
+                }.build())
+            }
+            withTimeout(15000) { model.state.first { !it.loading && it.accountKey == sessionA.identity.cacheKey } }
+
+            val saved = java.util.concurrent.atomic.AtomicInteger()
+            val notSaved = java.util.concurrent.atomic.AtomicInteger()
+            // An undo of a shelf write still holding its written value, so it
+            // produces one register intent wherever it runs.
+            val action = ReversibleAction(
+                entryId = 2,
+                message = "",
+                prior = mapOf(SyncEngine.REGISTER_SHELF to JsonPrimitive(SyncEngine.VALUE_LATER)),
+                written = mapOf(SyncEngine.REGISTER_SHELF to JsonPrimitive(SyncEngine.VALUE_NONE)),
+            )
+            model.undo(action, onNotSaved = { notSaved.incrementAndGet() }, onSaved = { saved.incrementAndGet() })
+            // The action was made on A's screen; the account switches before
+            // its coroutine runs.
+            sessions.value = sessionB
+            model.onLoggedIn()
+            withTimeout(15000) { model.state.first { !it.loading && it.accountKey == identityB.cacheKey } }
+            gate.countDown()
+            withTimeout(15000) { while (saved.get() + notSaved.get() == 0) delay(10) }
+
+            assertEquals("the action is dropped, not saved onto the next account", 0, saved.get())
+            assertEquals(1, notSaved.get())
+            assertTrue("B's outbox received A's action", cacheB.withEngine { it.snapshot().outbox }.isEmpty())
+            assertTrue("A's outbox received a late write", cacheA.withEngine { it.snapshot().outbox }.isEmpty())
+        } finally {
+            gate.countDown()
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+        Unit
+    }
+
+    @Test fun actionsExecuteInCallOrder() = runBlocking(Dispatchers.IO) {
+        val sessions = Sessions(AuthenticatedSession(identity, "token"))
+        val cache = SessionCache(app, identity)
+        cache.withEngine { engine ->
+            engine.beginBootstrap(Revision("g1", 0))
+            (1L..40L).forEach { id -> engine.mergeEntry(CachedEntry(id = id, seq = id, title = "Entry $id")) }
+        }
+        val model = AppViewModel(app, sessions) { api() }
+        withTimeout(15000) { model.state.first { !it.loading && it.accountKey != null } }
+
+        // Each pair is a passive seen followed by an explicit mark unread,
+        // the sequence a quick reader produces. The explicit action must win
+        // every time, which requires the coroutines to run in call order.
+        val saved = java.util.concurrent.atomic.AtomicInteger()
+        for (id in 1L..40L) {
+            model.markSeen(id) { saved.incrementAndGet() }
+            model.markUnread(id) { saved.incrementAndGet() }
+        }
+        withTimeout(30000) { while (saved.get() < 80) delay(10) }
+
+        val overridden = mutableListOf<Long>()
+        for (id in 1L..40L) {
+            val seen = cache.withEngine { engine -> engine.state(1, id).seen.value }
+            if (seen == JsonPrimitive(SyncEngine.VALUE_SEEN)) overridden += id
+        }
+        assertTrue("a reordered passive seen overrode the explicit mark unread in $overridden", overridden.isEmpty())
+        Unit
+    }
 }
 
 /**

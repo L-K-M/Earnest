@@ -44,6 +44,7 @@ import ch.lkmc.earnest.db.BriefEntity
 import ch.lkmc.earnest.db.ContentEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -244,11 +245,22 @@ class AppViewModel internal constructor(
     private val sessions: SessionStore,
     private val syncSignals: Flow<String> = SyncAccess.committed,
     private val readerDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    actionDispatcher: CoroutineDispatcher? = null,
     private val apiFactory: (AuthenticatedSession) -> EarnestApi,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, Secrets(application), apiFactory = {
         EarnestApi(it.identity.server, it.token)
     })
+
+    /**
+     * Reading actions execute on one thread in call order (see [queue]). The
+     * executor is daemon so a ViewModel a test never clears cannot hold the
+     * JVM open; [onCleared] closes it.
+     */
+    private val actionDispatcher: CoroutineDispatcher = actionDispatcher ?:
+        java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "earnest-actions").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
 
     @Volatile private var account: SessionCache? = null
     @Volatile private var activeSession: AuthenticatedSession? = null
@@ -330,6 +342,7 @@ class AppViewModel internal constructor(
         search.reset()
         flushScheduler.cancel()
         mediaCache.close()
+        (actionDispatcher as? kotlinx.coroutines.ExecutorCoroutineDispatcher)?.close()
         super.onCleared()
     }
 
@@ -1893,8 +1906,8 @@ class AppViewModel internal constructor(
      * in feed. Opening is the only automatic read mark: scrolling a list and
      * reloading an open article after a rotation never call this.
      */
-    fun markSeen(entryId: Long) {
-        queue(entryId, "seen", SyncEngine.KIND_PASSIVE) { state ->
+    internal fun markSeen(entryId: Long, onSaved: (ReversibleAction) -> Unit = {}) {
+        queue(entryId, "seen", SyncEngine.KIND_PASSIVE, onSaved = onSaved) { state ->
             listOf(RegisterIntent(SyncEngine.REGISTER_SEEN, JsonPrimitive(SyncEngine.VALUE_SEEN), state.seen.value))
         }
     }
@@ -1957,6 +1970,12 @@ class AppViewModel internal constructor(
      * [onSaved] reports success only after the writes are durably queued,
      * carrying the values undo must restore; [onNotSaved] reports an action
      * that never reached the durable queue.
+     *
+     * The account is captured on the calling thread, so an action never lands
+     * on the account signed in after a switch. Actions run on the single-thread
+     * [actionDispatcher] in call order: a passive write queued before an
+     * explicit one must not execute after it, where the engine's per-register
+     * coalescing would replace the explicit write with the passive one.
      */
     private fun queue(
         entryId: Long,
@@ -1967,14 +1986,14 @@ class AppViewModel internal constructor(
         onNotSaved: () -> Unit = {},
         build: (ch.lkmc.earnest.core.State) -> List<RegisterIntent>,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val active = activeAccount("the action was not saved")
+        if (active == null) {
+            onNotSaved()
+            return
+        }
+        val (cache, session) = active
+        viewModelScope.launch(actionDispatcher) {
             var saved = false
-            val active = activeAccount("the action was not saved")
-            if (active == null) {
-                onNotSaved()
-                return@launch
-            }
-            val (cache, session) = active
             try {
                 cache.withEngine { syncEngine ->
                     if (!currentOrExpired(session, cache)) return@withEngine
