@@ -31,6 +31,13 @@ const defaultSize int64 = 10 << 20
 const defaultTimeout = 30 * time.Second
 const localhostName = "localhost"
 
+// maxTrackedHosts bounds the per-host limiter map. A feed can name a fresh
+// image hostname on every item, so without a cap the map would grow with
+// every distinct host ever dialed. Entries not currently in use are evicted
+// once the map reaches the cap; in-use entries are never evicted, so the map
+// can exceed the cap only by the number of hosts being fetched concurrently.
+const maxTrackedHosts = 4096
+
 // credentialHeaders always count as credentials, as do Credentials.Headers.
 var credentialHeaders = []string{"Authorization", "Proxy-Authorization", "Cookie", "X-API-Key", "X-Goog-Api-Key", "Webhook-Signature"}
 
@@ -125,6 +132,8 @@ type Client struct {
 type hostLimiter struct {
 	gate chan struct{}
 	next time.Time
+	// inUse counts holders of gate; it and next are guarded by Client.mu.
+	inUse int
 }
 type Result struct {
 	Response          *http.Response
@@ -537,32 +546,62 @@ func (c *Client) newTransport(protocol Protocol) *http.Transport {
 		return nil, last
 	}}
 }
+
+// evictIdleHosts drops limiter entries that are not in use and whose spacing
+// window has elapsed. Callers must hold c.mu. An evicted host simply starts
+// a fresh limiter on its next request, which re-applies the spacing.
+func (c *Client) evictIdleHosts(now time.Time) {
+	if len(c.hosts) < maxTrackedHosts {
+		return
+	}
+	for host, h := range c.hosts {
+		if h.inUse == 0 && !now.Before(h.next) {
+			delete(c.hosts, host)
+		}
+	}
+}
+
 func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
 	c.mu.Lock()
 	h := c.hosts[host]
 	if h == nil {
+		c.evictIdleHosts(time.Now())
 		h = &hostLimiter{gate: make(chan struct{}, 1)}
 		c.hosts[host] = h
 	}
+	h.inUse++
+	wait := time.Until(h.next)
 	c.mu.Unlock()
 	select {
 	case h.gate <- struct{}{}:
 	case <-ctx.Done():
+		c.mu.Lock()
+		h.inUse--
+		c.mu.Unlock()
 		return nil, ctx.Err()
 	}
-	wait := time.Until(h.next)
 	if wait > 0 {
 		t := time.NewTimer(wait)
 		defer t.Stop()
 		select {
 		case <-t.C:
 		case <-ctx.Done():
+			c.mu.Lock()
+			h.inUse--
+			c.mu.Unlock()
 			<-h.gate
 			return nil, ctx.Err()
 		}
 	}
+	c.mu.Lock()
 	h.next = time.Now().Add(c.config.Spacing)
-	return func() { <-h.gate }, nil
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		h.inUse--
+		c.mu.Unlock()
+		<-h.gate
+	}, nil
 }
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
 	raw := &countReader{r: resp.Body}
