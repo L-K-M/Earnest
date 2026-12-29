@@ -498,8 +498,13 @@ func (s *Service) todayDecay(ctx context.Context, user int64) (time.Duration, er
 	return time.Duration(days) * 24 * time.Hour, nil
 }
 
-// entryPageQuery builds the filtered page. State-based views filter the
-// resolved principal's registers through the LEFT JOIN on entry_state.
+// entryPageQuery builds the filtered page. State-based views express the
+// resolved principal's registers as EXISTS/NOT EXISTS probes on entry_state
+// instead of a LEFT JOIN: a COALESCE-default join hides the unread fraction
+// from the planner's row estimate, so on large accounts it hash-joined every
+// entry against every subscription instead of walking the seq index to LIMIT.
+// The probes use the entry_state primary key and partial indexes, and the
+// estimate now matches, so ORDER BY e.seq LIMIT stays an index scan.
 func (s *Service) entryPageQuery(ctx context.Context, a Actor, f EntryFilter, principal int64) (string, []any, error) {
 	for _, v := range []int64{f.SubscriptionID, f.FolderID, f.LabelID} {
 		if v < 0 {
@@ -526,17 +531,27 @@ func (s *Service) entryPageQuery(ctx context.Context, a Actor, f EntryFilter, pr
 	args := []any{a.UserID, principal}
 	// Named refs for the two fixed params, so clauses deep in the query cannot
 	// drift if the args initialization above ever changes order.
-	userArg, principalArg := "$1", "$2"
+	userArg, principalArg := "$1", "$2::bigint"
 	arg := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
 	}
-	conds := []string{"e.deleted_at IS NULL"}
+	// The two unread forms mirror the old COALESCE-default conditions exactly:
+	// a missing state row reads as unseen/none/false. The river also requires
+	// shelf 'none' (a Later item is not river), while UnreadOnly and the unread
+	// tag only exclude seen or Done.
+	riverUnread := `NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = ` + principalArg +
+		` AND st.entry_id = e.id AND (st.seen = 'seen' OR st.shelf <> 'none'))`
+	unreadNotDone := `NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = ` + principalArg +
+		` AND st.entry_id = e.id AND (st.seen = 'seen' OR st.shelf = 'done'))`
+	// Every page resolves a principal, so $2 is always referenced with a type
+	// even when the view never probes entry_state; an unreferenced parameter
+	// cannot be typed by the driver.
+	conds := []string{"e.deleted_at IS NULL", "$2::bigint > 0"}
 	switch f.View {
 	case "", ViewRiver:
 		conds = append(conds,
-			"COALESCE(st.seen, 'unseen') = 'unseen'",
-			"COALESCE(st.shelf, 'none') = 'none'",
+			riverUnread,
 			"NOT s.muted",
 			"e.first_seen_at >= s.initial_since",
 			// An exported copy no fetch has seen is history, whatever its dates.
@@ -551,35 +566,37 @@ func (s *Service) entryPageQuery(ctx context.Context, a Actor, f EntryFilter, pr
 		}
 		// Now-cadence items stay until acted on; today and week decay by age
 		// from first_seen. A future first_seen sorts before either cutoff.
-		conds = append(conds, "(s.cadence = 'now' OR e.first_seen_at >= CASE s.cadence "+
-			"WHEN 'week' THEN "+arg(s.now().UTC().Add(-weekDecay))+"::timestamptz ELSE "+
-			arg(s.now().UTC().Add(-decay))+"::timestamptz END)")
+		// The OR form keeps both cutoffs constant parameters so the planner
+		// can use the first_seen_at statistics on each branch.
+		conds = append(conds, "(s.cadence = 'now' OR (s.cadence = 'week' AND e.first_seen_at >= "+arg(s.now().UTC().Add(-weekDecay))+"::timestamptz)"+
+			" OR (s.cadence = 'today' AND e.first_seen_at >= "+arg(s.now().UTC().Add(-decay))+"::timestamptz))")
 		if f.SuppressClusters {
 			// Same predicate as store.SuppressedClusterEntries, expressed against
-			// the row so a page query returns only visible rows in one pass.
-			// st is the resolved principal's entry_state ($2), the same principal
-			// the cluster_dones join keys on, so actor and principal can differ.
+			// the row so a page query returns only visible rows in one pass. The
+			// principal is the resolved one ($2), the same principal the
+			// cluster_dones join keys on, so actor and principal can differ. The
+			// state registers appear as nested probes: a row with seen_rev above
+			// the done mark, or read/done at all, lifts the suppression.
 			conds = append(conds, `NOT EXISTS (SELECT 1 FROM entry_clusters ec
 				JOIN cluster_dones d ON d.user_id = ec.user_id AND d.cluster_id = ec.cluster_id AND d.principal_id = `+principalArg+`
 				JOIN clusters c ON c.user_id = ec.user_id AND c.id = ec.cluster_id AND c.deleted_at IS NULL
 				WHERE ec.user_id = `+userArg+` AND ec.entry_id = e.id AND ec.deleted_at IS NULL
 				AND ec.rev > d.rev
-				AND COALESCE(st.seen_rev, 0) <= d.rev
-				AND COALESCE(st.seen, 'unseen') = 'unseen'
-				AND COALESCE(st.shelf, 'none') <> 'done')`)
+				AND NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = `+principalArg+` AND st.entry_id = e.id AND st.seen_rev > d.rev)
+				AND NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = `+principalArg+` AND st.entry_id = e.id AND (st.seen = 'seen' OR st.shelf = 'done')))`)
 		}
 	case ViewLater:
-		conds = append(conds, "st.shelf = 'later'")
+		conds = append(conds, `EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = `+principalArg+` AND st.entry_id = e.id AND st.shelf = 'later')`)
 	case ViewDone:
-		conds = append(conds, "st.shelf = 'done'")
+		conds = append(conds, `EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = `+principalArg+` AND st.entry_id = e.id AND st.shelf = 'done')`)
 	case ViewKept:
-		conds = append(conds, "st.kept")
+		conds = append(conds, `EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = `+principalArg+` AND st.entry_id = e.id AND st.kept)`)
 	case ViewAll:
 	default:
 		return "", nil, fmt.Errorf("view %q: %w", f.View, ErrInvalid)
 	}
 	if f.UnreadOnly {
-		conds = append(conds, "COALESCE(st.seen, 'unseen') = 'unseen'", "COALESCE(st.shelf, 'none') <> 'done'")
+		conds = append(conds, unreadNotDone)
 	}
 	if f.SubscriptionID != 0 {
 		conds = append(conds, "s.id = "+arg(f.SubscriptionID))
@@ -633,27 +650,29 @@ func (s *Service) entryPageQuery(ctx context.Context, a Actor, f EntryFilter, pr
 		FROM entries e
 		JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = $1 AND s.deleted_at IS NULL
 		LEFT JOIN entry_revisions er ON er.user_id = $1 AND er.entry_id = e.id
-		LEFT JOIN entry_state st ON st.principal_id = $2 AND st.entry_id = e.id
 		WHERE ` + strings.Join(conds, " AND ") +
 		" ORDER BY e.seq " + order + " LIMIT " + arg(int64(limit))
 	return sql, args, nil
 }
 
-// entryTagCondition renders one tag predicate. Every form is NULL-safe over
-// the LEFT JOINed state row — a missing entry_state reads as the model's
-// unseen/none/false defaults — so ExcludeTags can negate them directly.
-// Compound forms are parenthesised: the filter list joins conditions with
-// AND, so an unparenthesised OR would bind to only part of the conjunction.
+// entryTagCondition renders one tag predicate. State tags are EXISTS probes on
+// entry_state for the resolved principal ($2 of the page query): a missing row
+// reads as the model's unseen/none/false defaults, so ExcludeTags can negate
+// the probes directly. Compound forms are parenthesised: the filter list
+// joins conditions with AND, so an unparenthesised OR would bind to only part
+// of the conjunction.
 func entryTagCondition(t EntryTag, user int64, arg func(any) string) (string, error) {
+	const principalArg = "$2::bigint"
 	switch t.Kind {
 	case TagAll:
 		return "true", nil
 	case TagRead:
-		return "(COALESCE(st.seen, 'unseen') = 'seen' OR COALESCE(st.shelf, 'none') = 'done')", nil
+		return "(EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = " + principalArg + " AND st.entry_id = e.id AND (st.seen = 'seen' OR st.shelf = 'done')))", nil
 	case TagUnread:
-		return "(COALESCE(st.seen, 'unseen') = 'unseen' AND COALESCE(st.shelf, 'none') <> 'done')", nil
+		return "(NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = " + principalArg + " AND st.entry_id = e.id AND (st.seen = 'seen' OR st.shelf = 'done')))", nil
+
 	case TagKept:
-		return "COALESCE(st.kept, false)", nil
+		return "EXISTS (SELECT 1 FROM entry_state st WHERE st.principal_id = " + principalArg + " AND st.entry_id = e.id AND st.kept)", nil
 	case TagFeed:
 		return "s.feed_id IN (SELECT f2.id FROM feeds f2 WHERE f2.url = " + arg(t.Name) + ")", nil
 	case TagLabel:
