@@ -1,8 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
 import {Typography, type ReadingSettings} from './Settings'
 import {
-  defaultReadingSettings, healthPending, importOPML, isFirehose, latestSeq, listSubscriptions, newOp, readFileText,
-  patchSubscription, putSettings, startRiverAt, summarizeImport,
+  defaultReadingSettings, healthPending, importOPML, isFirehose, latestSeq, listSubscriptions, newOp, normalizeFeedURLInput,
+  patchSubscription, putSettings, readFileText, startRiverAt, subscribe, summarizeImport,
   type OPMLResult, type Subscription,
 } from './feeds'
 
@@ -27,6 +27,11 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
   const [settings, setSettings] = useState<ReadingSettings>(defaultReadingSettings())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [feedURL, setFeedURL] = useState('')
+  const [feedError, setFeedError] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [added, setAdded] = useState<string[]>([])
   // Each step replaces the buttons that led to it; take focus to its heading.
   const heading = useRef<HTMLHeadingElement>(null)
   const firstStep = useRef(true)
@@ -68,6 +73,32 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
     }
   }
 
+  function chooseFile(next: File | null) {
+    setFile(next)
+    setError('')
+  }
+
+  async function addFeed(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const normalized = normalizeFeedURLInput(feedURL)
+    if (!normalized) {
+      setFeedError('That does not look like a site address. Give the full URL, starting with https://.')
+      return
+    }
+    setAdding(true)
+    setFeedError('')
+    try {
+      const sub = await subscribe({url: normalized, cadence: 'today', op_id: newOp()})
+      if (!alive.current) return
+      setAdded(previous => [...previous, sub?.title || normalized])
+      setFeedURL('')
+    } catch (cause) {
+      if (alive.current) setFeedError(message(cause, 'Could not add that feed.'))
+    } finally {
+      if (alive.current) setAdding(false)
+    }
+  }
+
   async function moveFirehoses() {
     setBusy(true)
     setError('')
@@ -101,12 +132,53 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
 
   if (step === 'import') {
     return <section className="card" aria-labelledby="onboarding-title"><p className="step muted">Step 1 of 3</p><h2 id="onboarding-title" ref={heading} tabIndex={-1}>Welcome to Earnest</h2>
-      <p>Bring your subscriptions from another reader, or start empty.</p>
+      <p>Bring your subscriptions from another reader, or add a feed to get started.</p>
       <form onSubmit={upload}>
-        <label>OPML subscription file<input type="file" accept=".opml,.xml,text/x-opml,application/xml,text/xml" onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
-        <button disabled={busy || !file}>Import and continue</button>
-        <button type="button" disabled={busy} onClick={() => setStep('mode')}>Skip: I will add feeds later</button>
+        <label className={`opml-drop${dragging ? ' dragging' : ''}`}
+          onDragOver={event => { event.preventDefault(); setDragging(true) }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={event => {
+            event.preventDefault()
+            setDragging(false)
+            const dropped = event.dataTransfer?.files?.[0]
+            if (dropped) chooseFile(dropped)
+          }}>
+          <span className="opml-drop-title">{file ? file.name : 'OPML subscription file'}</span>
+          <span id="opml-drop-hint" className="hint">{file ? 'Drop another file or choose one to replace it.' : 'Drop your file here, or choose one from your computer.'}</span>
+          <input className="sr-only" aria-label="OPML subscription file" aria-describedby="opml-drop-hint" type="file" accept=".opml,.xml,text/x-opml,application/xml,text/xml" onChange={e => chooseFile(e.target.files?.[0] ?? null)} />
+        </label>
+        <details className="onboarding-help">
+          <summary>Where do I find my OPML file?</summary>
+          <p>Export your subscriptions from your current reader, then drop the file above.</p>
+          <ul className="onboarding-readers">
+            <li><strong>Feedly</strong>: Settings, then Import &amp; Export</li>
+            <li><strong>Inoreader</strong>: Preferences, then Import and Export</li>
+            <li><strong>FreshRSS</strong>: Subscription management, then Import/Export</li>
+            <li><strong>Miniflux</strong>: Settings, then Import/Export</li>
+            <li><strong>NetNewsWire</strong>: File, then Export Subscriptions</li>
+          </ul>
+        </details>
+        <div className="button-row">
+          <button className={added.length === 0 ? 'primary' : undefined} disabled={busy || !file}>{busy ? 'Importing…' : 'Import and continue'}</button>
+          {added.length === 0 && <button type="button" className="quiet" disabled={busy} onClick={() => setStep('mode')}>Skip: I will add feeds later</button>}
+        </div>
         {error && <p role="alert">{error}</p>}
+      </form>
+      <form className="onboarding-add" onSubmit={addFeed} noValidate>
+        <label>Or paste a site address<input type="url" value={feedURL} inputMode="url" autoComplete="url" spellCheck={false} placeholder="https://example.com"
+          aria-invalid={feedError ? true : undefined} aria-describedby={feedError ? 'onboarding-feed-error' : undefined}
+          onChange={event => {
+            const next = event.target.value
+            setFeedURL(next)
+            if (feedError && (next.trim() === '' || normalizeFeedURLInput(next) !== null)) setFeedError('')
+          }}
+          onBlur={() => { if (feedURL.trim() !== '' && normalizeFeedURLInput(feedURL) === null) setFeedError('That does not look like a site address. Give the full URL, starting with https://.') }} /></label>
+        <div className="button-row">
+          <button disabled={adding || !feedURL.trim()}>{adding ? 'Adding…' : 'Add feed'}</button>
+          {added.length > 0 && <button type="button" className="primary" disabled={busy || adding} onClick={() => setStep('mode')}>Continue</button>}
+        </div>
+        {feedError && <p id="onboarding-feed-error" role="alert">{feedError}</p>}
+        {added.length > 0 && <p role="status">Subscribed to {added.join(', ')}. The first fetch is on its way.</p>}
       </form>
     </section>
   }
@@ -142,7 +214,7 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
       }} required /></label>}
       <Typography value={settings} onChange={value => setSettings({...settings, ...value})} />
       <label><input type="checkbox" checked={settings.single_key_shortcuts} onChange={e => setSettings({...settings, single_key_shortcuts: e.target.checked})} /> Single-key shortcuts</label>
-      <button disabled={busy}>Start reading</button>
+      <button className="primary" disabled={busy}>{busy ? 'Starting…' : 'Start reading'}</button>
       {error && <p role="alert">{error}</p>}
     </form>
   </section>

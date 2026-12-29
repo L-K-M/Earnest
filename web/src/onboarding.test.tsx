@@ -144,3 +144,73 @@ describe('decay input and volume polling', () => {
     }
   })
 })
+
+describe('onboarding import choices', () => {
+  it('accepts a dropped OPML file and explains where to export it', async () => {
+    api({'/v1/opml:import': [], '/v1/subscriptions': []})
+    render(<Onboarding onComplete={vi.fn()} />)
+
+    fireEvent.click(screen.getByText('Where do I find my OPML file?'))
+    expect(screen.getByText('Feedly').closest('li')!.textContent).toContain('Import & Export')
+    expect(screen.getByText('FreshRSS').closest('li')!.textContent).toContain('Subscription management')
+
+    const zone = screen.getByLabelText('OPML subscription file').closest('label')!
+    fireEvent.dragOver(zone, {dataTransfer: {files: []}})
+    expect(zone.classList.contains('dragging')).toBe(true)
+    fireEvent.drop(zone, {dataTransfer: {files: [new window.File(['<opml/>'], 'dropped.opml')]}})
+    expect(zone.classList.contains('dragging')).toBe(false)
+    expect(await screen.findByText('dropped.opml')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name: 'Import and continue'}))
+    await screen.findByText('Import complete')
+    const call = calls('/v1/opml:import')[0]
+    expect(call[1]?.body).toBe('<opml/>')
+  })
+
+  it('adds a feed from a site address and continues to reading preferences', async () => {
+    api({
+      '/v1/subscriptions': (options?: RequestInit) => options?.method === 'POST' ? {title: 'Example Feed', url: 'https://example.com/'} : [],
+      '/v1/settings': {},
+    })
+    const done = vi.fn()
+    render(<Onboarding onComplete={done} />)
+    const input = screen.getByLabelText('Or paste a site address') as HTMLInputElement
+
+    fireEvent.change(input, {target: {value: 'example.com'}})
+    fireEvent.click(screen.getByRole('button', {name: 'Add feed'}))
+    expect(await screen.findByText(/Give the full URL/)).toBeTruthy()
+    expect(calls('/v1/subscriptions')).toHaveLength(0)
+
+    fireEvent.change(input, {target: {value: 'https://example.com'}})
+    fireEvent.click(screen.getByRole('button', {name: 'Add feed'}))
+    await screen.findByText('Subscribed to Example Feed. The first fetch is on its way.')
+    const posted = calls('/v1/subscriptions').find(([, options]) => options?.method === 'POST')!
+    expect(JSON.parse(String(posted[1]?.body))).toMatchObject({url: 'https://example.com/', cadence: 'today', op_id: expect.any(String)})
+    expect(input.value).toBe('')
+
+    fireEvent.click(screen.getByRole('button', {name: /^Continue$/}))
+    await screen.findByText('How do you like to read?')
+    fireEvent.click(screen.getByLabelText(/Unread counts/))
+    fireEvent.click(screen.getByRole('button', {name: 'Start reading'}))
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(String(calls('/v1/settings')[0][1]?.body))).toMatchObject({reading_mode: 'unread_counts'})
+  })
+
+  it('keeps the site address when adding a feed fails', async () => {
+    api({'/v1/subscriptions': () => { throw new Error('The server said no.') }})
+    render(<Onboarding onComplete={vi.fn()} />)
+    const input = screen.getByLabelText('Or paste a site address') as HTMLInputElement
+    fireEvent.change(input, {target: {value: 'https://example.com'}})
+    fireEvent.click(screen.getByRole('button', {name: 'Add feed'}))
+    expect(await screen.findByText('The server said no.')).toBeTruthy()
+    expect(input.value).toBe('https://example.com')
+    expect(screen.queryByText(/Subscribed to/)).toBeNull()
+  })
+
+  it('makes Start reading the primary action on the last step', async () => {
+    api({'/v1/settings': {}})
+    render(<Onboarding onComplete={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', {name: /Skip/}))
+    await screen.findByText('How do you like to read?')
+    expect(screen.getByRole('button', {name: 'Start reading'}).classList.contains('primary')).toBe(true)
+  })
+})
