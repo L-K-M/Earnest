@@ -142,11 +142,13 @@ func Parse(data []byte, opts ParseOptions) (*Feed, error) {
 	if len(data) == 0 {
 		return nil, ErrUnsupportedFormat
 	}
-	if err := rejectDTD(data); err != nil {
-		return nil, err
-	}
 	decoded, err := decodeToUTF8(data, opts.Charset, 4*limits.MaxBytes+1024)
 	if err != nil {
+		return nil, err
+	}
+	// The DTD check runs on the decoded token stream, not the raw bytes, so
+	// a literal "<!DOCTYPE" in article text does not reject the document.
+	if err := rejectDTD(decoded, limits.deadline()); err != nil {
 		return nil, err
 	}
 

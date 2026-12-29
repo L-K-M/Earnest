@@ -3,6 +3,7 @@ package feed
 import (
 	"encoding/xml"
 	"fmt"
+	"time"
 )
 
 // OPML is a subscription document. Outlines is the forest under <body>;
@@ -55,11 +56,11 @@ func ParseOPML(data []byte) (*OPML, error) {
 	if int64(len(data)) > DefaultLimits.MaxBytes {
 		return nil, ErrTooLarge
 	}
-	if err := rejectDTD(data); err != nil {
-		return nil, err
-	}
 	decoded, err := decodeToUTF8(data, "", 4*DefaultLimits.MaxBytes+1024)
 	if err != nil {
+		return nil, err
+	}
+	if err := rejectDTD(decoded, time.Now().Add(DefaultLimits.Timeout)); err != nil {
 		return nil, err
 	}
 

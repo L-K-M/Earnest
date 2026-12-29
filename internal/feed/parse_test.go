@@ -570,6 +570,42 @@ func TestParseRejectsDangerousAndBrokenDocuments(t *testing.T) {
 	}
 }
 
+// A literal "<!DOCTYPE" or "<!ENTITY" inside a CDATA section, comment or
+// escaped text is character data, not a DTD declaration, so it must not
+// reject the document. Publishers wrap whole HTML pages in CDATA, doctype
+// included.
+func TestParseCDATAWithDoctypeIsNotADTD(t *testing.T) {
+	t.Parallel()
+
+	doc := `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel><title>t</title><link>https://example.com/</link>
+    <item>
+      <title>Full page in CDATA</title>
+      <link>https://example.com/a</link>
+      <guid isPermaLink="true">https://example.com/a</guid>
+      <description><![CDATA[<!DOCTYPE html><html><body><p>Doctype in CDATA</p></body></html>]]></description>
+      <content:encoded><![CDATA[<!DOCTYPE html><html><body><p>Body survives</p><a href="/x">link</a></body></html>]]></content:encoded>
+    </item>
+    <item>
+      <title>Escaped</title>
+      <link>https://example.com/b</link>
+      <description>Use &lt;!DOCTYPE and &lt;!ENTITY in prose.</description>
+    </item>
+  </channel>
+</rss>`
+	f, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://example.com/feed.xml"})
+	if err != nil {
+		t.Fatalf("Parse error = %v, want nil (CDATA text is not a DTD)", err)
+	}
+	if len(f.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(f.Items))
+	}
+	if got := htmlText(f.Items[0].ContentHTML); !strings.Contains(got, "Body survives") {
+		t.Errorf("item 0 content text = %q, want it to contain %q", got, "Body survives")
+	}
+}
+
 func TestParseLimits(t *testing.T) {
 	t.Parallel()
 

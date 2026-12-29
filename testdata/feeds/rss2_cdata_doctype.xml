@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>Example digest</title>
+    <link>https://example.com/</link>
+    <item>
+      <title>Full HTML page in CDATA</title>
+      <link>https://example.com/full-page</link>
+      <guid isPermaLink="true">https://example.com/full-page</guid>
+      <description><![CDATA[<!DOCTYPE html>
+<html><head><title>ignored</title></head><body>
+<p>This article embeds a whole page, doctype included.</p>
+</body></html>]]></description>
+      <content:encoded><![CDATA[<!DOCTYPE html><html><body><p>Body text survives.</p><a href="/x">link</a></body></html>]]></content:encoded>
+    </item>
+    <item>
+      <title>Escaped HTML body</title>
+      <link>https://example.com/escaped</link>
+      <guid isPermaLink="true">https://example.com/escaped</guid>
+      <description>&lt;p&gt;Escaped &lt;b&gt;markup&lt;/b&gt; and a &lt; b comparison.&lt;/p&gt;</description>
+    </item>
+  </channel>
+</rss>
