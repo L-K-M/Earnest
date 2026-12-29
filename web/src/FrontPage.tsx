@@ -258,12 +258,16 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     {sections.length === 0
       ? <div className="empty-state"><h2>No stories in this window</h2><p>Nothing matched the past {period === 'weekly' ? '7 days' : '24 hours'}.</p></div>
       : <div className="front-sections">
-        {sections.map(section => <section className="front-section" key={section.name} aria-labelledby={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>
-          <h3 className="front-section-name" id={`front-section-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`}>{section.name}</h3>
+        {sections.map((section, index) => {
+          // Two names that sanitize alike must not share an id, so the index
+          // prefixes the slug.
+          const id = `front-section-${index}-${section.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`
+          return <section className="front-section" key={section.name} aria-labelledby={id}>
+          <h3 className="front-section-name" id={id}>{section.name}</h3>
           <div className="front-stories">
             {section.stories.map(story => <Story key={story.id} story={story} period={period} lead={story.id === leadID} actions={actions} expanded={expanded.has(story.id)} onToggleCoverage={toggleCoverage} onOpen={entry => onOpen(entry)} onSelect={onSelect} />)}
           </div>
-        </section>)}
+        </section>})}
       </div>}
     <div className="front-session">
       <SessionChanges since={sessionStart} />
