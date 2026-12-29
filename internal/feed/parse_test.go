@@ -365,6 +365,27 @@ func TestParseJSONFeed(t *testing.T) {
 	}
 }
 
+// Some publishers send a bare "1" version even though the JSON Feed
+// specification defines the version as a URL; accept it, but still reject a
+// version 2 document rather than guessing at its shape.
+func TestParseJSONFeedBareVersion1(t *testing.T) {
+	t.Parallel()
+
+	ok := `{"version": "1", "title": "V1", "items": [{"id": "a", "content_text": "hi"}]}`
+	f, err := Parse([]byte(ok), ParseOptions{BaseURL: "https://example.com/feed.json"})
+	if err != nil {
+		t.Fatalf("bare version 1 rejected: %v", err)
+	}
+	if f.Title != "V1" || len(f.Items) != 1 || f.Items[0].GUID != "a" {
+		t.Fatalf("feed = %+v", f)
+	}
+
+	bad := `{"version": "2", "title": "V2", "items": [{"id": "b"}]}`
+	if _, err := Parse([]byte(bad), ParseOptions{}); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("version 2 error = %v, want ErrUnsupportedFormat", err)
+	}
+}
+
 func TestParseRelativeURLsResolveAgainstFeedLink(t *testing.T) {
 	t.Parallel()
 
