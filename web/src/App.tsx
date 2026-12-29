@@ -1,4 +1,4 @@
-import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
+import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
 import {request, RequestError, SESSION_ENDED, setCSRF} from './request'
@@ -244,7 +244,7 @@ function Session({ended, onEnded, onResumed, onLogout}: {ended: 'expired' | null
   const savedSearches = useSavedSearches(signedIn)
   const unreadCounts = useQuery({queryKey:['unread-counts'],enabled:signedIn && settings.reading_mode === 'unread_counts',queryFn:({signal})=>readUnreadCounts(signal),staleTime:30_000})
   const shortcuts = settings.single_key_shortcuts && preferences.isSuccess
-  const subs = (subscriptions.data ?? []).filter(sub => !sub.deleted)
+  const subs = useMemo(() => (subscriptions.data ?? []).filter(sub => !sub.deleted), [subscriptions.data])
 
   // Resolve the route's view against the loaded resources. A feed, folder or
   // label that no longer exists is reported, not shown as an empty list.

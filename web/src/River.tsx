@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
+import {useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
@@ -24,6 +24,7 @@ type OpenMode = 'push' | 'replace'
 export type SessionSummary = {done: number; later: number; kept: number; seen: number}
 const seenWriteInterval = 600
 const SKELETON_ROWS = 7
+const EMPTY_ENTRIES: Entry[] = []
 
 // Passive position writes retry after a failure with this backoff, so a long
 // outage cannot cost a write per tick. The floor sits above one interval so a
@@ -88,34 +89,49 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     // Switching back to a cached filter must fetch changes since its last use.
     refetchOnMount: 'always', refetchOnWindowFocus: false, staleTime: 0,
   })
-  const loaded = list.data?.pages.flatMap(page => page.entries) ?? []
+  const pages = list.data?.pages
+  const loaded = useMemo(() => pages ? pages.flatMap(page => page.entries) : EMPTY_ENTRIES, [pages])
   // Membership belongs to this mounted parent list, not to the open article,
   // a sync revision, or a fetched page. Grouped and flat lists keep their own
   // representatives so retaining rows cannot undo "One per story". Switching
   // visibility deliberately starts a new snapshot without remounting the list
   // (which would lose focus, grouping and queued user-open read intents).
   const [admission, setAdmitted] = useState<{unread: boolean; flat: Entry[]; clustered: Entry[]; groups: ClusterGroup[]}>({unread: filterUnread, flat: [], clustered: [], groups: []})
-  const admitted = admission.unread === filterUnread ? admission : {unread: filterUnread, flat: [], clustered: [], groups: []}
+  const admitted = useMemo(() => admission.unread === filterUnread ? admission : {unread: filterUnread, flat: [], clustered: [], groups: []}, [admission, filterUnread])
   const representation = cluster ? 'clustered' : 'flat'
+  // Re-check tombstones on every render: a sync deletion can arrive without
+  // changing the loaded pages or this component's props.
   const retained = filterUnread ? retainUnreadEntries(admitted[representation], loaded, actions.state, actions.deleted) : admitted[representation]
-  const groups = new Map((filterUnread ? admitted.groups : []).map(group => [group.entry.id, group]))
-  for (const page of list.data?.pages ?? []) {
-    for (const group of page.groups ?? []) groups.set(group.entry.id, group)
-  }
-  const rememberedGroups = [...groups.values()]
+  const groupById = useMemo(() => {
+    const map = new Map<number, ClusterGroup>((filterUnread ? admitted.groups : []).map(group => [group.entry.id, group]))
+    for (const page of pages ?? []) {
+      for (const group of page.groups ?? []) map.set(group.entry.id, group)
+    }
+    return map
+  }, [filterUnread, admitted.groups, pages])
+  const rememberedGroups = useMemo(() => [...groupById.values()], [groupById])
   const groupsChanged = filterUnread && (rememberedGroups.length !== admitted.groups.length || rememberedGroups.some((group, index) => group !== admitted.groups[index]))
   if (admitted !== admission || retained !== admitted[representation] || groupsChanged) setAdmitted({...admitted, [representation]: retained, groups: rememberedGroups})
-  const represented = new Set<number>()
+  const viewKind = view.kind
   const candidates = filterUnread ? retained : loaded
-  const entries = orderEntries(cluster && filterUnread ? candidates.filter(entry => {
-    const id = groups.get(entry.id)?.cluster_id
-    if (!id) return true
-    // A read representative stays the representative for this visit, even if
-    // a later server response chooses another unread member of the same story.
-    if (represented.has(id)) return false
-    represented.add(id)
-    return true
-  }) : candidates, view, subscriptions)
+  const entries = useMemo(() => {
+    let selected = candidates
+    if (cluster && filterUnread) {
+      const represented = new Set<number>()
+      selected = candidates.filter(entry => {
+        const id = groupById.get(entry.id)?.cluster_id
+        if (!id) return true
+        // A read representative stays the representative for this visit, even
+        // if a later server response chooses another unread member of the same
+        // story.
+        if (represented.has(id)) return false
+        represented.add(id)
+        return true
+      })
+    }
+    return orderEntries(selected, {kind: viewKind} as View, subscriptions)
+  }, [cluster, filterUnread, candidates, groupById, viewKind, subscriptions])
+
   // The tide line: one quiet rule between what came since the last visit
   // and what was there before. Frozen per list, so it never moves mid-read.
   const tideId = useTideBoundary(entries, since, sessionStart, `${key}|${filterUnread}|${cluster}`, tideLineEnabled(view.kind))
@@ -125,7 +141,8 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     const fresh = retainUnreadEntries([], result.data.pages.flatMap(page => page.entries), actionsRef.current.state, actionsRef.current.deleted)
     setAdmitted({unread: filterUnread, flat: [], clustered: [], groups: result.data.pages.flatMap(page => page.groups ?? []), [representation]: fresh})
   }
-  const clusterInfo = new Map(rememberedGroups.map(group => [group.entry.id, group.also_in]))
+  const clusterInfo = useMemo(() => new Map(rememberedGroups.map(group => [group.entry.id, group.also_in])), [rememberedGroups])
+  const subscriptionByID = useMemo(() => new Map(subscriptions.map(sub => [sub.id, sub])), [subscriptions])
   // Rows are measured (measureElement on each row) so long titles, blurbs and
   // zoomed text are never clipped; estimateSize is only the pre-measure guess.
   // eslint-disable-next-line react-hooks/incompatible-library -- Virtual owns mutable scroll measurements; this app does not use React Compiler.
@@ -159,7 +176,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   // Report the newest loaded entry so the palette's "Mark the rest read" never
   // marks past what this view has shown. A ref keeps the parent's inline
   // callback from re-running the effect on every render.
-  const newestLoaded = entries.reduce((max, entry) => Math.max(max, entry.seq), 0)
+  const newestLoaded = useMemo(() => entries.reduce((max, entry) => Math.max(max, entry.seq), 0), [entries])
   const onNewestLoadedRef = useRef(onNewestLoaded)
   useEffect(() => { onNewestLoadedRef.current = onNewestLoaded }, [onNewestLoaded])
   useEffect(() => { onNewestLoadedRef.current?.(newestLoaded) }, [newestLoaded])
@@ -328,8 +345,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
   }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
 
-  useEffect(() => {
-    function keyboard(event: KeyboardEvent) {
+  function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
       // A held key repeats keydown. Only movement may repeat, so one press
       // cannot toggle an action several times before the state settles.
@@ -404,10 +420,17 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
       const action = event.key === 'e' ? ['shelf', 'done'] as const : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const : event.key === 'f' ? ['kept', state.kept.value !== true] as const : markUnread ? ['seen', 'unseen'] as const : null
       if (action) { event.preventDefault(); if (action[0] === 'seen') pending.current.delete(entry.id); void actions.act(entry, action[0], action[1]).catch(error => setError(error instanceof Error ? error.message : 'Could not save action.')) }
-    }
-    window.addEventListener('keydown', keyboard)
-    return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions, reading, advancePastEnd])
+  }
+  // Keep one window listener for the life of the list instead of detaching
+  // and reattaching it on every render (including every scroll frame of the
+  // virtualizer); the ref always calls the handler with the latest state.
+  const keyboardRef = useRef(keyboard)
+  keyboardRef.current = keyboard
+  useEffect(() => {
+    function listen(event: KeyboardEvent) { keyboardRef.current(event) }
+    window.addEventListener('keydown', listen)
+    return () => window.removeEventListener('keydown', listen)
+  }, [])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -427,10 +450,10 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     move(next, index, true)
   }
 
-  const unread = entries.filter(entry => { const state = actions.state(entry); return state.seen.value === 'unseen' && state.shelf.value !== 'done' }).length
+  const unread = useMemo(() => counts ? entries.reduce((total, entry) => { const state = actions.state(entry); return total + Number(state.seen.value === 'unseen' && state.shelf.value !== 'done') }, 0) : 0, [counts, entries, actions])
   const loading = list.isPending
   const failure = error || position.error?.message || list.error?.message
-  const feed = view.kind === 'feed' ? subscriptions.find(sub => sub.id === view.id) : undefined
+  const feed = view.kind === 'feed' && view.id !== undefined ? subscriptionByID.get(view.id) : undefined
   const feedProblem = feed ? explainHealth(feed.health) : null
   const rowsShown = new Set(visible.map(row => entries[row.index]?.id))
   const tabStop = selected && rowsShown.has(selected.id) ? selected.id : entries[visible[0]?.index ?? 0]?.id
@@ -461,7 +484,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         {visible.map(row => {
           const entry = entries[row.index]
           const state = actions.state(entry)
-          const subscription = subscriptions.find(sub => sub.id === entry.subscription_id)
+          const subscription = subscriptionByID.get(entry.subscription_id)
           const source = subscription?.title || 'Feed'
           const group = view.kind === 'edition' && (row.index === 0 || entries[row.index - 1].subscription_id !== entry.subscription_id)
           const alsoIn = clusterInfo.get(entry.id) ?? 0
