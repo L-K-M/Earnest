@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import {afterEach, expect, it, vi} from 'vitest'
-import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {Reader, type KeyHint} from './ArticleReader'
-import {defaultSettings} from './Settings'
+import {defaultSettings, type ReadingSettings} from './Settings'
 import {request} from './request'
 import type {Entry} from './reader'
 
@@ -120,4 +120,33 @@ it('refreshes progress when content size changes without a scroll event',async (
   await act(async () => { for (const observer of MockResizeObserver.instances) observer.fire() })
   const bar = container.querySelector('.reader-progress span') as HTMLElement
   expect(bar.style.transform).toBe('scaleX(0.5)')
+})
+
+it('lets a clean typography draft follow settings that change elsewhere', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const view = (settings: ReadingSettings) => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={settings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const {rerender} = render(view({...defaultSettings, theme: 'light'}))
+  expect(screen.getByLabelText('Theme')).toHaveProperty('value', 'light')
+  // Another tab saved new account typography; the clean draft must follow
+  // it instead of saving the stale values over the newer choice.
+  rerender(view({...defaultSettings, theme: 'dark', font: 'sans'}))
+  expect(screen.getByLabelText('Theme')).toHaveProperty('value', 'dark')
+  expect(screen.getByLabelText('Font')).toHaveProperty('value', 'sans')
+})
+
+it('keeps a dirty typography draft when settings change elsewhere', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const view = (settings: ReadingSettings) => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={settings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const {rerender} = render(view({...defaultSettings, theme: 'light'}))
+  fireEvent.change(screen.getByLabelText('Theme'), {target: {value: 'eink'}})
+  rerender(view({...defaultSettings, theme: 'dark'}))
+  expect(screen.getByLabelText('Theme')).toHaveProperty('value', 'eink')
 })

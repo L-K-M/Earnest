@@ -15,6 +15,9 @@ import {longDate} from './format'
 // what they do, such as j and k for the next or previous article.
 export type KeyHint = {keys: readonly string[]; label: string}
 
+type TypographyTriple = Pick<ReadingSettings, 'theme' | 'measure' | 'font'>
+const sameTriple = (a: TypographyTriple, b: TypographyTriple) => a.theme === b.theme && a.measure === b.measure && a.font === b.font
+
 // A slim reading-progress edge at the top of the reader pane. It reads the
 // scroller directly and writes a transform, so ordinary scrolling causes no
 // React re-render. The bar is decorative: the article itself and the scroll
@@ -65,7 +68,16 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
   const typography = {...settings, ...settings.feed_overrides[feedOverrideKey]}
   // The draft holds only the typography triple, so saving stores a clean
   // per-feed override instead of the whole settings document.
-  const [overrideDraft, setOverrideDraft] = useState<Pick<ReadingSettings, 'theme' | 'measure' | 'font'>>(() => ({theme: typography.theme, measure: typography.measure, font: typography.font}))
+  const triple: TypographyTriple = {theme: typography.theme, measure: typography.measure, font: typography.font}
+  const [overrideDraft, setOverrideDraft] = useState<TypographyTriple>(triple)
+  const [draftBase, setDraftBase] = useState<TypographyTriple>(triple)
+  // Settings can change under the open reader (another tab, a sync refresh).
+  // A clean draft follows them; a draft carrying this reader's own edits
+  // keeps them, so saving never silently reverts a newer choice.
+  if (!sameTriple(triple, draftBase)) {
+    setDraftBase(triple)
+    if (sameTriple(overrideDraft, draftBase)) setOverrideDraft(triple)
+  }
   const [savingOverride, setSavingOverride] = useState(false)
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   // Some feeds carry no publisher link. Copying or sharing then uses the
