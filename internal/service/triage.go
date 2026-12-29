@@ -160,6 +160,16 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 		if replay != nil {
 			return nil
 		}
+		// A retry that arrives with a fresh operation id (the CLI mints one per
+		// invocation) after this principal already reverted every activity of
+		// the handle replays the first revert instead of failing.
+		var already int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM activity_reverts WHERE activity_id = ANY($1) AND reverted_by=$2", ids, a.PrincipalID).Scan(&already); err != nil {
+			return err
+		}
+		if already == len(ids) {
+			return store.FinishOp(ctx, tx, a.PrincipalID, opID, map[string]any{"reverted": already})
+		}
 		// Reverse order also supports handles containing successive changes to one entry.
 		for i := len(ids) - 1; i >= 0; i-- {
 			if err := s.revertTx(ctx, tx, a, ids[i], fmt.Sprintf("%s/activity/%d", opID, ids[i])); err != nil {
