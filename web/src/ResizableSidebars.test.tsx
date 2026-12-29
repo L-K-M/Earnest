@@ -81,3 +81,12 @@ it('only exposes handles for visible side-by-side panes at each breakpoint', asy
   expect(screen.getAllByRole('separator')).toHaveLength(2)
   expect(screen.getByRole('separator', {name: 'Article list width'}).getAttribute('aria-valuenow')).toBe('720')
 })
+
+it('keeps the navigation divider inside the navigation landmark', async () => {
+  await start()
+  const navigation = screen.getByRole('separator', {name: 'Navigation width'})
+  // A focusable control outside every landmark fails automated audits and
+  // leaves screen-reader users without its context.
+  expect(navigation.closest('nav')).toBeTruthy()
+  expect(navigation.closest('main')).toBeNull()
+})
