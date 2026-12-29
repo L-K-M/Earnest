@@ -70,7 +70,7 @@ func parseAtomEntry(n *node, feedLang string, is03 bool, feedLink, feedURL strin
 	// would open with no text at all.
 	if it.SummaryHTML == "" && it.ContentHTML == "" {
 		for _, d := range mediaDescriptions(n) {
-			if html := resolveHTML(nodeText(d), effectiveBase(d, feedLink, feedURL)); html != "" {
+			if html := mediaDescriptionHTML(d, effectiveBase(d, feedLink, feedURL)); html != "" {
 				it.SummaryHTML = html
 				break
 			}

@@ -75,6 +75,39 @@ func escapeText(s string) string {
 	return html.EscapeString(s)
 }
 
+// plainTextHTML turns plain text into escaped HTML, keeping single line
+// breaks as <br> and separating paragraphs on blank lines.
+func plainTextHTML(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	var b strings.Builder
+	var lines []string
+	flush := func() {
+		if len(lines) == 0 {
+			return
+		}
+		b.WriteString("<p>")
+		for i, line := range lines {
+			if i > 0 {
+				b.WriteString("<br>")
+			}
+			b.WriteString(escapeText(line))
+		}
+		b.WriteString("</p>")
+		lines = lines[:0]
+	}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			flush()
+			continue
+		}
+		lines = append(lines, line)
+	}
+	flush()
+	return b.String()
+}
+
 // plainTitle turns a title that may carry escaped or literal markup into
 // display text.
 func plainTitle(s string) string {

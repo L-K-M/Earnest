@@ -189,6 +189,22 @@ func mediaDescriptions(n *node) []*node {
 	return out
 }
 
+// mediaDescriptionHTML renders a media:description according to its type.
+// Media RSS defaults the type to "plain"; YouTube and other media feeds send
+// plain text with line breaks and bare addresses, so only real markup is
+// parsed as HTML and plain text keeps its paragraphs and line breaks.
+func mediaDescriptionHTML(n *node, base string) string {
+	text := nodeText(n)
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	typ := strings.ToLower(strings.TrimSpace(n.attrAny("type")))
+	if typ == "html" || looksLikeHTML(text) {
+		return resolveHTML(text, base)
+	}
+	return plainTextHTML(text)
+}
+
 func isMediaNamespace(space string) bool {
 	return space == nsMediaRSS || space == nsMediaRSSAlt
 }
