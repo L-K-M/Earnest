@@ -322,9 +322,8 @@ func TestFrameScriptBindsMessagesToTheHostNonce(t *testing.T) {
 		// form controls never leave the frame.
 		`input,textarea,select,[contenteditable]`,
 		// Commands from the reader are accepted only from the app's own
-		// parent window, carrying this load's nonce.
+		// parent window and never carry or check the reply nonce.
 		`e.source!==parent||e.origin!==app`,
-		`m.nonce!==n`,
 		`earnest:"anchor"`,
 		`earnest:"restored"`,
 		`m.shift`,
@@ -332,6 +331,9 @@ func TestFrameScriptBindsMessagesToTheHostNonce(t *testing.T) {
 		if !strings.Contains(js, want) {
 			t.Fatalf("frameScript() = %q, want it to contain %q", js, want)
 		}
+	}
+	if strings.Contains(js, "m.nonce") {
+		t.Fatalf("frameScript() must not check a nonce on commands: %q", js)
 	}
 	if got := strings.Count(js, "nonce:n"); got != 4 {
 		t.Fatalf("frameScript() echoes the nonce %d times, want 4: %q", got, js)

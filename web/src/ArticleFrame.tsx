@@ -143,7 +143,7 @@ export function ArticleFrame({src, entryID, userID = 0}: {src: string; entryID?:
           if (place?.anchor && node.contentWindow) {
             const id = ++requestID.current
             restoreWait.current = {nonce, id, top: place.top}
-            node.contentWindow.postMessage({earnest: 'restore', nonce, id, anchor: place.anchor}, '*')
+            node.contentWindow.postMessage({earnest: 'restore', id, anchor: place.anchor}, '*')
           } else {
             if (place) pendingTop.current = place.top
             setTracked(nonce)
@@ -233,7 +233,7 @@ export function ArticleFrame({src, entryID, userID = 0}: {src: string; entryID?:
     let timer = 0
     let disposed = false
     const post = (data: Record<string, unknown>) => {
-      if (!disposed) node.contentWindow?.postMessage({...data, nonce}, '*')
+      if (!disposed) node.contentWindow?.postMessage(data, '*')
     }
     const sendView = () => {
       raf = 0

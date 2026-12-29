@@ -166,11 +166,12 @@ func NewContent(svc *service.Service, auth *service.Auth, proxy *imageproxy.Prox
 // vertical bias) can be resolved again in a freshly loaded frame after a
 // reload, a typography change or a rotation.
 //
-// Every message echoes the host's per-load nonce, and the page accepts
-// commands only from its parent at the app origin, so neither an article
-// script nor another window can move the reader or the page. Messages go
-// only to the app origin, and only when the page is framed; native clients
-// run no script.
+// Messages from the page to the reader echo the host's per-load nonce, and
+// the reader accepts them only from the frame's own window; the reader sends
+// no secret to the page. The page accepts commands only from its parent
+// window at the app origin. Neither an article script nor another window can
+// move the reader or the page. Messages go only to the app origin, and only
+// when the page is framed; native clients run no script.
 func frameScript(appOrigin, nonce string) string {
 	target, _ := json.Marshal(appOrigin)
 	echo, _ := json.Marshal(nonce)
@@ -189,7 +190,7 @@ func frameScript(appOrigin, nonce string) string {
 		`for(const i of a.path){if(typeof i!=="number"||!Number.isInteger(i)||i<0||!x||!x.childNodes||i>=x.childNodes.length)return null;x=x.childNodes[i]}` +
 		`if(a.kind==="text"){if(!x||x.nodeType!==3||typeof a.offset!=="number"||!Number.isInteger(a.offset)||a.offset<0||a.offset>x.data.length)return null;const top=topOf(x,Math.min(a.offset,Math.max(0,x.data.length-1)));return top===null?null:top+a.bias}` +
 		`if(!x||x.nodeType!==1)return null;const top=topOf(x,0);return top===null?null:top+a.bias};` +
-		`addEventListener("message",e=>{if(e.source!==parent||e.origin!==app)return;const m=e.data;if(!m||typeof m!=="object"||m.nonce!==n)return;` +
+		`addEventListener("message",e=>{if(e.source!==parent||e.origin!==app)return;const m=e.data;if(!m||typeof m!=="object")return;` +
 		`if(m.earnest==="view"&&typeof m.y==="number"&&Number.isFinite(m.y)){capture(m.y);return}` +
 		`if(m.earnest==="anchor"&&Number.isInteger(m.id)&&m.id>=0){parent.postMessage({earnest:"anchor",nonce:n,id:m.id,anchor:serialize(cur)},app);return}` +
 		`if(m.earnest==="restore"&&Number.isInteger(m.id)&&m.id>=0){parent.postMessage({earnest:"restored",nonce:n,id:m.id,y:resolve(m.anchor)},app);return}});` +

@@ -208,10 +208,25 @@ describe('reading place', () => {
     const {pane, frame, nonce, posts} = mountPlaced()
     post(frame.contentWindow, {nonce, earnest: 'height', height: 2400})
     const restore = posts.find(item => item.earnest === 'restore')
-    expect(restore).toMatchObject({earnest: 'restore', nonce, anchor})
+    expect(restore).toMatchObject({earnest: 'restore', anchor})
+    expect('nonce' in restore!).toBe(false)
     post(frame.contentWindow, {nonce, earnest: 'restored', id: restore!.id, y: 860})
     expect(pane.scrollTop).toBe(860)
     expect(posts.some(item => item.earnest === 'view')).toBe(true)
+  })
+
+  it('sends commands to the frame without the load nonce', () => {
+    vi.useFakeTimers()
+    savePlace(7, 42, 500, {kind: 'text', path: [1], offset: 0, bias: 0})
+    const {frame, nonce, posts} = mountPlaced()
+    post(frame.contentWindow, {nonce, earnest: 'height', height: 2400})
+    const restore = posts.find(item => item.earnest === 'restore')
+    post(frame.contentWindow, {nonce, earnest: 'restored', id: restore!.id, y: 500})
+    act(() => { vi.advanceTimersByTime(130) })
+    const kinds = posts.map(item => item.earnest)
+    expect(kinds).toContain('view')
+    expect(kinds).toContain('anchor')
+    expect(posts.every(item => !('nonce' in item))).toBe(true)
   })
 
   it('falls back to the saved pixel top when the frame cannot resolve the anchor', () => {
