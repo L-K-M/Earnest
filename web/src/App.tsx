@@ -27,7 +27,7 @@ import {Icon} from './Icon'
 import {Login, type SignIn} from './Login'
 import {READING_VIEWS, Sidebar} from './Sidebar'
 import {ResizeHandle} from './ResizeHandle'
-import {usePaneWidths} from './paneWidths'
+import {READER_COMFORTABLE_WIDTH, usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
@@ -717,6 +717,8 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && (onboardingStarted || (subscriptions.isSuccess && subscriptions.data.length === 0 && preferences.isSuccess && preferences.data.rev === 0))
   const reading = openID !== undefined
+  const overlayReader = paneWidths.readerWidth < READER_COMFORTABLE_WIDTH
+  const panesClass = `panes${reading ? ' reading' : ''}${overlayReader ? ' overlay-reader' : ''}`
   // Offline, failed requests are expected; the offline notice says so once
   // instead of a banner per failed request.
   const syncTone = sync.error && online ? 'problem' as const : !online || /waiting|Restoring|Opening/.test(sync.status) ? 'waiting' as const : 'quiet' as const
@@ -738,8 +740,8 @@ function Session({onLogout}: {onLogout: () => void}) {
   function screen(): ReactNode {
     if (firstRun) return <div className="page" ref={page}><div className="page-inner onboarding" onChangeCapture={() => setOnboardingStarted(true)} onClickCapture={() => setOnboardingStarted(true)}><Suspense fallback={<PageSkeleton />}><OnboardingScreen onComplete={() => {setOnboarded(true);refreshResources();void queryClient.invalidateQueries({queryKey:['position']});go('/front', {replace: true})}} /></Suspense></div></div>
     switch (route.name) {
-    case 'river': return <div className={`panes${reading ? ' reading' : ''}`}>
-      <div id="article-list" className="list-pane" inert={compact && reading}>
+    case 'river': return <div className={panesClass}>
+      <div id="article-list" className="list-pane" inert={overlayReader && reading}>
         {resolved.missing
           ? <section className="river"><div className="empty-state"><h2 tabIndex={-1}>This {viewRef.kind} is gone</h2><p>It may have been deleted or unsubscribed on another device.</p><p><Link to="/front">Go to Front page</Link></p></div></section>
           : <River since={since} sessionStart={sessionStart} key={`${viewKey(view)}:${listVisit.number}`} onNewestLoaded={seq => setNewestLoaded({key: viewKey(view), seq})} view={view} subscriptions={subs} actions={actions} selected={current} onSelect={setSelected} onOpen={openFromList} onMenu={showArticleMenu} reading={reading} shortcuts={shortcuts} counts={settings.reading_mode === 'unread_counts'} unreadOnly={unreadOnly} onUnreadOnlyChange={setUnreadOnlyOverride} summary={summary} />}
@@ -747,8 +749,8 @@ function Session({onLogout}: {onLogout: () => void}) {
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}
       <div className="reader-pane">{readerPane()}</div>
     </div>
-    case 'front': return <div className={`panes${reading ? ' reading' : ''}`}>
-      <div id="article-list" className="list-pane" inert={compact && reading}>
+    case 'front': return <div className={panesClass}>
+      <div id="article-list" className="list-pane" inert={overlayReader && reading}>
         <FrontPage key={`${userID}:${route.period}`} period={route.period} userID={userID} actions={actions} selected={current} onSelect={setSelected} onOpen={openFront} since={since} sessionStart={sessionStart} />
       </div>
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}

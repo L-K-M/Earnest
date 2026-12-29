@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {act, cleanup, fireEvent, render, screen} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {App} from './App'
 import {defaultSettings} from './Settings'
@@ -13,6 +13,7 @@ vi.mock('./syncBridge', () => ({useReaderSync: () => ({state: (entry: Entry) => 
 vi.mock('./offline/Offline', () => ({OfflineStatus: () => null, useOnline: () => true, clearOffline: vi.fn()}))
 vi.mock('./River', () => ({River: ({view}: {view: View}) => <h2>{view.title} articles</h2>}))
 vi.mock('./FrontPage', () => ({FrontPage: () => <h2>Front page articles</h2>}))
+vi.mock('./ArticleReader', () => ({Reader: () => <h2>Open article</h2>}))
 
 const media = new Map<string, EventTarget>()
 function resize(width: number) {
@@ -37,6 +38,7 @@ beforeEach(() => {
     if (path === '/v1/settings') return {...defaultSettings, rev: 1}
     if (path === '/v1/subscriptions') return [{id: 8, feed_id: 42, title: 'Rust', url: 'https://feed.test', deleted: false, folder_id: 0, cadence: 'today', health: {consecutive_failures: 0}}]
     if (path === '/v1/pipeline') return {ask: 'disabled'}
+    if (path === '/v1/entries/1') return {id: 1, title: 'Open article', url: 'https://example.test/1', subscription_id: 8, feed_id: 42, seq: 1, first_seen_at: '2026-01-01T00:00:00Z', deleted: false, state: {principal: 1, entry_id: 1, state_rev: 1, seen: {value: 'unseen', rev: 1, occurred_at: '2026-01-01T00:00:00Z', actor: 1}, shelf: {value: 'none', rev: 1, occurred_at: '2026-01-01T00:00:00Z', actor: 1}, kept: {value: false, rev: 1, occurred_at: '2026-01-01T00:00:00Z', actor: 1}}}
     return []
   })
 })
@@ -80,4 +82,20 @@ it('only exposes handles for visible side-by-side panes at each breakpoint', asy
   act(() => resize(1600))
   expect(screen.getAllByRole('separator')).toHaveLength(2)
   expect(screen.getByRole('separator', {name: 'Article list width'}).getAttribute('aria-valuenow')).toBe('720')
+})
+
+it('overlays the list while reading when the article column is too narrow', async () => {
+  resetLocation('/front/articles/1')
+  act(() => resize(1024))
+  await start()
+  await waitFor(() => expect(document.querySelector<HTMLElement>('.panes')?.classList.contains('overlay-reader')).toBe(true))
+  const panes = document.querySelector<HTMLElement>('.panes')!
+  const list = document.querySelector<HTMLElement>('.list-pane')!
+  expect(panes.classList.contains('reading')).toBe(true)
+  expect(panes.classList.contains('overlay-reader')).toBe(true)
+  expect(list.hasAttribute('inert')).toBe(true)
+
+  act(() => resize(1440))
+  expect(panes.classList.contains('overlay-reader')).toBe(false)
+  expect(list.hasAttribute('inert')).toBe(false)
 })

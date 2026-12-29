@@ -4,6 +4,9 @@ const STORAGE_KEY = 'earnest.pane-widths'
 const NAVIGATION = {min: 200, max: 480, initial: 248}
 const LIST = {min: 304, max: 720, initial: 432}
 const READER_MIN = 320
+// Below this width the article column cannot carry the default 66-character
+// measure plus its gutters, so reading uses the whole workspace instead.
+export const READER_COMFORTABLE_WIDTH = 640
 
 type Widths = {navigation: number; list: number}
 
@@ -55,5 +58,10 @@ export function usePaneWidths(narrow: boolean) {
     }
   }
 
-  return {navigation: pane('navigation', NAVIGATION, navigationMax), list: pane('list', LIST, listMax)}
+  const listWidth = clamp(preferred.list, LIST.min, listMax)
+  return {
+    navigation: pane('navigation', NAVIGATION, navigationMax),
+    list: pane('list', LIST, listMax),
+    readerWidth: viewport - (narrow ? 0 : navigationWidth) - listWidth,
+  }
 }
