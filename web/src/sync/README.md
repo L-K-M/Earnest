@@ -58,8 +58,10 @@ Reads (synchronous, served from cache + pending overlay):
 - `sync.state(principal, entryId) -> State`: effective registers.
 - `sync.hasEntry(entryId)`, `sync.resource(kind, id)`: `resource` exposes
   the richer bootstrap projections (subscription title/url, folder name,
-  label definitions) keyed `"subscription" | "folder" | "entry" | "label"
-  | "labeldef"`.
+  label definitions) keyed `"subscription" | "folder" | "label" | "labeldef"`.
+  Entry projections are not cached raw: the decoded entries in the engine
+  are the cache, and a raw copy per entry would double the heap and the
+  IndexedDB write volume on large accounts for no reader.
 - `sync.cursor()`, `sync.status()`.
 
 Writes (durable before return; queued intent survives reloads):

@@ -789,7 +789,11 @@ export class ReaderSync {
       case "entries": {
         const entry = decodeEntry(item);
         this.client.mergeEntry(entry);
-        this.setRaw(`entry:${entry.id}`, item);
+        // No raw copy is kept: the decoded entry is the cache, and a raw
+        // projection per entry would double the heap and the IndexedDB write
+        // volume on large accounts for a resource() kind no caller reads.
+        // Change pages never refreshed these copies either, so they also went
+        // stale within one generation.
         return;
       }
     }

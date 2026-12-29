@@ -164,6 +164,27 @@ describe("ReaderSync", () => {
     await rs.stop();
   });
 
+  it("bootstraps without keeping a raw copy of every entry", async () => {
+    const e = env();
+    for (let id = 1n; id <= 5n; id++) e.model.ingest(entry(id), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "s", rev: 0n, deleted: false });
+    const rs = sync(e);
+    await rs.start();
+    await drive(rs);
+    expect(rs.status().bootstrapped).toBe(true);
+    // The decoded entries remain the cache and the subscription projection
+    // stays available...
+    expect(rs.hasEntry(1n)).toBe(true);
+    expect(rs.resource("subscription", 1n)).toBeDefined();
+    // ...but no raw per-entry copy is held in memory or persisted: nothing
+    // reads resource("entry", ...), and on a large account the copies double
+    // the heap and the IndexedDB write volume for no reader.
+    expect(rs.resource("entry", 1n)).toBeUndefined();
+    const saved = await e.store.load();
+    expect(saved?.rawItems?.map(([key]) => key).filter((key) => key.startsWith("entry:"))).toEqual([]);
+    await rs.stop();
+  });
+
   it("distinguishes synced tombstones from entries outside the cache", async () => {
     const e = env();
     e.model.ingest(entry(1n), T);
