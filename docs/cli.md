@@ -44,12 +44,17 @@ newlines, tabs and Unicode text. A feed cannot issue terminal commands through
 its title or stored text. JSON and raw OPML exports keep their original data;
 render them with a suitable viewer rather than treating them as safe terminal text.
 
-Mutations print their result; state batches list every `op_id`. Every mutation
-generates a UUIDv7 `op_id` client-side and retries are safe: the
+Mutations print their result; state batches list every `op_id`. Most mutations
+generate a UUIDv7 `op_id` client-side and retries are safe: the
 server deduplicates per principal, so a repeated command after a lost response
-replays the original outcome instead of applying it twice. The one exception is
-OPML import, whose endpoint has no `op_id`; re-importing the same tree reuses
-folders and subscriptions instead.
+replays the original outcome instead of applying it twice. The exceptions are
+OPML import, kept import, and saved-search mutations. OPML import has no
+`op_id`; re-importing the same tree reuses folders and subscriptions. Kept
+import is idempotent by article identity, so importing the same file again
+reports the stored articles as matched or unchanged instead of storing
+duplicates. Saved-search create, rename and remove currently have no `op_id`;
+a repeated add can return `409 Conflict` and a repeated remove can return
+`404 Not Found`, so those responses are not replays.
 
 Server failures print as `earnest: <status> <title>: <detail>` and exit non-zero
 (`1`). A `429` adds the budget from the problem body, for example
