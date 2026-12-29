@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 
 	xhtml "golang.org/x/net/html"
@@ -101,7 +102,26 @@ func Discover(page []byte, pageURL string) ([]DiscoveredFeed, error) {
 	for _, path := range fallbackFeedPaths {
 		add(DiscoveredFeed{URL: origin + path})
 	}
+	// Below the page's own directory, last of all: a blog section at
+	// /blog/ often keeps its feed at /blog/feed or /blog/index.xml. At most
+	// two more candidates, so a page that declares nothing still costs at
+	// most two extra requests after the root paths.
+	for _, c := range belowPagePath(u) {
+		add(DiscoveredFeed{URL: c})
+	}
 	return out, nil
+}
+
+// belowPagePath returns up to two feed URLs under the directory of the page
+// itself, for pages whose path is not the site root. It returns nil for a
+// root URL, where the root fallback paths already cover those candidates.
+func belowPagePath(u *url.URL) []string {
+	dir := path.Dir(u.EscapedPath())
+	if dir == "/" || dir == "." || dir == "" {
+		return nil
+	}
+	base := u.Scheme + "://" + u.Host + dir + "/"
+	return []string{base + "feed", base + "index.xml"}
 }
 
 // findLinkAlternates collects <link> elements whose rel attribute contains the

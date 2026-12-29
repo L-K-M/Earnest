@@ -175,6 +175,35 @@ func TestProbeDiscovery(t *testing.T) {
 	}
 }
 
+// An XHTML page served as text/xml is still a page: its declared feed must be
+// discovered even though the Content-Type says xml and the body starts with
+// an XML declaration, not <!doctype html.
+func TestProbeDiscoveryXHTMLServedAsXML(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/xml")
+			fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml"><head>
+<link rel="alternate" type="application/atom+xml" href="/atom.xml" title="Atom"/>
+</head><body></body></html>`)
+			return
+		}
+		if r.URL.Path == "/atom.xml" {
+			w.Header().Set("Content-Type", "application/atom+xml")
+			fmt.Fprint(w, `<feed xmlns="http://www.w3.org/2005/Atom"><title>Journal</title><id>urn:test</id></feed>`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	f, _ := testFetcher(t, server)
+	found, meta, _, err := f.Probe(context.Background(), server.URL, nil)
+	if err != nil || !strings.HasSuffix(found, "/atom.xml") || meta.Title != "Journal" {
+		t.Fatalf("XHTML-as-xml: found=%s meta=%+v err=%v", found, meta, err)
+	}
+}
+
 func TestRedirectAndRetryDate(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
