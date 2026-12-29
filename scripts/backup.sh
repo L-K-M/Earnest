@@ -12,5 +12,14 @@ name="$BACKUP_DIR/earnest-$(date -u +%Y%m%dT%H%M%SZ)-$$.dump"
 mv "$tmp" "$name"
 trap - EXIT HUP INT TERM
 # Filenames begin with sortable UTC timestamps; never prune failed dumps.
-find "$BACKUP_DIR" -maxdepth 1 -type f -name 'earnest-*.dump' -exec basename {} \; | sort -r | tail -n "+$((BACKUP_KEEP + 1))" | while IFS= read -r old; do rm -f -- "$BACKUP_DIR/$old"; done
+# Compare decimal counts as strings so a large BACKUP_KEEP cannot overflow
+# shell arithmetic and turn into a small deletion threshold.
+find "$BACKUP_DIR" -maxdepth 1 -type f -name 'earnest-*.dump' -exec basename {} \; | sort -r | awk -v keep="$BACKUP_KEEP" '
+    {
+        current = sprintf("%d", NR)
+        if (length(current) > length(keep) ||
+            (length(current) == length(keep) && ("x" current) > ("x" keep))) {
+            print
+        }
+    }' | while IFS= read -r old; do rm -f -- "$BACKUP_DIR/$old"; done
 printf '%s\n' "$name"
