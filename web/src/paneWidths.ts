@@ -4,9 +4,9 @@ const STORAGE_KEY = 'earnest.pane-widths'
 const NAVIGATION = {min: 200, max: 480, initial: 248}
 const LIST = {min: 304, max: 720, initial: 432}
 const READER_MIN = 320
-// Below this width the article column cannot carry the default 66-character
-// measure plus its gutters, so reading uses the whole workspace instead.
-export const READER_COMFORTABLE_WIDTH = 640
+// At this width the article column can still carry a comfortable reading
+// measure beside the list. Below it, reading uses the whole workspace.
+export const READER_COMFORTABLE_WIDTH = 600
 
 type Widths = {navigation: number; list: number}
 
