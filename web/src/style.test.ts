@@ -181,3 +181,12 @@ it('keeps the read label legible on the front page card', () => {
     expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
 })
+
+// The front story renders as a borderless newspaper column (front-layout.css
+// wins the cascade), so the card-era hover shadow paints a ghost rectangle
+// around transparent content. Hover feedback belongs to the headline link.
+it('keeps card shadows off the borderless front story', () => {
+  expect(frontCSS).toMatch(/\.front-story\s*\{[^}]*border:\s*0/)
+  expect(css).not.toMatch(/\.front-story:hover/)
+  expect(css).not.toMatch(/\.front-story\s*\{[^}]*box-shadow/)
+})
