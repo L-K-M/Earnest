@@ -303,3 +303,18 @@ it('persists sidebar drops and refreshes folder and feed placement without navig
   expect(folderID).toBe(2)
   expect(parentID).toBe(1)
 })
+
+it('ignores key repeat for discrete shortcuts while reading', async () => {
+  await start('/feeds/8/articles/4')
+  await screen.findByRole('heading',{name:'Article 4'},{timeout:5000})
+  // Single-key shortcuts wait for the account's setting to load.
+  await waitFor(() => expect(screen.getByTestId('hints').textContent).not.toBe(''))
+  fireEvent.keyDown(document.body,{key:'u'})
+  await waitFor(() => expect(act).toHaveBeenCalledExactlyOnceWith(entries[0],'seen','unseen','explicit'))
+  act.mockClear()
+  // A held key repeats keydown; the repeats must not write again.
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'z',repeat:true})
+  expect(act).not.toHaveBeenCalled()
+})

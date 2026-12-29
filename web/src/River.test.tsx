@@ -533,3 +533,19 @@ it('leaves Enter on a brief summary to the summary instead of opening the select
   expect(event.defaultPrevented).toBe(false)
   expect(vi.mocked(request).mock.calls.length).toBe(onOpenCalls)
 })
+
+describe('key repeat', () => {
+  it('ignores a held key for discrete actions but keeps it for movement', async () => {
+    const {act, onSelect} = mount()
+    await screen.findByText('Article 1')
+    // Holding e, f or u repeats keydown; each press must act only once.
+    fireEvent.keyDown(document.body, {key:'e', repeat:true})
+    fireEvent.keyDown(document.body, {key:'f', repeat:true})
+    fireEvent.keyDown(document.body, {key:'u', repeat:true})
+    fireEvent.keyDown(document.body, {key:'o', repeat:true})
+    expect(act).not.toHaveBeenCalled()
+    // j and k are movement: holding them keeps moving through the list.
+    fireEvent.keyDown(document.body, {key:'j', repeat:true})
+    expect(onSelect).toHaveBeenCalledWith(entries[1])
+  })
+})

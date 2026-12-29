@@ -547,6 +547,9 @@ function Session({onLogout}: {onLogout: () => void}) {
     // single-key handler as "e" (Done).
     function keyboard(event: KeyboardEvent) {
       if (!alive.current || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      // Every key handled here is discrete: a held key must not repeat
+      // undo, mark-unread or go-to navigation.
+      if (event.repeat) return
       const reading = (routeRef.current.name === 'river' || routeRef.current.name === 'front') && routeRef.current.entry !== undefined
       if (event.key === 'Escape') {
         if (reading && !inField(event.target) && !document.querySelector(':popover-open')) { event.preventDefault(); closeReaderRef.current() }
