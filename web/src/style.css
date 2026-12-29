@@ -405,6 +405,15 @@ dd {margin: 0}
 .onboarding {padding-top: max(6vh, var(--s5))}
 .onboarding .step {margin: 0 0 var(--s1); font-size: var(--step--1); letter-spacing: .04em; text-transform: uppercase}
 .onboarding h2 {margin-top: 0; font-size: var(--step-3)}
+.opml-drop {display: flex; flex-direction: column; align-items: center; gap: .3rem; margin: var(--s3) 0 var(--s2); padding: var(--s5) var(--s4); border: 1px dashed var(--line-strong); border-radius: var(--r3); background: var(--surface-2); text-align: center; cursor: pointer; font-weight: 400}
+.opml-drop:hover, .opml-drop.dragging {border-color: var(--brand); background: color-mix(in oklab, var(--brand) 8%, var(--surface))}
+.opml-drop:focus-within {outline: 2px solid var(--brand); outline-offset: 2px}
+.opml-drop-title {font-weight: 600; overflow-wrap: anywhere}
+.opml-drop .hint {margin: 0}
+.onboarding-help {margin: 0 0 var(--s3); font-size: var(--step--1); color: var(--ink-muted)}
+.onboarding-help p {margin: var(--s1) 0 0}
+.onboarding-readers {margin: var(--s2) 0 0; padding-inline-start: 1.2rem; list-style: disc; display: grid; gap: .2rem}
+.onboarding-add {margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--line)}
 
 .search-row {display: flex; align-items: flex-end; gap: var(--s2)}
 .search-row .grow {flex: 1; margin: 0}
