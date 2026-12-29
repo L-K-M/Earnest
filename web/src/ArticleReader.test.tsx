@@ -8,10 +8,11 @@ import {request} from './request'
 import type {Entry} from './reader'
 
 vi.mock('./request', () => ({request: vi.fn().mockResolvedValue({url: 'https://content.test/content/1'})}))
-vi.mock('./offline/Offline', () => ({useOnline: () => true, OfflineArticle: () => null}))
+const online = vi.hoisted(() => ({value: true}))
+vi.mock('./offline/Offline', () => ({useOnline: () => online.value, OfflineArticle: () => <div>Offline reading copy</div>}))
 vi.mock('./pipeline/Pipeline', () => ({Summary: () => null}))
 vi.mock('./search/Search', () => ({MoreLikeThis: () => null}))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); online.value = true })
 
 it('opens the article title in a new tab without giving the publisher an opener', () => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
@@ -120,4 +121,27 @@ it('refreshes progress when content size changes without a scroll event',async (
   await act(async () => { for (const observer of MockResizeObserver.instances) observer.fire() })
   const bar = container.querySelector('.reader-progress span') as HTMLElement
   expect(bar.style.transform).toBe('scaleX(0.5)')
+})
+
+it('suppresses a stale content error banner once the browser goes offline',async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  vi.mocked(request).mockRejectedValue(new Error('Network down'))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  // A fresh element per render (React bails out on an identical reference)
+  // around one shared client, so the query keeps its error across renders.
+  const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+  const reader = () => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => <div>Body</div>} />
+  </QueryClientProvider>
+  const {rerender} = render(reader())
+  // Online, the failed content fetch shows its error and a Try again.
+  await screen.findByText('Network down')
+  expect(screen.getByRole('button',{name:'Try again'})).toBeTruthy()
+  // Offline, the disabled query keeps its error, but the banner and its dead
+  // Try again must not cover the offline copy.
+  online.value = false
+  rerender(reader())
+  await waitFor(() => expect(screen.queryByText('Network down')).toBeNull())
+  expect(screen.queryByRole('button',{name:'Try again'})).toBeNull()
+  expect(screen.getByText('Offline reading copy')).toBeTruthy()
 })
