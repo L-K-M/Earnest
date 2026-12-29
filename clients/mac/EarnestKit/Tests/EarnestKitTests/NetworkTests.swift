@@ -29,6 +29,13 @@ private final class CountingSyncStore: SyncStore, @unchecked Sendable {
     }
 }
 
+private final class SnapshotBoxStore: SyncStore, @unchecked Sendable {
+    var snapshot: SyncSnapshot
+    init(_ snapshot: SyncSnapshot) { self.snapshot = snapshot }
+    func load() throws -> SyncSnapshot { snapshot }
+    func save(_ snapshot: SyncSnapshot) throws { self.snapshot = snapshot }
+}
+
 /// Each test owns one queue; serialization prevents URLProtocol's global registry crossing tests.
 final class ScriptedHTTP: URLProtocol {
     struct Reply: Sendable {
@@ -203,6 +210,68 @@ extension NetworkTests {
         await #expect(throws: SyncError.self) { try await SyncCoordinator(engine: engine, api: api).synchronize() }
         #expect(ScriptedHTTP.pendingCount == 1)
         #expect(try engine.snapshot().cursor == Cursor(generation: "g1", rev: 1))
+    }
+
+    @Test @MainActor func corruptSnapshotBootstrapsAndSendsQueuedActionOnce() async throws {
+        let good1 = #"{"id":1,"subscription_id":1,"feed_id":2,"seq":1,"title":"Good one","url":"https://publisher.test/1","author":"","published_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-11-04T08:00:00Z","rev":1,"deleted":false,"_has_body":true}"#
+        let good2 = #"{"id":2,"subscription_id":1,"feed_id":2,"seq":2,"title":"Good two","url":"https://publisher.test/2","author":"","published_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-11-04T09:00:00Z","rev":1,"deleted":false,"_has_body":true}"#
+        let corruptEntry = #"{"id":"not-a-number","title":"broken"}"#
+        let state1 = #"{"principal":7,"entry_id":1,"state_rev":1,"seen":{"value":"seen","rev":1,"occurred_at":"2026-11-04T08:00:00Z","actor":7,"source":"sync"},"shelf":{"value":"none","rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""},"kept":{"value":false,"rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""}}"#
+        let state2 = #"{"principal":7,"entry_id":2,"state_rev":1,"seen":{"value":"unseen","rev":0,"occurred_at":"2026-11-04T09:00:00Z","actor":0,"source":""},"shelf":{"value":"none","rev":0,"occurred_at":"2026-11-04T09:00:00Z","actor":0,"source":""},"kept":{"value":true,"rev":1,"occurred_at":"2026-11-04T09:00:00Z","actor":7,"source":"deliberate"}}"#
+        let corruptState = #"{"principal":"not-a-number"}"#
+        let corrupted = Data(#"{"cursor":{"generation":"g1","rev":2},"bootstrapComplete":true,"entries":[\#(good1),\#(corruptEntry)],"states":[\#(corruptState),\#(state1)]}"#.utf8)
+        let decoded = try JSONDecoder().decode(SyncSnapshot.self, from: corrupted)
+        let engine = SyncEngine(store: SnapshotBoxStore(decoded))
+        try engine.queue(Write(opID: "offline", principal: 7, entryID: 2, register: .kept, value: .flag(true),
+                               base: Cursor(generation: "g1", rev: 0), occurredAt: Date()))
+
+        // Before the sync the readable row, state and queued action remain available.
+        #expect(try engine.snapshot().entries.map(\.id) == [1])
+        #expect(try engine.state(principal: 7, entryID: 1).seen.value == .text("seen"))
+        #expect(try engine.snapshot().outbox.map(\.opID) == ["offline"])
+        #expect(try !engine.snapshot().bootstrapComplete)
+
+        let finalChanges = #"{"changes":[],"next":{"generation":"g1","rev":2},"next_cursor":"g1:2"}"#
+        var replies: [ScriptedHTTP.Reply] = [
+            .init(path: "/v1/bootstrap", body: #"{"generation":"g1","rev":2}"#),
+        ]
+        for kind in ["subscriptions", "folders", "labels", "label_memberships", "entries", "state", "positions"] {
+            let items: String
+            switch kind {
+            case "entries": items = "[\(good1),\(good2)]"
+            case "state": items = "[\(state1),\(state2)]"
+            default: items = "[]"
+            }
+            replies.append(.init(path: "/v1/bootstrap/\(kind)",
+                                 body: "{\"items\":\(items),\"next_id\":0,\"next_principal\":0,\"next_view\":\"\",\"has_more\":false}"))
+        }
+        replies += [
+            .init(path: "/v1/annotations", body: "[]"),
+            .init(path: "/v1/mutes", body: "[]"),
+            .init(path: "/v1/settings", body: readerSettingsJSON),
+            .init(path: "/v1/changes", body: finalChanges),
+            .init(method: "POST", path: "/v1/state:batch",
+                  body: "[{\"op_id\":\"offline\",\"status\":\"applied\",\"state\":\(state2),\"replay\":false}]",
+                  checkBody: { data in
+                      let items = try JSONDecoder().decode([APIValue].self, from: #require(data))
+                      #expect(items.count == 1)
+                      guard case .object(let fields) = items.first else { Issue.record("Missing write"); return }
+                      #expect(fields["op_id"] == .string("offline"))
+                      #expect(fields["entry_id"] == .integer(2))
+                  }),
+            .init(path: "/v1/changes", body: finalChanges),
+        ]
+        let session = ScriptedHTTP.install(replies)
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: TestTokens(), session: session)
+        let report = try await SyncCoordinator(engine: engine, api: api).synchronize()
+
+        #expect(report.droppedOperationIDs.isEmpty)
+        #expect(try engine.snapshot().bootstrapComplete)
+        #expect(try engine.snapshot().entries.map(\.id) == [1, 2], "The bootstrap restores the corruptly dropped entry")
+        #expect(try engine.state(principal: 7, entryID: 1).seen.value == .text("seen"))
+        #expect(try engine.snapshot().outbox.isEmpty, "The queued action was sent and acknowledged exactly once")
+        ScriptedHTTP.assertFinished()
     }
 
     @Test @MainActor func generationRecoveryReplaysOutboxOnce() async throws {

@@ -476,12 +476,14 @@ struct LastVisitStore {
 
     /// A newly opened window reads the current engine, not a list captured
     /// before the latest sync or the section another window happens to show.
+    /// One row that no longer decodes is skipped, like the resource rows, so
+    /// it cannot clear the whole offline cache; the next sync restores it.
     func currentEntries() throws -> [APIEntry] {
         guard let engine else { return [] }
         let snapshot = try engine.snapshot()
         let cached = snapshot.entries.filter { !$0.deleted && $0.hasMetadata }.sorted { $0.seq < $1.seq }
         let states = try engine.states(principal: principalID, entryIDs: cached.map(\.id))
-        return try cached.map { try cachedEntry($0, principal: principalID, engine: engine, state: states[$0.id]) }
+        return cached.compactMap { try? cachedEntry($0, principal: principalID, engine: engine, state: states[$0.id]) }
     }
 
     func restoreCachedPresentation() throws {

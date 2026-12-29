@@ -635,7 +635,8 @@ enum ListScope: Hashable {
                     case .done: belongs = state.shelf.value == .text("done")
                     case .frontPage, .feeds, .activity, .search: belongs = false
                     }
-                    return belongs ? try cachedEntry(entry, principal: app.principalID, engine: engine, state: state) : nil
+                    // One undecodable row is skipped rather than failing every addition.
+                    return belongs ? try? cachedEntry(entry, principal: app.principalID, engine: engine, state: state) : nil
                 }
                 if !additions.isEmpty {
                     entries = entries + additions

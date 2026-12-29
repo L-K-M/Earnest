@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import GRDB
 import EarnestKit
 @testable import Earnest
 
@@ -198,5 +199,52 @@ final class RiverCacheTests: XCTestCase {
         let other = try Cache(identity: AccountIdentity(server: identity.server, userID: 2, principalID: 7), directory: directory)
         XCTAssertTrue(try other.load().objects.isEmpty)
         XCTAssertTrue(try other.resource("principal_names", generation: "g").isEmpty)
+    }
+}
+
+/// Cached rows are reconstructed from one persisted snapshot blob; one
+/// corrupt row must be skipped, not clear the whole offline cache.
+@MainActor final class CachedRowDecodeTests: XCTestCase {
+    private func apiEntry(_ id: Int64) throws -> APIEntry {
+        let json = """
+        {"id":\(id),"subscription_id":1,"feed_id":2,"seq":\(id),"title":"Article \(id)","url":"https://publisher.test/\(id)","author":"Ada","first_seen_at":"2026-11-04T08:00:00Z","rev":1,"deleted":false,"state":{"principal":7,"entry_id":\(id),"state_rev":0,"seen":{"value":"unseen","rev":0,"occurred_at":"","actor":0,"source":""},"shelf":{"value":"none","rev":0,"occurred_at":"","actor":0,"source":""},"kept":{"value":false,"rev":0,"occurred_at":"","actor":0,"source":""}}}
+        """
+        return try JSONDecoder().decode(APIEntry.self, from: Data(json.utf8))
+    }
+
+    /// Corrupt the second entry row inside the persisted snapshot, the way a
+    /// partially written or future-version cache would. Before the fix the
+    /// whole snapshot failed to decode, currentEntries() threw, and the
+    /// session-start catch cleared the entire cache.
+    func testACorruptCachedRowIsSkippedInsteadOfClearingTheCache() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let identity = try AccountIdentity(server: URL(string: "https://nas.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let engine = SyncEngine(store: cache)
+        try engine.bootstrap(Cursor(generation: "g", rev: 1))
+        try engine.mergeEntries([try apiEntry(1), try apiEntry(2)], generation: "g")
+        try engine.finishBootstrap()
+
+        let db = try DatabaseQueue(path: try Cache.databaseURL(in: directory).path)
+        try db.write { db in
+            guard let blob = try Data.fetchOne(db, sql: "SELECT value FROM snapshots") else {
+                XCTFail("no snapshot row"); return
+            }
+            var text = String(decoding: blob, as: UTF8.self)
+            guard text.contains("\"id\":2") else { XCTFail("entry 2 not found in snapshot"); return }
+            text = text.replacingOccurrences(of: "\"id\":2", with: "\"id\":\"corrupt\"")
+            try db.execute(sql: "UPDATE snapshots SET value = ?", arguments: [Data(text.utf8)])
+        }
+
+        let reopened = try Cache(identity: identity, directory: directory)
+        let restored = SyncEngine(store: reopened)
+        let model = AppModel(api: nil, engine: restored, principalID: 7)
+        model.loggedIn = true
+        defer { model.signOut() }
+        let entries = try model.currentEntries()
+        XCTAssertEqual(entries.map(\.id), [1], "The corrupt row is skipped, the rest of the cache survives")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try Cache.databaseURL(in: directory).path),
+                      "The cache file itself is not cleared")
     }
 }
