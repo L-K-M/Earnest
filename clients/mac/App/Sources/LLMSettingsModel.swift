@@ -565,6 +565,7 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
                 session.revision == revision
                     && draft.providers.first { $0.id == providerID }?.providerInput == session.identity
             }
+            cancelPrunedTasks()
         }
     }
     /// Catalogue sessions per provider draft row, memory only. Keys are draft
@@ -586,6 +587,11 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
     private let app: AppModel
     private var pending: PendingSave?
     private var task: Task<Void, Never>?
+    /// Billable catalogue and model-check requests, per provider draft row.
+    /// They are cancelled whenever their session is dropped, the sheet closes
+    /// or the account changes, not merely ignored when the reply arrives.
+    private var discoveryTasks: [UUID: Task<Void, Never>] = [:]
+    private var checkTasks: [UUID: Task<Void, Never>] = [:]
     private var requestID = 0
     private var fetchCounter = 0
     private var checkCounter = 0
@@ -793,7 +799,8 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
         let fetchID = fetchCounter
         discoveries[providerID] = LLMDiscoverySession(fetchID: fetchID, identity: identity,
                                                       revision: revision, phase: .fetching)
-        Task { [weak self] in
+        discoveryTasks[providerID]?.cancel()
+        discoveryTasks[providerID] = Task { [weak self] in
             guard let self else { return }
             do {
                 let models = try await api.discoverLLMModels(revision: revision, provider: identity)
@@ -884,7 +891,8 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
         checks[providerID] = LLMModelCheckSession(checkID: checkID, modelName: model.name,
                                                   capability: capability, identity: identity,
                                                   revision: revision, phase: .checking)
-        Task { [weak self] in
+        checkTasks[providerID]?.cancel()
+        checkTasks[providerID] = Task { [weak self] in
             guard let self else { return }
             do {
                 let result = try await api.checkLLMModel(revision: revision, provider: identity,
@@ -1358,6 +1366,35 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
         }
     }
 
+    /// The discovery sheet closed: stop any catalogue or check request it
+    /// started. A finished catalogue stays in memory for reopening; an
+    /// unfinished one is cleared so reopening and fetching starts cleanly.
+    func cancelProviderTasks(providerID: UUID) {
+        discoveryTasks[providerID]?.cancel()
+        discoveryTasks[providerID] = nil
+        if case .fetching = discoveries[providerID]?.phase {
+            discoveries.removeValue(forKey: providerID)
+        }
+        checkTasks[providerID]?.cancel()
+        checkTasks[providerID] = nil
+        if case .checking = checks[providerID]?.phase {
+            checks.removeValue(forKey: providerID)
+        }
+    }
+
+    /// Cancel requests whose discovery or check session was just dropped by
+    /// an edit or reload.
+    private func cancelPrunedTasks() {
+        for providerID in Array(discoveryTasks.keys) where discoveries[providerID] == nil {
+            discoveryTasks[providerID]?.cancel()
+            discoveryTasks[providerID] = nil
+        }
+        for providerID in Array(checkTasks.keys) where checks[providerID] == nil {
+            checkTasks[providerID]?.cancel()
+            checkTasks[providerID] = nil
+        }
+    }
+
     /// Discard every unsaved edit and return to the loaded baseline. A
     /// conflict reloads the current saved configuration; a failed load keeps
     /// the existing draft and conflict visible.
@@ -1415,6 +1452,10 @@ func llmModelSuits(_ model: APIDiscoveredModel, task: APILLMTask) -> Bool {
         requestID &+= 1
         task?.cancel()
         task = nil
+        discoveryTasks.values.forEach { $0.cancel() }
+        discoveryTasks.removeAll()
+        checkTasks.values.forEach { $0.cancel() }
+        checkTasks.removeAll()
         pending = nil
         busy = false
         error = nil

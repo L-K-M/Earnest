@@ -20,9 +20,12 @@ import EarnestKit
         private static let lock = NSLock()
         private static var replies: [Reply] = []
         private static var bodies: [Data] = []
+        private static var cancelledPaths: [String] = []
+
+        static var cancelled: [String] { lock.withLock { cancelledPaths } }
 
         static func install(_ replies: [Reply]) -> URLSession {
-            lock.withLock { Self.replies = replies; Self.bodies = [] }
+            lock.withLock { Self.replies = replies; Self.bodies = []; Self.cancelledPaths = [] }
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [Self.self]
             return URLSession(configuration: configuration)
@@ -59,7 +62,9 @@ import EarnestKit
             client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
-        override func stopLoading() {}
+        override func stopLoading() {
+            Self.lock.withLock { Self.cancelledPaths.append(request.url?.path ?? "") }
+        }
 
         private static func body(of request: URLRequest) -> Data? {
             if let body = request.httpBody { return body }
@@ -790,6 +795,65 @@ import EarnestKit
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(settings.discoveries[providerID],
                      "a reply for an earlier provider draft must not be shown")
+        LLMHTTP.assertFinished()
+    }
+
+    func testClosingDiscoveryCancelsTheInFlightCatalogue() async throws {
+        let requested = expectation(description: "Fetch in flight")
+        let resume = DispatchSemaphore(value: 0)
+        let (api, session) = try makeAPI([
+            .init(path: "/v1/settings/llm", body: settingsJSON(revision: 2)),
+            .init(method: "POST", path: "/v1/settings/llm/models", body: catalogueJSON(), beforeResponse: {
+                requested.fulfill()
+                XCTAssertEqual(resume.wait(timeout: .now() + 10), .success)
+            }),
+        ])
+        defer { session.invalidateAndCancel() }
+        let model = makeModel(api: api)
+        model.loggedIn = true
+        let settings = LLMSettingsModel(app: model)
+        settings.load()
+        try await waitUntil { settings.loaded && !settings.busy }
+        let providerID = settings.draft.providers[0].id
+        settings.fetchModels(providerID: providerID)
+        await fulfillment(of: [requested], timeout: 5)
+
+        settings.cancelProviderTasks(providerID: providerID)
+        resume.signal()
+        try await waitUntil { LLMHTTP.cancelled.contains("/v1/settings/llm/models") }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(settings.discoveries[providerID], "closing the sheet leaves no cancelled session")
+        LLMHTTP.assertFinished()
+    }
+
+    func testClosingDiscoveryCancelsAnInFlightCheck() async throws {
+        let requested = expectation(description: "Check in flight")
+        let resume = DispatchSemaphore(value: 0)
+        let (api, session) = try makeAPI([
+            .init(path: "/v1/settings/llm", body: settingsJSON(revision: 2)),
+            .init(method: "POST", path: "/v1/settings/llm/models/check",
+                  body: #"{"compatible":true,"dimensions":4096,"supports_custom_dimensions":true,"message":"checked"}"#,
+                  beforeResponse: {
+                      requested.fulfill()
+                      XCTAssertEqual(resume.wait(timeout: .now() + 10), .success)
+                  }),
+        ])
+        defer { session.invalidateAndCancel() }
+        let model = makeModel(api: api)
+        model.loggedIn = true
+        let settings = LLMSettingsModel(app: model)
+        settings.load()
+        try await waitUntil { settings.loaded && !settings.busy }
+        let providerID = settings.draft.providers[0].id
+        let checked = settings.draft.models[0]
+        settings.checkModel(providerID: providerID, model: checked, capability: .embedding)
+        await fulfillment(of: [requested], timeout: 5)
+
+        settings.cancelProviderTasks(providerID: providerID)
+        resume.signal()
+        try await waitUntil { LLMHTTP.cancelled.contains("/v1/settings/llm/models/check") }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(settings.checks[providerID], "closing the sheet leaves no cancelled check")
         LLMHTTP.assertFinished()
     }
 
