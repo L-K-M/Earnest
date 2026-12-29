@@ -151,6 +151,26 @@ Move a row up to "Implemented in this review" only after its PR merges.
 | Use `media:description` as the body when an Atom entry has no content or summary | #371 | `mistral-large-4-feeds/atom-media-description-body` | Fixture `atom_media_description`, including `media:group`. |
 | Tolerate non-English weekday names in feed dates | #375 | `mistral-large-4-feeds/localized-weekday-dates` | Fixture `rss2_de_weekday` and date-layout tests. |
 
+## In flight from the 2026-12-29 agents pass
+
+These draft PRs were cut from `origin/main` during the pass and left open for
+the owner to merge. Each adds a regression test that failed before its fix.
+All six passed `go`, `web`, `image` and `compose` CI on their latest commit,
+and the newest-first activity PR also passed `android` and `kit`; the GLM
+review job is skipped for drafts, so no reviewer findings were posted.
+Rebuilt binaries for #312, #335, #382 and #383 were verified live against
+disposable Postgres databases and twelve invented feeds (360 entries). Move a
+row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification |
+| --- | --- | --- | --- |
+| Agent-facing errors leaked `transaction:` wrappers and bare sentinels instead of naming the next step | #312 | `mistral-large-4-agents/agent-error-details` | Service `PublicDetail` table, scope-message and stale-generation/handle tests, an MCP clean tool-error test and an API problem-detail test. Live: a missing-scope CLI call says `scope feeds:write is human-only ...`, an unknown revert handle says `unknown revert handle`, and an MCP call with a bad generation says to fetch a fresh generation and retry with the same operation id. |
+| `revert` was not idempotent per handle when retried with a fresh `op_id` | #329 | `mistral-large-4-agents/revert-idempotent-handle` | DB-backed `revert_is_idempotent_per_handle` subtest: a retry with a new op id replays the revert and records it, while another principal, expiry and a stale generation still refuse. |
+| The CLI could not advance its own read position; `unkeep` was unreachable; empty activity printed a bare header | #335 | `mistral-large-4-agents/cli-position-command` | `position_test.go` covers GET river, PUT briefing with `seq` and `op_id`, invalid view/seq and `no activity`. Live rebuilt binary: `position`, `position --view briefing 123`, `briefing` advances to seq 50 after the position moves, `unkeep` dispatches and clears kept, docs updated. |
+| `/v1/activity` was oldest-first only, hiding the newest revertible rows beyond a 100-row page (O3) | #382 | `mistral-large-4-agents/activity-newest-first` | `TestListActivityDescending` plus a CLI query test; OpenAPI and web types regenerated. Live: `order=desc` and `before_id` page newest-first, `after_id` with `desc` is 400, CLI `activity --newest --before-id` works, and the default stays ascending. |
+| gReader `stream/items/contents` buffered up to 10,000 full bodies in memory (O6) | #383 | `mistral-large-4-agents/greader-contents-stream` | `TestContentsStreamsInBatches` (450 real plus 10 unknown ids, flushed per batch, valid JSON, bad id 400 before bytes) and `TestContentBodies`. Live: 360 ids come back `Transfer-Encoding: chunked` with the present entries, unknown ids omitted, and `i=zzz` gets 400 with no streamed JSON. |
+| Agent skill still said MCP `search` was unavailable | #357 | `mistral-large-4-agents/skill-search-row` | Docs-only; MCP `search` verified live over JSON-RPC returning entry and author-labelled note hits marked untrusted; `docs/agents.md` was already correct. |
+
 ## Priority map
 
 | Priority | Work |
@@ -174,6 +194,8 @@ The 2026-12-29 web client engine pass adds W1-W3; P3 adds W1-W3.
 
 The 2026-12-29 feeds pass adds F1-F7; P3 adds F1-F5, while F6 and F7 need an
 owner decision.
+
+The 2026-12-29 agents pass adds A1; P3 adds A1.
 
 ## Web accessibility
 
@@ -830,9 +852,11 @@ The Activity screen asks `/v1/activity?limit=100&grouped=true` once
 (`AppViewModel.activity`, collected in `EarnestApp.kt`). The service orders
 ascending by id with `after_id` paging (`internal/service/activity.go`), so
 with more than 100 changes in the window Android shows the oldest and hides
-the newest, which are the ones that can still be reverted. Page on demand or
-add a newest-first order; this is separate from the agent-change caches that
-page to exhaustion (see "Native Activity history paging" below).
+the newest, which are the ones that can still be reverted. PR #382 (in flight)
+adds `order=desc` with `before_id` paging and CLI `--newest`/`--before-id`;
+Android's Activity screen still sends the default ascending query and needs to
+opt into `order=desc` or page on demand. This is separate from the agent-change
+caches that page to exhaustion (see "Native Activity history paging" below).
 
 ### O4: Index the embedding cache lookup
 
@@ -857,12 +881,14 @@ entry scans the embeddings table. Add an index on
 Measure lock wait under a concurrent 10,000-write batch and a large first
 fetch before redesigning.
 
-### O6: Stop buffering whole responses in GReader and rule dry-runs *(unverified)*
+### O6: Stop buffering whole responses in GReader and rule dry-runs *(rule dry-run unverified)*
 
-Google Reader `stream/contents` accepts 10,000 ids and accumulates every full
-body before encoding (`internal/compat/greader/streams.go`); stream each batch
-and cap the response. A rule dry-run loads every body of the week into memory
-(`internal/service/rules.go`); bound or stream it.
+Google Reader `stream/contents` accepted 10,000 ids and accumulated every full
+body before encoding (`internal/compat/greader/streams.go`); PR #383 (in
+flight) streams 200-id batches behind a cheap upfront validation, with
+`ContentBodies` loading only one batch of bodies at a time. A rule dry-run
+still loads every body of the week into memory (`internal/service/rules.go`);
+bound or stream it.
 
 ### O7: Content freshness gaps *(unverified)*
 
@@ -1178,6 +1204,37 @@ stored date when the feed rewrites dates wholesale. Acceptance: a documented
 policy and regressions for a changed date on unchanged content, a dropped
 date, and a new entry with a new date.
 
+## Additional findings from the 2026-12-29 agents pass
+
+This pass reviewed the MCP server, CLI, `cmd/earnest`, Google Reader adapter,
+triage/undo and activity logs against baseline `85c7b450`, driving a local
+server with app, agent-api and agent-mcp tokens, twelve invented feeds and a
+compatibility password. The six findings above are in flight; one backlog item
+remains:
+
+### A1: Populate `newestItemTimestampUsec` in gReader unread-count
+
+`stream/items/unread-count` hardcodes `newestItemTimestampUsec: "0"` for
+every subscription and tag. Real Google Reader clients may use it to order
+unread feeds. Compute the maximum unread entry time in the same grouped query
+and add a regression with mixed read and unread entries. Low value; costs one
+aggregate per call.
+
+The pass also checked and found sound: MCP audience separation (an api-audience
+token on `/mcp` gets 401 with a clear detail, no auth gets 401 with
+`WWW-Authenticate`, the origin allowlist is enforced); `advance_position` and
+`annotate` replay with the same `operation_id`; `get_briefing` returns
+`generation`/`through_seq`/`has_more`, groups by cadence and marks stored text
+untrusted; the notify budget queues 3 sends and returns 429 with the budget
+object and CLI suffix on the 4th; triage and revert restore before-values and a human edit between them
+blocks the revert with 409; activity rows show `next_action`
+revert/cancel/nothing with reasons; `changes` head plus `--cursor` resume
+works; gReader ClientLogin, CSRF token checks, list ETags, id filters,
+contents, edit-tag, mark-all-as-read timestamp validation, unread-count and
+405/404 handling match `docs/greader.md`; token creation refuses human-only
+scopes for agents (the message now names the scope in #312); `whoami` masks
+the token.
+
 ## Additional performance candidates
 
 Code-reading claims from the review backlog that are not covered by the
@@ -1268,6 +1325,18 @@ it is redesigned.
   for the life of a generation. Client-side pruning would change resurrection
   semantics (`mergeEntry` revives only through `goneEntries`), so it waits for
   a server tombstone-expiry contract.
+- MCP `initialize` answers protocol version `2025-11-25` when a client offers
+  `2026-07-28` (SDK v1.9.1 supports both and tools work), so the version
+  wording in `docs/agents.md` stands.
+- CLI `briefing` defaults to the `today` (river) position while MCP
+  `get_briefing` defaults to view `briefing`; both are documented per surface
+  and unifying them would change behaviour.
+- `stream/items/ids` still accumulates up to 10,000 refs before encoding (about
+  16 bytes each); bodies stream in #383 and the small ref slice was left alone.
+- `list_entries`' `next_seq` is the last row's seq when paging forward and the
+  first page's lowest seq when paging backward; correct and described in the
+  schema, but an explicit example would help. `saved-searches show` rejects
+  `--limit` although search supports it, which `docs/cli.md` does not promise.
 
 ## Verification baseline
 
@@ -1352,3 +1421,16 @@ it is redesigned.
   (the feed table came from the parsed and sanitized fields, not per-feed
   screenshots) and HTTPS/TLS certificate expiry scenarios (which need a
   controllable TLS test server) were not checked.
+- The 2026-12-29 agents pass reviewed the MCP server, CLI, `cmd/earnest`,
+  Google Reader adapter, triage/undo and activity logs against baseline
+  `85c7b450`. Live checks drove rebuilt branch binaries against disposable
+  Postgres databases and twelve invented feeds (360 entries, served locally):
+  clean CLI scope/revert-handle/MCP errors, `position`/`unkeep` and the
+  `briefing` advance, activity `order=desc`/`before_id` paging, and a 360-id
+  gReader contents request returning chunked JSON with unknown ids omitted and
+  a pre-body 400 on malformed ids. Branch tests (service, api, cli, mcp,
+  greader, cmd), `go vet ./...`, `gofmt -l cmd internal` and CI `go`, `web`,
+  `image` and `compose` passed; #382 also passed `android` and `kit`. GLM
+  review was skipped for drafts, so no reviewer findings were posted. Not
+  checked: Mac/Android clients, a real 10,000-id gReader request against a
+  200k-entry database, and the rule dry-run half of O6.
