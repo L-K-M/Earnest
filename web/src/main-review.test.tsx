@@ -138,7 +138,7 @@ it('cancels the pending window when the generation rotates', async () => {
 
 it('clears a generation reset error after a successful retry',async () => {
   render(app)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await screen.findByRole('heading',{name:'No feeds, no news.'})
   vi.mocked(clearOffline).mockRejectedValueOnce(new Error('Cache temporarily unavailable'))
   act(() => sync.refresh!('generation'))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent','Cache temporarily unavailable Retry')
@@ -146,7 +146,7 @@ it('clears a generation reset error after a successful retry',async () => {
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(clearOffline).toHaveBeenCalledTimes(failedAttempts + 1)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await screen.findByRole('heading',{name:'No feeds, no news.'})
 })
 
 it('signs out locally when the server already ended the session',async () => {
