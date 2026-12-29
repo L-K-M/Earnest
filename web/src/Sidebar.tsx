@@ -121,7 +121,7 @@ export function Sidebar({route, pins = [], subscriptions, folders, labels, saved
           setCollapsed(previous => { const next = new Set(previous); next.delete(parentID); return next })
           setMoveMessage('Moved.')
         }).catch((error: unknown) => {
-          setMoveMessage(`Could not move: ${error instanceof Error ? error.message : 'Please try again.'}`)
+          setMoveMessage(`Could not move: ${error instanceof Error ? error.message : 'Try again.'}`)
         }).finally(() => { moving.current = false; setPending(false) })
       },
     }

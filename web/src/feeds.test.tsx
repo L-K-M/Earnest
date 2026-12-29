@@ -63,8 +63,8 @@ describe('feed rules', () => {
     expect(explainHealth({...baseHealth, consecutive_failures: 2, error_class: 'gone'})).toContain('gone for good')
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'rate_limit'})).toContain('limiting')
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'denied_address'})).toContain('refused')
-    expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'mystery'})).toBe('Fetch failed (mystery).')
-    expect(explainHealth({...baseHealth, consecutive_failures: 1})).toBe('Fetch failed.')
+    expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'mystery'})).toBe('The feed could not be fetched (mystery).')
+    expect(explainHealth({...baseHealth, consecutive_failures: 1})).toBe('The feed could not be fetched.')
   })
 
   it('counts posts a day in words that agree with the number', () => {

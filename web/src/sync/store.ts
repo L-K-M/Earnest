@@ -170,7 +170,7 @@ function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => vo
       };
       resolve(db);
     };
-    req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+    req.onerror = () => reject(storageError(req.error, "indexedDB open failed", "Browser storage could not be opened."));
     req.onblocked = () => {
       abandoned = true;
       reject(new Error("Another Earnest tab is still running an older version. Reload or close it to finish updating this browser's copy of your reading state."));
@@ -181,16 +181,33 @@ function idbOpen(name: string, version: number, upgrade: (db: IDBDatabase) => vo
 function idbRequest<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("indexedDB request failed"));
+    req.onerror = () => reject(storageError(req.error, "indexedDB request failed", "Browser storage failed for an unknown reason."));
   });
 }
 
 function idbDone(tx: IDBTransaction): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    tx.onerror = () => reject(storageError(tx.error, "IndexedDB transaction failed", "Browser storage could not save the change."));
+    tx.onabort = () => reject(storageError(tx.error, "IndexedDB transaction aborted", "Browser storage stopped before saving the change."));
   });
+}
+
+// StorageError keeps the technical message for logs and tests; readerMessage
+// is the plain sentence shown in its place when a reader meets the failure.
+export class StorageError extends Error {
+  constructor(
+    message: string,
+    readonly readerMessage: string,
+  ) {
+    super(message);
+    this.name = "StorageError";
+  }
+}
+
+function storageError(cause: unknown, fallback: string, readerMessage: string): StorageError {
+  const technical = cause !== null && typeof cause === "object" && "message" in cause && typeof cause.message === "string" && cause.message ? cause.message : fallback;
+  return new StorageError(technical, readerMessage);
 }
 
 // Keep the original schema so a previous client can reopen the database.
@@ -286,7 +303,7 @@ export class IdbSyncStore implements SyncStore {
       // A record that cannot be cloned throws here; abort so nothing commits.
       tx.abort();
       await done.catch(() => undefined);
-      throw err;
+      throw storageError(err, "IndexedDB transaction failed", "Browser storage could not save the change.");
     }
     await done;
   }

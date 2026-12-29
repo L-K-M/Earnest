@@ -98,7 +98,7 @@ class ScreenBoundary extends Component<{resetKey: string; children: ReactNode}, 
     if (!this.state.error) return this.props.children
     return <div className="page"><div className="page-inner"><div className="problem" role="alert">
       <h2>This screen did not load</h2>
-      <p>{this.state.error.message || 'Something went wrong.'} Check your connection, then try again. Your reading actions are kept.</p>
+      <p>{this.state.error.message ? `${this.state.error.message} ` : ''}Check your connection, then try again. Your reading actions are kept.</p>
       <button type="button" className="primary" onClick={() => { for (const screen of lazyScreens) screen.reset(); this.setState({error: null}) }}>Try again</button>
     </div></div></div>
   }
@@ -734,7 +734,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       if (error instanceof RequestError && error.status === 401) return 'That username and password do not match. Check both and try again.'
       if (error instanceof RequestError && error.status === 429) return 'Too many sign-in attempts. Wait a minute, then try again.'
       if (!(error instanceof RequestError)) return 'Earnest could not be reached. Check your connection and try again.'
-      return error.message || 'Sign in failed.'
+      return error.message || 'Sign-in did not go through. Try again.'
     }
   }
   async function logout() {
@@ -821,7 +821,7 @@ function Session({onLogout}: {onLogout: () => void}) {
           : <div className="empty-state"><h2>This saved search no longer exists</h2><p><Link to="/search">Start a new search</Link></p></div>
         : <Search key={route.saved ?? 'search'} saved={saved} route={route.saved === undefined ? route.search : undefined} onRoute={(next, replace) => {go(searchHref(next), {replace})}} onDeleted={() => {notify('Saved search deleted.');go('/search', {replace: true})}} onOpen={openElsewhere} subscriptions={subs} folders={folders.data ?? []}/>}</div></div>
     }
-    case 'ask': return <div className="page" ref={page}><div className="page-inner">{pipeline.data?.ask === 'enabled' ? <Ask onOpen={openElsewhere}/> : pipeline.isPending ? <PageSkeleton /> : pipeline.isError ? <div className="problem" role="alert"><h2>Ask my feeds did not load</h2><p>{pipeline.error.message} Check your connection and try again.</p><button type="button" className="primary" onClick={() => {void pipeline.refetch()}}>Try again</button></div> : <div className="empty-state"><h2>Ask my feeds is off</h2><p>Questions need the ask task, which an operator enables in the server configuration.</p><p><Link to="/search">Search your feeds instead</Link></p></div>}</div></div>
+    case 'ask': return <div className="page" ref={page}><div className="page-inner">{pipeline.data?.ask === 'enabled' ? <Ask onOpen={openElsewhere}/> : pipeline.isPending ? <PageSkeleton /> : pipeline.isError ? <div className="problem" role="alert"><h2>Ask my feeds did not load</h2><p>{pipeline.error.message} Check your connection and try again.</p><button type="button" className="primary" onClick={() => {void pipeline.refetch()}}>Try again</button></div> : <div className="empty-state"><h2>Ask my feeds is off</h2><p>Questions need the ask task, which you enable in the server configuration.</p><p><Link to="/search">Search your feeds instead</Link></p></div>}</div></div>
     case 'rules': return <div className="page" ref={page}><div className="page-inner"><Suspense fallback={<PageSkeleton />}><RulesScreen feeds={subs} folders={folders.data ?? []} labels={labels.data ?? []} editing={route.rule} onEdit={id => {go(`/rules/${id}`)}} onClose={() => { if (openedFrom() === '/rules') history.back(); else go('/rules', {replace: true}) }} /></Suspense></div></div>
     case 'activity': return <div className="page" ref={page}><div className="page-inner"><ActivityScreen filters={route.filters} onFilters={filters => {go(activityHref(filters), {replace: true})}} /></div></div>
     case 'notifications': return <div className="page" ref={page}><div className="page-inner"><Notifications selectedID={route.id} onSelect={id => {go(`/notifications/${id}`, {replace: route.id !== undefined})}} onOpen={openElsewhere} onOpenSettings={() => {go('/settings#push')}} /></div></div>

@@ -98,7 +98,7 @@ export function Palette({commands,shortcuts,enabled=true,helpRef,triggers=true,r
     if (!command || command.disabled || running) return
     setRunning(true);setError('')
     try {await command.run();dialog.current?.close();restoreFocus(dialog.current)}
-    catch(error) {setError(error instanceof Error ? error.message : 'Command failed.')}
+    catch(error) {setError(error instanceof Error ? error.message : 'The command did not run.')}
     finally {setRunning(false)}
   }
   function move(delta: number) {
