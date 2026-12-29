@@ -5,7 +5,7 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import type {Entry, EntryState, ReaderActions} from './reader'
 import type {FrontPage as FrontPageData, FrontStory} from './front'
 import {request} from './request'
-import {longDate, longDay, shortTime} from './format'
+import {longDate, longDay, updatedLabel} from './format'
 import {FrontPage} from './FrontPage'
 import {frontCacheKey} from './front-store'
 
@@ -62,8 +62,12 @@ function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: Reade
   const onOpen = vi.fn()
   const onSelect = vi.fn()
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  const view = render(<QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>)
-  return {client, onOpen, onSelect, write, actions: reader, container: view.container}
+  const element = () => <QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>
+  const view = render(element())
+  // The 30-second poll re-renders the page; rerender stands in for it. A
+  // fresh element each time: React bails out on an identical reference.
+  const rerender = () => view.rerender(element())
+  return {client, onOpen, onSelect, write, actions: reader, container: view.container, rerender}
 }
 
 describe('front page rendering', () => {
@@ -116,8 +120,58 @@ describe('front page rendering', () => {
     expect(dateline.textContent).not.toBe(longDate('2026-11-12T10:00:00Z'))
     expect(dateline.getAttribute('title')).toBe(longDate('2026-11-12T10:00:00Z'))
     const updated = document.querySelector('.front-updated time')!
-    expect(updated.textContent).toBe(shortTime(updated.getAttribute('dateTime')!))
+    expect(updated.textContent).toBe(updatedLabel(updated.getAttribute('dateTime')!))
     expect(updated.textContent).not.toContain('2026')
+  })
+
+  it('names the weekday for a stored page from yesterday', async () => {
+    const yesterday = new Date(Date.now() - 86_400_000)
+    localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: yesterday.toISOString()}))
+    vi.mocked(request).mockRejectedValue(new Error('Offline'))
+    online.value = false
+    mount()
+    await screen.findByText('Cached story')
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(updatedLabel(yesterday.toISOString()))
+    expect(updated.textContent).toContain(yesterday.toLocaleDateString(undefined, {weekday: 'long'}))
+    expect(updated.textContent).not.toBe(yesterday.toLocaleTimeString(undefined, {timeStyle: 'short'}))
+  })
+
+  it('names the date for a stored page from last week', async () => {
+    const lastWeek = new Date(Date.now() - 10 * 86_400_000)
+    localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: lastWeek.toISOString()}))
+    vi.mocked(request).mockRejectedValue(new Error('Offline'))
+    online.value = false
+    mount()
+    await screen.findByText('Cached story')
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(updatedLabel(lastWeek.toISOString()))
+    expect(updated.textContent).toContain(lastWeek.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}))
+  })
+
+  it('names the day once midnight passes while the page is open', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 10, 12, 23, 55))
+      const stored = new Date(2026, 10, 12, 23, 30)
+      localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: stored.toISOString()}))
+      vi.mocked(request).mockRejectedValue(new Error('Offline'))
+      online.value = false
+      const {rerender} = mount()
+      await act(async () => {})
+      // Same day: the clock time only, no weekday.
+      let updated = document.querySelector('.front-updated time')!
+      expect(updated.textContent).toBe(updatedLabel(stored.toISOString(), new Date(2026, 10, 12, 23, 55)))
+      expect(updated.textContent).not.toContain(',')
+      // Midnight passes; the next render (the poll drives these) names the
+      // day the paper was loaded.
+      vi.setSystemTime(new Date(2026, 10, 13, 0, 5))
+      act(() => rerender())
+      updated = document.querySelector('.front-updated time')!
+      expect(updated.textContent).toContain(stored.toLocaleDateString(undefined, {weekday: 'long'}))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders a cached summary with provenance and expandable passages', async () => {
@@ -249,6 +303,34 @@ describe('front page opening and refresh', () => {
     fireEvent.click(screen.getAllByRole('button', {name: 'Refresh'}).at(-1)!)
     await screen.findByText('New coverage')
     expect(screen.queryByText('Old coverage')).toBeNull()
+  })
+
+  it('applies waiting coverage even mid-fetch, ends the highlight and keeps focus', async () => {
+    current = page('rev-1', [story('entry:13', 'Old coverage')])
+    const {client} = mount()
+    await screen.findByText('Old coverage')
+    // Let the mount-time masthead focus settle before the button takes it.
+    await waitFor(() => expect(document.activeElement?.classList.contains('front-title')).toBe(true))
+    current = page('rev-2', [story('entry:14', 'New coverage')])
+    await act(async () => { await client.refetchQueries({queryKey: ['front', 1, 'daily']}) })
+    await screen.findByText('New coverage available')
+    // A background fetch starts and never settles: the button must still work.
+    vi.mocked(request).mockImplementation(() => new Promise(() => {}))
+    void client.refetchQueries({queryKey: ['front', 1, 'daily']})
+    await waitFor(() => expect(document.querySelector('.front-updating')?.textContent).toBe('Updating…'))
+    const button = screen.getByRole('button', {name: 'Refresh'}) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    expect(button.className).toContain('front-refresh-waiting')
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByText('New coverage')
+    expect(screen.queryByText('Old coverage')).toBeNull()
+    // The highlight ends, the status slot no longer offers coverage, the
+    // button stays enabled, and the pressed button keeps the focus.
+    expect(button.className).not.toContain('front-refresh-waiting')
+    expect(button.disabled).toBe(false)
+    expect(document.querySelector('.front-updating')?.textContent).not.toBe('New coverage available')
+    expect(document.activeElement).toBe(button)
   })
 
   // On first run the page loads before the first fetches land. An empty page

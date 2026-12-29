@@ -580,7 +580,6 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-tools {display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s2)}
 .front-updated {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-updating {margin: var(--s2) 0 0; font-size: var(--step--1); color: var(--ink-muted)}
-.front-available {margin: 0; font-size: var(--step--1); color: var(--ink); font-weight: 500}
 button.front-refresh-waiting {color: var(--brand); border-color: color-mix(in oklab, var(--brand) 45%, transparent)}
 .front-updating {min-height: calc(var(--step--1) * 1.5)}
 .front-offline {font-weight: 600}

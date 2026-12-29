@@ -5,7 +5,7 @@ import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
 import {Icon} from './Icon'
-import {longDate, longDay, shortAge, shortTime} from './format'
+import {longDate, longDay, shortAge, updatedLabel} from './format'
 import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
@@ -233,9 +233,8 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
         <p className="front-date"><time dateTime={dated} title={longDate(dated)}>{longDay(dated)}</time></p>
       </div>
       <div className="front-tools">
-        <p className="front-updated">Updated <time dateTime={updatedAt} title={longDate(updatedAt)}>{shortTime(updatedAt)}</time>{!online && <span className="front-offline"> · Offline</span>}</p>
-        <button type="button" className={`quiet small${available ? ' front-refresh-waiting' : ''}`} disabled={query.isFetching} onClick={refresh}><Icon name="refresh" size={16} />Refresh</button>
-        {available && <p role="status" className="front-available">New coverage available</p>}
+        <p className="front-updated">Updated <time dateTime={updatedAt} title={longDate(updatedAt)}>{updatedLabel(updatedAt)}</time>{!online && <span className="front-offline"> · Offline</span>}</p>
+        <button type="button" className={`quiet small${available ? ' front-refresh-waiting' : ''}`} onClick={refresh}><Icon name="refresh" size={16} />Refresh</button>
       </div>
       <nav className="front-tabs" aria-label="Front page window">
         {FRONT_WINDOWS.map(window => {
@@ -246,7 +245,12 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
           </Link>
         })}
       </nav>
-      <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : ''}</p>
+      {/* One reserved status slot: "Updating…" while a fetch runs, otherwise
+          "New coverage available" when a newer revision waits. The slot is
+          always rendered at a fixed height, so the message never moves the
+          stories. The Refresh button stays enabled throughout — a press
+          applies waiting coverage even mid-fetch and keeps its focus. */}
+      <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : available ? 'New coverage available' : ''}</p>
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>
     <div className="front-agents">
