@@ -102,19 +102,32 @@ describe('unread-only list visits', () => {
   })
 
   it.each(['remote unread', 'deletion'])('cancels a filtered-out pending open after %s', async reason => {
-    const {actions, states, deleted} = mount(feed, false)
-    fireEvent.click(await screen.findByText('Article 2'))
-    if (reason === 'remote unread') {
-      const state = article(2).state
-      states.set(2, {...state, seen: {...state.seen, value: 'unseen', rev: state.seen.rev + 1}})
-    } else {
-      deleted.add(2)
+    let tick: (() => void) | undefined
+    const realSetInterval = window.setInterval.bind(window)
+    const interval = vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      if (timeout === 600 && typeof handler === 'function') {
+        tick = () => (handler as (...args: unknown[]) => void)(...args)
+        return 1
+      }
+      return realSetInterval(handler, timeout, ...args)
+    }) as unknown as typeof window.setInterval)
+    try {
+      const {actions, states, deleted} = mount(feed, false)
+      fireEvent.click(await screen.findByText('Article 2'))
+      if (reason === 'remote unread') {
+        const state = article(2).state
+        states.set(2, {...state, seen: {...state.seen, value: 'unseen', rev: state.seen.rev + 1}})
+      } else {
+        deleted.add(2)
+      }
+      vi.mocked(request).mockImplementation(async path => path.startsWith('/v1/positions') ? {seq: 0} : {entries: [article(4)], next_cursor: 'older'})
+      fireEvent.click(screen.getByRole('button', {name: 'Show only unread'}))
+      await screen.findByText('Article 4')
+      await act(async () => { tick?.(); await Promise.resolve() })
+      expect(actions.act).not.toHaveBeenCalled()
+    } finally {
+      interval.mockRestore()
     }
-    vi.mocked(request).mockImplementation(async path => path.startsWith('/v1/positions') ? {seq: 0} : {entries: [article(4)], next_cursor: 'older'})
-    fireEvent.click(screen.getByRole('button', {name: 'Show only unread'}))
-    await screen.findByText('Article 4')
-    await new Promise(resolve => window.setTimeout(resolve, 700))
-    expect(actions.act).not.toHaveBeenCalled()
   })
 
   it('can leave a failed unread filter for the all-articles view', async () => {
@@ -240,7 +253,7 @@ describe('unread-only list visits', () => {
     await screen.findByText('Feed · also in 1')
     states.set(2, article(2, 'seen').state)
     vi.mocked(request).mockResolvedValue({entries: [article(4)], groups: [{entry: article(4), cluster_id: 9, also_in: 1}]})
-    await act(async () => {await client.invalidateQueries({queryKey: ['river']}); await new Promise(resolve => setTimeout(resolve, 20))})
+    await act(async () => {await client.invalidateQueries({queryKey: ['river']})})
     expect(screen.getByText('Article 2')).toBeTruthy()
     expect(screen.queryByText('Article 4')).toBeNull()
     expect(screen.getByText('Feed · also in 1')).toBeTruthy()

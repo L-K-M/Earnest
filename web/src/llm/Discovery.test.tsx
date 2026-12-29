@@ -444,6 +444,6 @@ it('does not apply a model check after its picker closes', async () => {
   await waitFor(() => expect(finish).toBeTruthy())
   view.unmount()
   finish({compatible:true,dimensions:4096,supports_custom_dimensions:true})
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await Promise.resolve()
   expect(onGeometry).not.toHaveBeenCalled()
 })
