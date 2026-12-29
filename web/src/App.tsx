@@ -31,6 +31,7 @@ import {usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
+import {clearReadingPlaces} from './readingPlace'
 import {LAST_VISIT_HEARTBEAT_MS, recordVisit, visitWindow} from './lastVisit'
 
 type Identity = {user_id: number; principal_id: number}
@@ -289,6 +290,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       if (open.name === 'river' && open.entry !== undefined) returnTo(viewHref(open.view))
       // Old revision numbers must not re-enter sync from an offline response.
       clearFrontCache()
+      clearReadingPlaces()
       void clearOffline().then(async () => {
         await request<Identity>('/v1/me')
         await queryClient.resetQueries({queryKey:['position']})
@@ -699,6 +701,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       }
       await clearOffline()
       clearFrontCache()
+      clearReadingPlaces()
       await queryClient.cancelQueries()
       queryClient.clear()
       localStorage.removeItem('earnest.csrf'); sessionStorage.removeItem('earnest.csrf')
@@ -730,7 +733,7 @@ function Session({onLogout}: {onLogout: () => void}) {
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} entryID={openEntry.id} userID={userID} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }

@@ -193,7 +193,7 @@ func TestContentScriptHashMatchesScript(t *testing.T) {
 	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, want) {
 		t.Fatalf("CSP = %q, want %q", policy, want)
 	}
-	if !strings.Contains(script, `const app="https://app.example"`) || strings.Count(script, "postMessage(") != 2 || strings.Count(script, ",app)") != 2 {
+	if !strings.Contains(script, `const app="https://app.example"`) || strings.Count(script, "postMessage(") != 4 || strings.Count(script, ",app)") != 4 {
 		t.Fatalf("script must post only to the app origin: %q", script)
 	}
 	// Space on a focused summary must still open its details.
@@ -321,13 +321,20 @@ func TestFrameScriptBindsMessagesToTheHostNonce(t *testing.T) {
 		// Every message echoes it, and keys typed into the article's own
 		// form controls never leave the frame.
 		`input,textarea,select,[contenteditable]`,
+		// Commands from the reader are accepted only from the app's own
+		// parent window, carrying this load's nonce.
+		`e.source!==parent||e.origin!==app`,
+		`m.nonce!==n`,
+		`earnest:"anchor"`,
+		`earnest:"restored"`,
+		`m.shift`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("frameScript() = %q, want it to contain %q", js, want)
 		}
 	}
-	if got := strings.Count(js, "nonce:n"); got != 2 {
-		t.Fatalf("frameScript() echoes the nonce %d times, want 2: %q", got, js)
+	if got := strings.Count(js, "nonce:n"); got != 4 {
+		t.Fatalf("frameScript() echoes the nonce %d times, want 4: %q", got, js)
 	}
 }
 
