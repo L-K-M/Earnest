@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +221,79 @@ func TestEmbedding(t *testing.T) {
 		t.Fatal(err)
 	} else if stored[0] <= 0 || stored[0] > 2e-7 || stored[1] != 65504 {
 		t.Errorf("extreme = %v, %v", stored[0], stored[1])
+	}
+}
+
+func TestSemanticQueryPutCapsRecency(t *testing.T) {
+	db := storetest.NewTemplate(t).New(t)
+	ctx := context.Background()
+	user := createUser(t, db, "semantic-cap")
+	vector := make([]float32, llm.StorageDimensions)
+	vector[0] = 1
+
+	// Seed more than the cap with deterministic, increasing recency.
+	seed := store.SemanticQueryCap + 10
+	for i := 0; i < seed; i++ {
+		description := fmt.Sprintf("q-%03d", i)
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Minute)
+		if _, err := db.Pool().Exec(ctx, `INSERT INTO semantic_queries(user_id,description,model,embedding,created_at) VALUES($1,$2,'model',$3::halfvec,$4)`,
+			user, description, "["+strings.TrimSuffix(strings.Repeat("0,", len(vector)-1)+"1", ",")+"]", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var before int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM semantic_queries WHERE user_id=$1 AND model='model'`, user).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if before != seed {
+		t.Fatalf("seeded %d rows, want %d", before, seed)
+	}
+
+	// One more put refreshes recency and evicts the least recent rows.
+	if err := db.SemanticQueryPut(ctx, user, "q-latest", "model", vector); err != nil {
+		t.Fatal(err)
+	}
+	var after int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM semantic_queries WHERE user_id=$1 AND model='model'`, user).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != store.SemanticQueryCap {
+		t.Fatalf("after eviction: %d rows, want %d", after, store.SemanticQueryCap)
+	}
+	for _, keep := range []string{"q-latest", fmt.Sprintf("q-%03d", seed-1)} {
+		if _, found, err := db.SemanticQueryGet(ctx, user, keep, "model"); err != nil || !found {
+			t.Fatalf("recent description %q missing: found=%v err=%v", keep, found, err)
+		}
+	}
+	if _, found, err := db.SemanticQueryGet(ctx, user, "q-000", "model"); err != nil || found {
+		t.Fatalf("oldest description survived: found=%v err=%v", found, err)
+	}
+	// Another user and another model are not touched.
+	other := createUser(t, db, "semantic-cap-other")
+	if err := db.SemanticQueryPut(ctx, other, "q-000", "model", vector); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := db.SemanticQueryGet(ctx, other, "q-000", "model"); err != nil || !found {
+		t.Fatalf("other user's row evicted: found=%v err=%v", found, err)
+	}
+	if err := db.SemanticQueryPut(ctx, user, "q-000", "other-model", vector); err != nil {
+		t.Fatal(err)
+	}
+	var otherModel int
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM semantic_queries WHERE user_id=$1 AND model='other-model'`, user).Scan(&otherModel); err != nil {
+		t.Fatal(err)
+	}
+	if otherModel != 1 {
+		t.Fatalf("other model rows = %d, want 1", otherModel)
+	}
+	// Re-putting an existing description refreshes it instead of duplicating.
+	if err := db.SemanticQueryPut(ctx, user, "q-latest", "model", vector); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM semantic_queries WHERE user_id=$1 AND model='model' AND description='q-latest'`, user).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != 1 {
+		t.Fatalf("re-put duplicated q-latest: %d rows", after)
 	}
 }
