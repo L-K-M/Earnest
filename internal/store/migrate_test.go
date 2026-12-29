@@ -190,3 +190,25 @@ func TestMigrationBindsOnlyLegacyRuleJobs(t *testing.T) {
 		t.Fatal("migration rebound a restored job", replay, legacy)
 	}
 }
+
+func TestMigrateRejectsDuplicateNumbers(t *testing.T) {
+	db := migrationDatabase(t)
+	ctx := t.Context()
+	// Two files sharing one number must fail the whole parse before any SQL
+	// runs: a duplicate number is a startup outage, never a silent skip.
+	files := fstest.MapFS{
+		"migrations/0001_first.sql":  {Data: []byte("CREATE TABLE first_table(id bigint)")},
+		"migrations/0001_second.sql": {Data: []byte("CREATE TABLE should_not_exist(id bigint)")},
+	}
+	if err := db.migrate(ctx, files); err == nil {
+		t.Fatal("duplicate migration number was accepted")
+	}
+	var mutated bool
+	if err := db.pool.QueryRow(ctx, "SELECT to_regclass('first_table') IS NOT NULL OR to_regclass('should_not_exist') IS NOT NULL").Scan(&mutated); err != nil || mutated {
+		t.Fatalf("duplicate-number set changed the database: %v %v", mutated, err)
+	}
+	var recorded int
+	if err := db.pool.QueryRow(ctx, "SELECT count(*) FROM schema_migrations").Scan(&recorded); err != nil || recorded != 0 {
+		t.Fatalf("ledger rows = %d, err %v", recorded, err)
+	}
+}
