@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 )
@@ -57,6 +58,10 @@ func (a *app) activity(ctx context.Context, args []string) error {
 		for _, group := range page.Groups {
 			items = append(items, group.Activities...)
 		}
+	}
+	if len(items) == 0 {
+		fmt.Fprintln(a.out, "no activity")
+		return nil
 	}
 	rows := tableRows(len(items))
 	for _, item := range items {
