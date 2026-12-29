@@ -1,141 +1,114 @@
 // @vitest-environment jsdom
-import {afterEach, describe, expect, it} from 'vitest'
-import {cleanup, fireEvent, render, screen} from '@testing-library/react'
-import type {Entry} from './reader'
-import type {FrontStory} from './front'
-import {colophonLines, setColophonShown} from './colophon'
+import {afterEach, describe, expect, it, vi} from 'vitest'
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react'
+import {colophonLines, setColophonShown, TYPEFACE_NAME} from './colophon'
 import {Colophon} from './Colophon'
 
-function entry(id: number, feedID: number, overrides: Partial<Entry> = {}): Entry {
-  return {id, title: `Story ${id}`, url: `https://example.test/${id}`, subscription_id: feedID, feed_id: feedID, deleted: false, state: {}, ...overrides} as Entry
-}
-function story(id: string, coverage: {feedID: number; source: string; deleted?: boolean}[]): FrontStory {
-  const first = coverage[0]
-  const representative = entry(Number(id.replace(/\D/g, '')) || 1, first.feedID, {deleted: first.deleted})
-  return {
-    id,
-    entry: representative,
-    source_title: first.source,
-    published_at: '2026-11-12T09:00:00Z',
-    feed_count: new Set(coverage.map(item => item.feedID)).size,
-    excerpt: '',
-    coverage: coverage.map((item, index) => ({entry: entry(index + 1, item.feedID, {deleted: item.deleted}), source_title: item.source})),
-  }
-}
-
-afterEach(() => {cleanup(); localStorage.clear()})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  localStorage.clear()
+  // Reset the in-memory choice to the default (shown) with working storage.
+  setColophonShown(true)
+})
 
 describe('colophonLines', () => {
-  it('says nothing about an empty edition', () => {
-    expect(colophonLines([], 'daily')).toEqual([])
+  it('names the daily edition and the hour it was set', () => {
+    const lines = colophonLines('daily', '2026-12-29T07:12:00Z', 'serif')
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(/^Today’s edition, set at .+ on your own server\.$/)
+    expect(lines[1]).toBe('Set in Serif, drawn from your feeds alone.')
   })
 
-  it('counts stories and distinct feeds over the daily window', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'Harbour Notes'}]),
-      story('entry:2', [{feedID: 2, source: 'Night Ferry'}, {feedID: 3, source: 'Bread Diary'}]),
-    ], 'daily')
-    expect(lines[0]).toBe('2 stories from 3 feeds over the past 24 hours.')
+  it('names the weekly edition', () => {
+    const lines = colophonLines('weekly', '2026-12-29T07:12:00Z', 'serif')
+    expect(lines[0]).toMatch(/^This week’s edition, set at .+ on your own server\.$/)
   })
 
-  it('uses the weekly window and singular forms', () => {
-    const lines = colophonLines([story('entry:1', [{feedID: 1, source: 'Harbour Notes'}])], 'weekly')
-    expect(lines[0]).toBe('1 story from 1 feed over the past 7 days.')
-    expect(lines).toHaveLength(1)
+  it('formats the hour in the reader’s locale', () => {
+    const lines = colophonLines('daily', '2026-12-29T07:12:00Z', 'serif')
+    const expected = new Date('2026-12-29T07:12:00Z').toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'})
+    expect(lines[0]).toContain(`set at ${expected} `)
   })
 
-  it('counts a story covered by one feed twice as one feed', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'Harbour Notes'}, {feedID: 1, source: 'Harbour Notes'}]),
-    ], 'daily')
-    expect(lines[0]).toBe('1 story from 1 feed over the past 24 hours.')
-    expect(lines.some(line => line.includes('more than one feed'))).toBe(false)
+  it('omits the hour when the timestamp is unusable', () => {
+    const lines = colophonLines('daily', 'not-a-date', 'serif')
+    expect(lines[0]).toBe('Today’s edition, set on your own server.')
   })
 
-  it('notes stories that appear in more than one feed', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'A'}, {feedID: 2, source: 'B'}]),
-      story('entry:2', [{feedID: 3, source: 'C'}]),
-    ], 'daily')
-    expect(lines).toContain('1 story appears in more than one feed.')
+  it('names each typeface choice as Settings does', () => {
+    expect(TYPEFACE_NAME.serif).toBe('Serif')
+    expect(TYPEFACE_NAME.sans).toBe('Sans serif')
+    expect(TYPEFACE_NAME.dyslexic).toBe('the dyslexia-friendly face')
+    expect(colophonLines('daily', '2026-12-29T07:12:00Z', 'sans')[1]).toBe('Set in Sans serif, drawn from your feeds alone.')
+    expect(colophonLines('daily', '2026-12-29T07:12:00Z', 'dyslexic')[1]).toBe('Set in the dyslexia-friendly face, drawn from your feeds alone.')
   })
 
-  it('ignores deleted coverage when counting', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'A'}, {feedID: 2, source: 'B', deleted: true}]),
-    ], 'daily')
-    expect(lines[0]).toBe('1 story from 1 feed over the past 24 hours.')
-    expect(lines.some(line => line.includes('more than one feed'))).toBe(false)
-  })
-
-  it('names a unique most-covered source with at least two stories', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'Harbour Notes'}]),
-      story('entry:2', [{feedID: 1, source: 'Harbour Notes'}, {feedID: 2, source: 'Night Ferry'}]),
-      story('entry:3', [{feedID: 3, source: 'Bread Diary'}]),
-    ], 'daily')
-    expect(lines).toContain('Most coverage: Harbour Notes (2 stories).')
-  })
-
-  it('names two tied leaders and stays silent about three or more', () => {
-    const tied = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'A'}]),
-      story('entry:2', [{feedID: 2, source: 'B'}]),
-      story('entry:3', [{feedID: 1, source: 'A'}, {feedID: 2, source: 'B'}]),
-    ], 'daily')
-    expect(tied).toContain('Most coverage: A and B (2 stories each).')
-    const three = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'A'}, {feedID: 2, source: 'B'}, {feedID: 3, source: 'C'}]),
-      story('entry:2', [{feedID: 1, source: 'A'}, {feedID: 2, source: 'B'}, {feedID: 3, source: 'C'}]),
-    ], 'daily')
-    expect(three.some(line => line.startsWith('Most coverage'))).toBe(false)
-  })
-
-  it('stays silent when every source has a single story', () => {
-    const lines = colophonLines([
-      story('entry:1', [{feedID: 1, source: 'A'}]),
-      story('entry:2', [{feedID: 2, source: 'B'}]),
-    ], 'daily')
-    expect(lines.some(line => line.startsWith('Most coverage'))).toBe(false)
+  it('never counts stories or feeds', () => {
+    const lines = colophonLines('daily', '2026-12-29T07:12:00Z', 'serif').join(' ')
+    expect(lines).not.toMatch(/\d+ stor/)
+    expect(lines).not.toMatch(/\d+ feed/)
   })
 })
 
 describe('Colophon', () => {
-  const stories = [
-    story('entry:1', [{feedID: 1, source: 'Harbour Notes'}]),
-    story('entry:2', [{feedID: 1, source: 'Harbour Notes'}, {feedID: 2, source: 'Night Ferry'}]),
-  ]
+  const setAt = '2026-12-29T07:12:00Z'
 
-  it('renders the heading, the lines and its own switch', () => {
-    render(<Colophon stories={stories} period="daily" />)
+  it('renders the heading, the two lines and its own switch', () => {
+    render(<Colophon period="daily" setAt={setAt} font="serif" />)
     expect(screen.getByRole('heading', {name: 'Colophon'})).toBeTruthy()
-    expect(screen.getByText('2 stories from 2 feeds over the past 24 hours.')).toBeTruthy()
-    expect(screen.getByText('1 story appears in more than one feed.')).toBeTruthy()
-    expect(screen.getByText('Most coverage: Harbour Notes (2 stories).')).toBeTruthy()
+    expect(screen.getByText(/^Today’s edition, set at .+ on your own server\.$/)).toBeTruthy()
+    expect(screen.getByText('Set in Serif, drawn from your feeds alone.')).toBeTruthy()
     expect(screen.getByRole('button', {name: 'Hide this colophon'})).toBeTruthy()
   })
 
-  it('renders nothing when the edition is empty', () => {
-    const {container} = render(<Colophon stories={[]} period="daily" />)
+  it('renders nothing without an edition time', () => {
+    const {container} = render(<Colophon period="daily" setAt="" font="serif" />)
     expect(container.firstChild).toBeNull()
   })
 
   it('hides itself and remembers the choice in this browser', () => {
-    const first = render(<Colophon stories={stories} period="daily" />)
+    const first = render(<Colophon period="daily" setAt={setAt} font="serif" />)
     fireEvent.click(screen.getByRole('button', {name: 'Hide this colophon'}))
     expect(first.container.firstChild).toBeNull()
     expect(localStorage.getItem('earnest.colophon')).toBe('hidden')
     cleanup()
-    const second = render(<Colophon stories={stories} period="daily" />)
+    const second = render(<Colophon period="daily" setAt={setAt} font="serif" />)
     expect(second.container.firstChild).toBeNull()
   })
 
-  it('comes back when the choice is reset', () => {
-    setColophonShown(false)
-    cleanup()
-    setColophonShown(true)
-    render(<Colophon stories={stories} period="daily" />)
+  it('keeps the choice in memory for the visit when storage is blocked', () => {
+    // Private mode and denied cookies make every storage access throw; the
+    // hide button must still work and the choice must survive a remount.
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('blocked') })
+    const first = render(<Colophon period="daily" setAt={setAt} font="serif" />)
     expect(screen.getByRole('heading', {name: 'Colophon'})).toBeTruthy()
-    expect(localStorage.getItem('earnest.colophon')).toBeNull()
+    fireEvent.click(screen.getByRole('button', {name: 'Hide this colophon'}))
+    expect(first.container.firstChild).toBeNull()
+    cleanup()
+    const second = render(<Colophon period="daily" setAt={setAt} font="serif" />)
+    expect(second.container.firstChild).toBeNull()
+    // Showing again works too, still without storage.
+    setColophonShown(true)
+    cleanup()
+    const third = render(<Colophon period="daily" setAt={setAt} font="serif" />)
+    expect(screen.getByRole('heading', {name: 'Colophon'})).toBeTruthy()
+    expect(third.container.firstChild).not.toBeNull()
+  })
+
+  it('lets a storage event from another tab win over the in-memory choice', () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+    setColophonShown(false)
+    render(<Colophon period="daily" setAt={setAt} font="serif" />)
+    expect(document.querySelector('.front-colophon')).toBeNull()
+    // Another tab chose to show it; storage works again there and here.
+    // act flushes the store refresh, which React batches outside its own events.
+    vi.restoreAllMocks()
+    localStorage.removeItem('earnest.colophon')
+    act(() => { window.dispatchEvent(new Event('storage')) })
+    expect(screen.getByRole('heading', {name: 'Colophon'})).toBeTruthy()
   })
 })

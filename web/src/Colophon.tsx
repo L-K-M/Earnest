@@ -1,14 +1,15 @@
-import type {FrontPeriod, FrontStory} from './front'
+import type {FrontPeriod} from './front'
+import type {ReadingSettings} from './Settings'
 import {colophonLines, setColophonShown, useColophonShown} from './colophon'
 
-// The paper's last word: a quiet colophon at the end of the front page, in
-// the voice of a small newspaper. It counts only what the edition on screen
-// contains, shows itself only when there is something to say, and carries its
-// own switch so it never shows itself unasked twice.
-export function Colophon({stories, period}: {stories: FrontStory[]; period: FrontPeriod}) {
+// The paper's last word: a quiet colophon at the end of the front page that
+// says how the edition was made, in the voice of a small newspaper. It shows
+// itself only when there is an edition to speak of, and carries its own
+// switch so it never shows itself unasked twice.
+export function Colophon({period, setAt, font}: {period: FrontPeriod; setAt: string; font: ReadingSettings['font']}) {
   const shown = useColophonShown()
-  const lines = colophonLines(stories, period)
-  if (!shown || lines.length === 0) return null
+  if (!shown || !setAt) return null
+  const lines = colophonLines(period, setAt, font)
   return <section className="front-colophon" aria-label="Colophon">
     <h3>Colophon</h3>
     {lines.map(line => <p key={line}>{line}</p>)}

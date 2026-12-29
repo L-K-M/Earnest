@@ -612,6 +612,11 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
 .front-source {font-weight: 600}
 .front-read {display: inline-flex; align-items: center; gap: .2rem; color: var(--green); font-weight: 600}
 .front-claim, .front-excerpt {margin: 0; font-family: var(--font-read); font-size: var(--step-0); line-height: 1.5}
+/* The paper is set in the typeface the reader chose, as the reader is; the
+   colophon says so, so the choice must show on this page too. Serif is the
+   default and leaves every rule above untouched. */
+.front[data-font=sans] :is(.front-title, .front-section-name, .front-headline, .front-claim, .front-excerpt, .front-colophon h3, .empty-state h2) {font-family: var(--font-ui)}
+.front[data-font=dyslexic] :is(.front-title, .front-section-name, .front-headline, .front-claim, .front-excerpt, .front-colophon h3, .empty-state h2) {font-family: Verdana, Arial, sans-serif}
 .front-excerpt {color: var(--ink)}
 .front-attribution, .front-provenance, .front-notice {margin: 0; font-size: var(--step--1); color: var(--ink-muted)}
 .front-citations {display: grid; gap: var(--s1); justify-items: start}

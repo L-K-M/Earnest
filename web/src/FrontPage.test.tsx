@@ -61,7 +61,7 @@ function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: Reade
   const onOpen = vi.fn()
   const onSelect = vi.fn()
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  const view = render(<QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" /></QueryClientProvider>)
   return {client, onOpen, onSelect, write, actions: reader, container: view.container}
 }
 
@@ -159,7 +159,7 @@ describe('front page rendering', () => {
 
   it('renders text only when the picture is absent or fails', async () => {
     current = page('rev-1', [story('entry:9', 'No picture', {image_url: undefined})])
-    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" /></QueryClientProvider>)
+    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" font="serif" /></QueryClientProvider>)
     await screen.findByText('No picture')
     expect(container.querySelector('img.front-image')).toBeNull()
     cleanup()

@@ -749,7 +749,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     </div>
     case 'front': return <div className={`panes${reading ? ' reading' : ''}`}>
       <div id="article-list" className="list-pane" inert={compact && reading}>
-        <FrontPage key={`${userID}:${route.period}`} period={route.period} userID={userID} actions={actions} selected={current} onSelect={setSelected} onOpen={openFront} since={since} sessionStart={sessionStart} />
+        <FrontPage key={`${userID}:${route.period}`} period={route.period} userID={userID} actions={actions} selected={current} onSelect={setSelected} onOpen={openFront} since={since} sessionStart={sessionStart} font={settings.font} />
       </div>
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}
       <div className="reader-pane">{readerPane()}</div>
