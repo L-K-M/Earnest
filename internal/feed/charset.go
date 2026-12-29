@@ -2,10 +2,12 @@ package feed
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
@@ -98,46 +100,40 @@ func neutraliseXMLDeclaration(data []byte) []byte {
 	return out
 }
 
-// rejectDTD refuses documents containing a DTD or entity declarations.
-// encoding/xml never expands custom entities, but rejecting the constructs
-// outright removes any dependence on that behaviour and keeps external entity
+// rejectDTD refuses DTD and entity declarations. It walks the token stream
+// instead of scanning raw bytes, so a literal "<!DOCTYPE" or "<!ENTITY"
+// inside a CDATA section, comment or escaped text is character data, not a
+// declaration, and does not reject the document: publishers wrap whole HTML
+// pages in CDATA, doctype included. Go's decoder never expands entities
+// beyond the five predefined ones, but rejecting the declarations outright
+// removes any dependence on that behaviour and keeps external entity
 // references from being interpreted by future readers of the code.
-func rejectDTD(data []byte) error {
-	if containsFold(data, "<!DOCTYPE") || containsFold(data, "<!ENTITY") {
-		return ErrDTD
+//
+// data must already be decoded to UTF-8. A parse error is not reported here;
+// the real parse that follows reports it.
+func rejectDTD(data []byte, deadline time.Time) error {
+	dec := newXMLDecoder(data)
+	tokens := 0
+	for {
+		if tokens%parseCheckInterval == 0 && !deadline.IsZero() && time.Now().After(deadline) {
+			return ErrParseTimeout
+		}
+		tok, err := dec.Token()
+		tokens++
+		if err != nil {
+			return nil
+		}
+		if d, ok := tok.(xml.Directive); ok && isDTDDeclaration(string(d)) {
+			return ErrDTD
+		}
 	}
-	return nil
 }
 
-// containsFold reports whether needle occurs in haystack case-insensitively.
-// It only folds ASCII letters, which is enough for XML keywords.
-func containsFold(haystack []byte, needle string) bool {
-	if len(needle) == 0 || len(haystack) < len(needle) {
-		return false
-	}
-	lower := make([]byte, len(needle))
-	for j := range needle {
-		c := needle[j]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		lower[j] = c
-	}
-	for i := 0; i+len(lower) <= len(haystack); i++ {
-		same := true
-		for j, n := range lower {
-			h := haystack[i+j]
-			if 'A' <= h && h <= 'Z' {
-				h += 'a' - 'A'
-			}
-			if h != n {
-				same = false
-				break
-			}
-		}
-		if same {
-			return true
-		}
-	}
-	return false
+// isDTDDeclaration reports whether a directive's text is a DOCTYPE or a
+// standalone ENTITY declaration. The internal subset of a DOCTYPE arrives
+// inside its one directive token, so the DOCTYPE prefix covers the ENTITY,
+// ELEMENT and ATTLIST declarations it contains.
+func isDTDDeclaration(s string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(s))
+	return strings.HasPrefix(upper, "DOCTYPE") || strings.HasPrefix(upper, "ENTITY")
 }
