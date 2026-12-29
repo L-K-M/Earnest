@@ -27,6 +27,19 @@ it('starts at the existing widths and saves each pane independently across remou
   expect(restored.current.list.value).toBe(432)
 })
 
+it('reports the reader width left by the navigation and list panes', () => {
+  const {result, rerender} = renderHook(({narrow}) => usePaneWidths(narrow), {initialProps: {narrow: false}})
+  act(() => viewport(1100))
+  expect(result.current.readerWidth).toBe(420)
+  act(() => viewport(1024))
+  rerender({narrow: true})
+  expect(result.current.readerWidth).toBe(592)
+  act(() => result.current.list.onChange(304))
+  act(() => viewport(1200))
+  rerender({narrow: false})
+  expect(result.current.readerWidth).toBe(648)
+})
+
 it('reserves reader space without overwriting preferred widths when the window shrinks', () => {
   localStorage.setItem(key, JSON.stringify({navigation: 480, list: 720}))
   const {result, rerender} = renderHook(({narrow}) => usePaneWidths(narrow), {initialProps: {narrow: false}})

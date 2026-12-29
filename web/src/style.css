@@ -256,6 +256,14 @@ dd {margin: 0}
 .panes > .resize-handle {left: calc(var(--list-width) - 4px); right: auto}
 .list-pane {display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--line); background: var(--paper); container: list / inline-size}
 .reader-pane {display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); container: reader / inline-size}
+/* When the article column is narrower than a comfortable measure, reading
+   uses the whole workspace. The list stays mounted underneath, so Back
+   restores its scroll position and selection. */
+.panes.overlay-reader.reading {grid-template-columns: minmax(0, 1fr)}
+.panes.overlay-reader.reading > .resize-handle {display: none}
+.panes.overlay-reader.reading .list-pane, .panes.overlay-reader.reading .reader-pane {grid-area: 1 / 1}
+.panes.overlay-reader.reading .list-pane {border-right: 0}
+.panes.overlay-reader.reading .reader-pane {z-index: 1}
 
 .river {display: flex; flex-direction: column; flex: 1; min-height: 0}
 .pane-header {display: grid; gap: var(--s1); padding: var(--s3) var(--s3) var(--s2) var(--s4); border-bottom: 1px solid var(--line)}
@@ -502,7 +510,6 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   .list-pane, .reader-pane {grid-area: 1 / 1}
   .list-pane {border-right: 0}
   .panes:not(.reading) .reader-pane {display: none}
-  .panes.reading .reader-pane {z-index: 1}
   .app.is-reading .topbar {display: none}
   .reader-toolbar {padding-top: max(var(--s1), env(safe-area-inset-top))}
   .article-header {padding-top: var(--s5)}
@@ -523,9 +530,7 @@ dialog::backdrop {background: rgb(10 10 8 / .42)}
   @starting-style { dialog.drawer[open] {translate: -100% 0} }
   dialog[open]::backdrop {transition: background-color .2s ease}
   @starting-style { dialog[open]::backdrop {background-color: transparent} }
-  @media (max-width: 759px) {
-    .panes.reading .reader-pane {animation: slide-in .2s ease}
-  }
+  .panes.overlay-reader.reading .reader-pane {animation: slide-in .2s ease}
 }
 @keyframes shimmer {to {translate: 100% 0}}
 @keyframes slide-in {from {translate: 2.5rem 0; opacity: .6}}
