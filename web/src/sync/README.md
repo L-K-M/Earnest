@@ -19,7 +19,8 @@ network access is injected through the shared request seam.
   Cursor/change replay, atomic contiguous pages, higher-revision merges
   (entries/objects whole; states per register), outbox coalescing with
   immutable in-flight groups, generation-aware acknowledgement, pending
-  overlay, 30-day intent expiry, snapshots.
+  overlay indexed by entry (a long offline outbox cannot turn every state
+  read into a full scan), 30-day intent expiry, snapshots.
 - `model.ts`: `Model`: in-memory port of the server's `internal/syncmodel`,
   used by tests to simulate every server-only vector step.
 - `store.ts`: `SyncStore`: `IdbSyncStore` and `MemorySyncStore`. The cursor,

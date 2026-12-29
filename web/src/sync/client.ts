@@ -171,6 +171,14 @@ export class SyncClient {
   private positions = new Map<string, Position>();
   private pending: OutboxEntry[] = [];
   private journal: Journal;
+  // Index over pending, rebuilt lazily after structural changes: write
+  // indices by principal:entry in pending order, range indices in pending
+  // order, and the op id set. state() and queueWrite() read through it, so a
+  // long offline outbox cannot turn every state read into a full scan.
+  private indexDirty = true;
+  private pendingByEntry = new Map<string, number[]>();
+  private pendingRanges: number[] = [];
+  private pendingOpIds = new Set<string>();
 
   constructor(cursor: Revision) {
     this.cursor = { ...cursor };
@@ -185,8 +193,32 @@ export class SyncClient {
     for (const o of s.objects) c.objects.set(objectKey(o.kind, o.id), { ...o });
     for (const p of s.positions) c.positions.set(positionKey(p.principal, p.view), { ...p });
     c.pending = s.pending.map((e) => ({ item: clonePending(e.item), inflight: e.inflight }));
+    c.indexDirty = true;
     c.checkpoint();
     return c;
+  }
+
+  // ensureIndex rebuilds the pending index after any structural change.
+  // Mutations only mark it dirty, so a batch of acknowledgements pays one
+  // rebuild on the next read instead of one per removed operation.
+  private ensureIndex(): void {
+    if (!this.indexDirty) return;
+    this.pendingByEntry = new Map();
+    this.pendingRanges = [];
+    this.pendingOpIds = new Set();
+    for (let i = 0; i < this.pending.length; i++) {
+      const item = this.pending[i].item;
+      this.pendingOpIds.add(pendingOperation(item).opId);
+      if (item.kind === "range") {
+        this.pendingRanges.push(i);
+        continue;
+      }
+      const key = stateKey(item.write.principal, item.write.entryId);
+      const list = this.pendingByEntry.get(key);
+      if (list === undefined) this.pendingByEntry.set(key, [i]);
+      else list.push(i);
+    }
+    this.indexDirty = false;
   }
 
   private freshJournal(): Journal {
@@ -228,6 +260,7 @@ export class SyncClient {
     this.cursor = j.cursor;
     this.positions = j.positions;
     this.pending = j.pending;
+    this.indexDirty = true;
     this.checkpoint();
   }
 
@@ -409,7 +442,8 @@ export class SyncClient {
   }
 
   private hasOpId(id: string): boolean {
-    return this.pending.some((e) => pendingOperation(e.item).opId === id);
+    this.ensureIndex();
+    return this.pendingOpIds.has(id);
   }
 
   // queue coalesces register intent per principal, entry and register,
@@ -443,17 +477,22 @@ export class SyncClient {
   }
 
   private queueWrite(w: Write): void {
-    for (let i = 0; i < this.pending.length; i++) {
-      const e = this.pending[i];
-      if (e.inflight || e.item.kind !== "write") continue;
-      const previous = e.item.write;
-      if (previous.principal === w.principal && previous.entryId === w.entryId && previous.register === w.register) {
-        w.base = { ...previous.base };
-        this.pending.splice(i, 1);
-        break;
+    this.ensureIndex();
+    const indices = this.pendingByEntry.get(stateKey(w.principal, w.entryId));
+    if (indices !== undefined) {
+      for (const i of indices) {
+        const e = this.pending[i];
+        if (e.inflight || e.item.kind !== "write") continue;
+        const previous = e.item.write;
+        if (previous.register === w.register) {
+          w.base = { ...previous.base };
+          this.pending.splice(i, 1);
+          break;
+        }
       }
     }
     this.pending.push({ item: { kind: "write", write: w }, inflight: false });
+    this.indexDirty = true;
   }
 
   // queueRange retains receipt-resolved boundaries, original clocks and
@@ -493,6 +532,7 @@ export class SyncClient {
       item: { kind: "range", range: { write: { ...w, base: { ...w.base } }, scope: { kind: r.scope.kind, ids: [...r.scope.ids] }, throughSeq: r.throughSeq } },
       inflight: false,
     });
+    this.indexDirty = true;
   }
 
   // outbox returns a deep copy of every pending item, queued and in-flight.
@@ -537,6 +577,7 @@ export class SyncClient {
 
   private removeOpId(opId: string): void {
     this.pending = this.pending.filter((e) => pendingOperation(e.item).opId !== opId);
+    this.indexDirty = true;
   }
 
   // acknowledge applies a batch response captured under requestGeneration.
@@ -599,6 +640,7 @@ export class SyncClient {
       }
       return true;
     });
+    this.indexDirty = true;
     return dropped;
   }
 
@@ -616,29 +658,44 @@ export class SyncClient {
     }
   }
 
-  // state is server state plus the pending overlay.
+  // state is server state plus the pending overlay. Writes are read through
+  // the per-entry index and merged with the range indices in pending order,
+  // so the cost is the entry's own intent plus the ranges, not the outbox.
   state(principal: bigint, entry: bigint): State {
     const s = cloneState(this.serverState(principal, entry));
     const e = this.entries.get(entry);
     if (e === undefined || e.deleted) return s;
-    for (const { item } of this.pending) {
-      const w = pendingOperation(item);
-      if (item.kind === "range") {
-        if (w.principal === principal && this.rangeContains(item.range, e)) s.seen.value = SEEN_VALUE;
+    this.ensureIndex();
+    const writes = this.pendingByEntry.get(stateKey(principal, entry)) ?? [];
+    const ranges = this.pendingRanges;
+    if (writes.length === 0 && ranges.length === 0) return s;
+    let wi = 0;
+    let ri = 0;
+    while (wi < writes.length || ri < ranges.length) {
+      const wIdx = wi < writes.length ? writes[wi] : -1;
+      const rIdx = ri < ranges.length ? ranges[ri] : -1;
+      if (rIdx !== -1 && (wIdx === -1 || rIdx < wIdx)) {
+        const item = this.pending[rIdx].item;
+        if (item.kind === "range" && item.range.write.principal === principal && this.rangeContains(item.range, e)) s.seen.value = SEEN_VALUE;
+        ri++;
         continue;
       }
-      if (w.principal !== principal || w.entryId !== entry) continue;
-      switch (w.register) {
-        case SEEN:
-          s.seen.value = w.value;
-          if (w.value === UNSEEN && s.shelf.value === DONE) s.shelf.value = "none";
-          break;
-        case SHELF:
-          s.shelf.value = w.value;
-          break;
-        default:
-          s.kept.value = w.value;
+      const item = this.pending[wIdx].item;
+      if (item.kind === "write") {
+        const w = item.write;
+        switch (w.register) {
+          case SEEN:
+            s.seen.value = w.value;
+            if (w.value === UNSEEN && s.shelf.value === DONE) s.shelf.value = "none";
+            break;
+          case SHELF:
+            s.shelf.value = w.value;
+            break;
+          default:
+            s.kept.value = w.value;
+        }
       }
+      wi++;
     }
     return s;
   }
