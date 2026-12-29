@@ -146,12 +146,18 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 					break
 				}
 				if err != nil {
-					return processed, err
+					if deferErr := s.deferEmbedding(ctx, entry, model); deferErr != nil {
+						return processed, deferErr
+					}
+					continue
 				}
 				dims, values = vector.SourceDimensions, vector.Values
 			}
 			if err := s.store.EmbedSave(ctx, entry, model, hash[:], dims, values); err != nil {
 				return processed, err
+			}
+			if _, err := s.store.Pool().Exec(ctx, `DELETE FROM jobs WHERE unique_key=$1 AND kind='embed'`, embeddingRetryKey(entry.ID)); err != nil {
+				return processed, fmt.Errorf("clear embedding retry: %w", err)
 			}
 			processed++
 		}
