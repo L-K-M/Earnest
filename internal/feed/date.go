@@ -103,6 +103,10 @@ var (
 	parenTailRE   = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 	epochSecsRE   = regexp.MustCompile(`^[0-9]{10}$`)
 	epochMillisRE = regexp.MustCompile(`^[0-9]{13}$`)
+	// weekdayCommaRE matches a leading weekday token, optionally ending in a
+	// full stop, followed by a comma, so a month name ("Jan 2, 2006") is never
+	// stripped. Only used as a fallback after every layout failed.
+	weekdayCommaRE = regexp.MustCompile(`^[\p{L}]{2,10}\.?,\s*`)
 )
 
 // buildNamedZoneRE compiles the alternation from the map keys, longest first,
@@ -149,6 +153,21 @@ func parseDate(raw string) *time.Time {
 		if err == nil {
 			t = t.UTC()
 			return &t
+		}
+	}
+	// A leading weekday the layouts do not recognise makes every weekday
+	// layout fail: Go only knows English weekday names, but feeds in other
+	// languages send localized ones (German "Fr,", "Mo,") and some English
+	// feeds send a wrong weekday. Go ignores weekday consistency when it
+	// recognises the name, so retry with a leading "Word," stripped; layouts
+	// without a weekday then match.
+	if stripped := weekdayCommaRE.ReplaceAllString(s, ""); stripped != s {
+		for _, layout := range dateLayouts {
+			t, err := time.Parse(layout, stripped)
+			if err == nil {
+				t = t.UTC()
+				return &t
+			}
 		}
 	}
 	return nil

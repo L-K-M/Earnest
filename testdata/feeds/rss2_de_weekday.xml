@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel><title>Beispiel Zeitung</title><link>https://zeitung.example.de</link><language>de</language>
+<item><title>Märkte in Köln</title><link>https://zeitung.example.de/artikel/1</link><guid>https://zeitung.example.de/artikel/1</guid>
+<pubDate>Fr, 23 Jan 2026 06:00:00 +0100</pubDate>
+<description>Die Kölner Märkte melden steigende Preise.</description></item>
+</channel></rss>
