@@ -172,6 +172,23 @@ describe('front page rendering', () => {
     fireEvent.error(image!)
     await waitFor(() => expect(brokenContainer.querySelector('img.front-image')).toBeNull())
   })
+
+  it('keeps section ids distinct when two names sanitize alike', async () => {
+    current = {
+      ...page('rev-1', []),
+      sections: [
+        {name: 'World News', stories: [story('entry:1', 'First story')]},
+        {name: 'World-News', stories: [story('entry:2', 'Second story')]},
+      ],
+    }
+    mount()
+    await screen.findByText('First story')
+    const sections = [...document.querySelectorAll('.front-section')]
+    expect(sections).toHaveLength(2)
+    const ids = sections.map(section => section.getAttribute('aria-labelledby'))
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids) expect(document.getElementById(id!)).not.toBeNull()
+  })
 })
 
 describe('front page opening and refresh', () => {
