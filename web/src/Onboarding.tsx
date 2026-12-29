@@ -203,11 +203,11 @@ export function Onboarding({onComplete}: {onComplete: () => void}) {
   }
 
   return <section className="card" aria-labelledby="mode-title"><p className="step muted">Step 3 of 3</p><h2 id="mode-title" ref={heading} tabIndex={-1}>How do you like to read?</h2>
-    <p>Front page brings together today's and this week's stories across your feeds. All articles lets you browse chronologically. These preferences apply to river lists.</p>
+    <p>Front page always shows today's and this week's stories across your feeds. River lists, including All articles, use the settings below.</p>
     <form onSubmit={start}>
-      <fieldset><legend>Reading mode</legend>
-        <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'river'} onChange={() => setSettings({...settings, reading_mode: 'river'})} /> A river that ends: resume where you left off; what you skip stays searchable.</label>
-        <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'unread_counts'} onChange={() => setSettings({...settings, reading_mode: 'unread_counts'})} /> Unread counts: every feed keeps a count until you clear it.</label>
+      <fieldset><legend>River lists</legend>
+        <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'river'} onChange={() => setSettings({...settings, reading_mode: 'river'})} /> Resume where you left off: what you skip stays searchable.</label>
+        <label><input type="radio" name="reading_mode" checked={settings.reading_mode === 'unread_counts'} onChange={() => setSettings({...settings, reading_mode: 'unread_counts'})} /> Keep unread counts: every feed keeps a count until you clear it.</label>
       </fieldset>
       {settings.reading_mode === 'river' && <label>Days Today feeds stay in the river<input type="number" min={1} max={365} value={settings.today_decay_days} onChange={e => {
         const today_decay_days = e.target.valueAsNumber

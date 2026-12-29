@@ -84,11 +84,11 @@ export function Settings({settings, onSaved}: {settings: ReadingSettings; onSave
     finally { setSaving(false) }
   }
   return <form onSubmit={save} onChange={() => setSaved(false)}><h2>Reading settings</h2>
-    <label>Reading mode<select value={draft.reading_mode} onChange={e => setDraft({...draft, reading_mode: e.target.value as ReadingSettings['reading_mode']})}><option value="river">A river that ends</option><option value="unread_counts">Unread counts</option></select></label>
+    <label>River lists<select value={draft.reading_mode} onChange={e => setDraft({...draft, reading_mode: e.target.value as ReadingSettings['reading_mode']})}><option value="river">Resume where you left off</option><option value="unread_counts">Keep unread counts</option></select></label>
     <label><input type="checkbox" checked={draft.show_only_unread ?? false} onChange={e => setDraft({...draft, show_only_unread: e.target.checked})} aria-describedby="unread-mode-help" /> Show only unread by default</label>
     <p id="unread-mode-help" className="muted">Show all and Show only unread above the article list let you switch for the current tab; reloading or signing out restores this default. Read articles stay in the current list until you reopen or refresh it. Front page, Later, Kept, Done and search include read articles.</p>
     <label>Days Today feeds stay in the river<NumberField value={draft.today_decay_days} onChange={today_decay_days => setDraft({...draft, today_decay_days})} min={1} max={365} required /></label>
-    <p className="muted">Cadence and retention apply to river lists. Front page always covers the past 24 hours or 7 days across your unmuted feeds.</p>
+    <p className="muted">These settings change river lists such as All articles. Front page always covers the past 24 hours or 7 days across your unmuted feeds.</p>
     <label><input type="checkbox" checked={draft.single_key_shortcuts} onChange={e => setDraft({...draft, single_key_shortcuts: e.target.checked})} /> Single-key shortcuts</label>
     <Typography value={draft} onChange={value => setDraft({...draft, ...value})} />
     <p className="button-row"><button className="primary" disabled={saving || !dirty}>{saving ? 'Saving…' : 'Save settings'}</button>{dirty && <button type="button" onClick={() => setDraft(settings)}>Discard changes</button>}{dirty ? <span className="muted">Unsaved changes</span> : saved && <span role="status" className="muted">Saved.</span>}</p>{error && <p role="alert">{error}</p>}
