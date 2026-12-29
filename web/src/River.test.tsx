@@ -42,6 +42,21 @@ function positionWrites(): number[] {
     .map(([, options]) => JSON.parse(String((options as RequestInit).body)).seq as number)
 }
 describe('river interactions', () => {
+  it('binds one window key listener and keeps it across rerenders', async () => {
+    const add = vi.spyOn(window, 'addEventListener')
+    const remove = vi.spyOn(window, 'removeEventListener')
+    mount()
+    await screen.findByText('Article 1')
+    const counts = () => ({
+      added: add.mock.calls.filter(call => String(call[0]) === 'keydown').length,
+      removed: remove.mock.calls.filter(call => String(call[0]) === 'keydown').length,
+    })
+    const initial = counts()
+    expect(initial.added).toBe(1)
+    fireEvent.click(screen.getByRole('button', {name: 'One per story'}))
+    expect(counts()).toEqual(initial)
+  })
+
   it.each([false,true])('does not mark rows seen merely because they render (reading: %s)', async reading => {
     vi.stubGlobal('IntersectionObserver', Observer)
     const {act}=mount(true,'disabled',entries[0],entries,[],reading)

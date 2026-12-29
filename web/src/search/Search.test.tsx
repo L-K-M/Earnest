@@ -288,3 +288,54 @@ it('marks the query terms in a snippet without interpreting its HTML',async () =
   expect(snippet.querySelectorAll('img')).toHaveLength(0)
   expect([...snippet.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['Funding'])
 })
+
+it('aborts a result lookup on unmount and never opens after the page is left',async () => {
+  let resolveEntries: (value: unknown) => void = () => {}
+  const entries = new Promise(resolve => { resolveEntries = resolve })
+  vi.mocked(request).mockImplementation(async (path) => {
+    if (path === '/v1/pipeline') return {embed:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[article]}
+    if (path.startsWith('/v1/entries?')) return entries
+    return {}
+  })
+  const onOpen = vi.fn()
+  const view = render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={onOpen}/></QueryClientProvider>)
+  await search()
+  fireEvent.click(screen.getByRole('button',{name:'Funding news'}))
+  await waitFor(() => expect(vi.mocked(request).mock.calls.some(([path]) => String(path).startsWith('/v1/entries?ids=4'))).toBe(true))
+  const call = vi.mocked(request).mock.calls.find(([path]) => String(path).startsWith('/v1/entries?ids=4'))!
+  const signal = (call[1] as RequestInit).signal!
+  expect(signal.aborted).toBe(false)
+  view.unmount()
+  expect(signal.aborted).toBe(true)
+  resolveEntries({entries:[{id:4,title:'Funding news'}]})
+  await entries
+  await Promise.resolve();await Promise.resolve()
+  expect(onOpen).not.toHaveBeenCalled()
+})
+
+it('ignores a late result when the route changed while it was loading',async () => {
+  history.replaceState({}, '', '/search?q=funding')
+  let resolveEntries: (value: unknown) => void = () => {}
+  const entries = new Promise(resolve => { resolveEntries = resolve })
+  vi.mocked(request).mockImplementation(async (path) => {
+    if (path === '/v1/pipeline') return {embed:'disabled'}
+    if (path.startsWith('/v1/search?')) return {matches:[article]}
+    if (path.startsWith('/v1/entries?')) return entries
+    return {}
+  })
+  const onOpen = vi.fn()
+  try {
+    render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Search onOpen={onOpen}/></QueryClientProvider>)
+    await search()
+    fireEvent.click(screen.getByRole('button',{name:'Funding news'}))
+    await waitFor(() => expect(vi.mocked(request).mock.calls.some(([path]) => String(path).startsWith('/v1/entries?ids=4'))).toBe(true))
+    history.pushState({}, '', '/feeds')
+    resolveEntries({entries:[{id:4,title:'Funding news'}]})
+    await entries
+    await Promise.resolve();await Promise.resolve()
+    expect(onOpen).not.toHaveBeenCalled()
+  } finally {
+    history.replaceState({}, '', '/')
+  }
+})

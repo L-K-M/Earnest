@@ -18,15 +18,29 @@ export function useSavedSearches(enabled=true) {
 function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string}) {
   const [error,setError] = useState('')
   const [opening,setOpening] = useState(false)
+  const alive = useRef(true)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => { alive.current = false; pending.current?.abort() }, [])
   async function open(id: number) {
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    // Remember where the click happened. If the reader leaves this page while
+    // the entry request is in flight, the late response must not open an
+    // article over the new route.
+    const landed = window.location.pathname + window.location.search
     setOpening(true);setError('')
     try {
-      const result = await request<components['schemas']['EntriesPage']>(`/v1/entries?ids=${id}`)
+      const result = await request<components['schemas']['EntriesPage']>(`/v1/entries?ids=${id}`, {signal: controller.signal})
+      if (!alive.current || controller.signal.aborted || window.location.pathname + window.location.search !== landed) return
       const entry = result.entries?.find(entry => entry.id === id)
       if (!entry) throw new Error('This article is no longer available.')
       onOpen(entry)
-    } catch(error) {setError(error instanceof Error ? error.message : 'Could not open article.')}
-    finally {setOpening(false)}
+    } catch(error) {
+      if (!alive.current || controller.signal.aborted) return
+      setError(error instanceof Error ? error.message : 'Could not open article.')
+    }
+    finally {if (pending.current === controller) { pending.current = null; if (alive.current) setOpening(false) }}
   }
   return <>{(['entry','agent_note'] as const).map(kind => <section key={kind} aria-label={kind === 'entry' ? 'Article matches' : 'Agent note matches'}><h3>{kind === 'entry' ? 'Articles' : 'Agent notes'}</h3><ul>{matches.filter(match => match.kind === kind).map(match => <li key={`${kind}:${match.entry_id}:${match.annotation_id ?? 0}`}>
     <button disabled={opening} onClick={() => {void open(match.entry_id)}}>{match.title || 'Untitled'}</button>
