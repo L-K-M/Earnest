@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,8 +124,14 @@ func checkActorQuery(ctx context.Context, q interface {
 	if a.UserID <= 0 || a.PrincipalID <= 0 {
 		return ErrUnauthorized
 	}
-	if !a.Has(scope) || (scope == ScopeFeedsWrite && a.Kind != PrincipalHuman) {
-		return ErrForbidden
+	if !a.Has(scope) {
+		if a.Kind == PrincipalAgent && !slices.Contains(AgentScopes, scope) {
+			return fmt.Errorf("scope %s is human-only and can never be granted to an agent token: %w", scope, ErrForbidden)
+		}
+		return fmt.Errorf("token lacks scope %s: %w", scope, ErrForbidden)
+	}
+	if scope == ScopeFeedsWrite && a.Kind != PrincipalHuman {
+		return fmt.Errorf("scope %s requires a human principal: %w", scope, ErrForbidden)
 	}
 	var ok bool
 	err := q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM principals WHERE id=$1 AND user_id=$2 AND kind=$3)", a.PrincipalID, a.UserID, string(a.Kind)).Scan(&ok)

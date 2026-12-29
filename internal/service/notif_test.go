@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -328,8 +329,8 @@ func TestNotificationRestoreAndMute(t *testing.T) {
 	if _, err := f.db.RotateGeneration(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.SendNotification(ctx, a, r); !errors.Is(err, ErrGone) {
-		t.Fatal("vector 19 replay accepted", err)
+	if _, err := f.s.SendNotification(ctx, a, r); !errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "may already have been delivered") || !strings.Contains(err.Error(), "new operation id") {
+		t.Fatalf("vector 19 replay accepted or unclear error: %v", err)
 	}
 	current := surfaceRequest(t, f, id, "accepted")
 	n, err := f.s.SendNotification(ctx, a, current)

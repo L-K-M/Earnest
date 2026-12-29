@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -534,6 +535,19 @@ func TestToolErrorPrivacy(t *testing.T) {
 		if got := safeToolError(domain); !errors.Is(got, domain) {
 			t.Fatalf("lost domain error: %v", got)
 		}
+	}
+}
+
+// Tool content must carry the actionable message only: no transaction wrapper,
+// no sentinel suffix, and errors.Is must still find the domain sentinel.
+func TestToolErrorMessageIsClean(t *testing.T) {
+	err := fmt.Errorf("transaction: %w", fmt.Errorf("stale database generation: fetch the current one: %w", service.ErrGone))
+	got := safeToolError(err)
+	if !errors.Is(got, service.ErrGone) {
+		t.Fatalf("lost domain error: %v", got)
+	}
+	if got.Error() != "stale database generation: fetch the current one" {
+		t.Fatalf("tool message = %q, want the clean detail", got.Error())
 	}
 }
 
