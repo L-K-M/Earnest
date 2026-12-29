@@ -30,12 +30,13 @@ type EntryRow struct {
 	Title          string
 	URL            string
 	Author         string
+	Enclosures     []byte
 	Rev            int64
 	Deleted        bool
 }
 
 const entryRowColumns = `e.id, s.id, e.feed_id, e.seq, e.first_seen_at, e.published_at, e.updated_at,
-	e.title, COALESCE(e.url, ''), e.author, COALESCE(er.rev, 0), e.deleted_at IS NOT NULL`
+	e.title, COALESCE(e.url, ''), e.author, e.enclosures, COALESCE(er.rev, 0), e.deleted_at IS NOT NULL`
 
 const entryRowJoin = `FROM entries e
 	JOIN subscriptions s ON s.feed_id = e.feed_id AND s.user_id = $1 AND s.deleted_at IS NULL
@@ -44,7 +45,7 @@ const entryRowJoin = `FROM entries e
 func scanEntryRow(row pgx.Row) (EntryRow, error) {
 	var r EntryRow
 	err := row.Scan(&r.ID, &r.SubscriptionID, &r.FeedID, &r.Seq, &r.FirstSeenAt,
-		&r.PublishedAt, &r.UpdatedAt, &r.Title, &r.URL, &r.Author, &r.Rev, &r.Deleted)
+		&r.PublishedAt, &r.UpdatedAt, &r.Title, &r.URL, &r.Author, &r.Enclosures, &r.Rev, &r.Deleted)
 	return r, err
 }
 

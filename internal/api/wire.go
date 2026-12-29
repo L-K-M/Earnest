@@ -8,6 +8,12 @@ import (
 )
 
 // Transport DTOs keep JSON names stable without adding transport tags to service.
+type enclosure struct {
+	URL    string `json:"url" doc:"Absolute http(s) address of the attached media or document."`
+	Type   string `json:"type,omitempty" doc:"Declared MIME type, when the publisher supplied one."`
+	Length int64  `json:"length,omitempty" doc:"Declared byte length, zero when the publisher omitted it."`
+}
+
 type entry struct {
 	ID             int64           `json:"id"`
 	SubscriptionID int64           `json:"subscription_id"`
@@ -20,6 +26,7 @@ type entry struct {
 	Blurb          *string         `json:"blurb,omitempty"`
 	URL            string          `json:"url"`
 	Author         string          `json:"author"`
+	Enclosures     []enclosure     `json:"enclosures,omitempty" doc:"Media and document attachments the publisher declared for the article."`
 	Rev            uint64          `json:"rev"`
 	Deleted        bool            `json:"deleted"`
 	State          syncmodel.State `json:"state"`
@@ -51,7 +58,11 @@ type tokenSecret struct {
 }
 
 func toEntry(e service.Entry) entry {
-	return entry{ID: e.ID, SubscriptionID: e.SubscriptionID, FeedID: e.FeedID, Seq: e.Seq, FirstSeenAt: e.FirstSeenAt, PublishedAt: e.PublishedAt, UpdatedAt: e.UpdatedAt, Title: e.Title, Blurb: e.Blurb, URL: e.URL, Author: e.Author, Rev: e.Rev, Deleted: e.Deleted, State: e.State, ThumbnailURL: e.ThumbnailURL}
+	enclosures := make([]enclosure, 0, len(e.Enclosures))
+	for _, item := range e.Enclosures {
+		enclosures = append(enclosures, enclosure{URL: item.URL, Type: item.Type, Length: item.Length})
+	}
+	return entry{ID: e.ID, SubscriptionID: e.SubscriptionID, FeedID: e.FeedID, Seq: e.Seq, FirstSeenAt: e.FirstSeenAt, PublishedAt: e.PublishedAt, UpdatedAt: e.UpdatedAt, Title: e.Title, Blurb: e.Blurb, URL: e.URL, Author: e.Author, Enclosures: enclosures, Rev: e.Rev, Deleted: e.Deleted, State: e.State, ThumbnailURL: e.ThumbnailURL}
 }
 func toEntries(items []service.Entry) []entry {
 	result := make([]entry, 0, len(items))

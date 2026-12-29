@@ -1645,6 +1645,17 @@ export interface components {
             ready_at?: string;
         };
         Empty: Record<string, never>;
+        Enclosure: {
+            /**
+             * Format: int64
+             * @description Declared byte length, zero when the publisher omitted it.
+             */
+            length?: number;
+            /** @description Declared MIME type, when the publisher supplied one. */
+            type?: string;
+            /** @description Absolute http(s) address of the attached media or document. */
+            url: string;
+        };
         EntriesPage: {
             entries: components["schemas"]["Entry"][] | null;
             groups?: components["schemas"]["ClusterGroup"][] | null;
@@ -1657,6 +1668,8 @@ export interface components {
             author: string;
             blurb?: string;
             deleted: boolean;
+            /** @description Media and document attachments the publisher declared for the article. */
+            enclosures?: components["schemas"]["Enclosure"][] | null;
             /** Format: int64 */
             feed_id: number;
             /** Format: date-time */
