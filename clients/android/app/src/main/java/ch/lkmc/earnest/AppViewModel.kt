@@ -1978,10 +1978,13 @@ class AppViewModel internal constructor(
      * that never reached the durable queue.
      *
      * The account is captured on the calling thread, so an action never lands
-     * on the account signed in after a switch. Actions run on the single-thread
-     * [actionDispatcher] in call order: a passive write queued before an
-     * explicit one must not execute after it, where the engine's per-register
-     * coalescing would replace the explicit write with the passive one.
+     * on the account signed in after a switch. Whether the store still holds
+     * its session is checked in the coroutine: reading the store decrypts the
+     * token, too slow for every action on the main thread. Actions run on the
+     * single-thread [actionDispatcher] in call order: a passive write queued
+     * before an explicit one must not execute after it, where the engine's
+     * per-register coalescing would replace the explicit write with the
+     * passive one.
      */
     private fun queue(
         entryId: Long,
@@ -1992,7 +1995,9 @@ class AppViewModel internal constructor(
         onNotSaved: () -> Unit = {},
         build: (ch.lkmc.earnest.core.State) -> List<RegisterIntent>,
     ) {
-        val active = activeAccount("the action was not saved")
+        val handles = account?.let { cache -> activeSession?.let { session -> cache to session } }
+        // Without them the account is still restoring; activeAccount says so.
+        val active = handles ?: activeAccount("the action was not saved")
         if (active == null) {
             onNotSaved()
             return
