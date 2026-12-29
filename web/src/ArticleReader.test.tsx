@@ -8,10 +8,17 @@ import {request} from './request'
 import type {Entry} from './reader'
 
 vi.mock('./request', () => ({request: vi.fn().mockResolvedValue({url: 'https://content.test/content/1'})}))
-vi.mock('./offline/Offline', () => ({useOnline: () => true, OfflineArticle: () => null}))
+const net = vi.hoisted(() => ({online: true}))
+vi.mock('./offline/Offline', () => ({useOnline: () => net.online, OfflineArticle: () => null}))
 vi.mock('./pipeline/Pipeline', () => ({Summary: () => null}))
 vi.mock('./search/Search', () => ({MoreLikeThis: () => null}))
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  net.online = true
+  vi.mocked(request).mockReset()
+  vi.mocked(request).mockResolvedValue({url: 'https://content.test/content/1'})
+})
 
 it('opens the article title in a new tab without giving the publisher an opener', () => {
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
@@ -149,4 +156,49 @@ it('keeps a dirty typography draft when settings change elsewhere', () => {
   fireEvent.change(screen.getByLabelText('Theme'), {target: {value: 'eink'}})
   rerender(view({...defaultSettings, theme: 'dark'}))
   expect(screen.getByLabelText('Theme')).toHaveProperty('value', 'eink')
+})
+
+it('reuses a fresh signed content URL across remounts and never across accounts', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const view = (userID: number) => <QueryClientProvider client={client}>
+    <Reader userID={userID} entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const contentRequests = () => vi.mocked(request).mock.calls.filter(([path]) => String(path).includes('content-url')).length
+  vi.mocked(request).mockClear()
+  const first = render(view(1))
+  await waitFor(() => expect(contentRequests()).toBe(1))
+  first.unmount()
+  // Reopening the same article reuses the still-valid signed URL.
+  const second = render(view(1))
+  await screen.findByText('An article')
+  expect(contentRequests()).toBe(1)
+  second.unmount()
+  // Another account never reuses the first account's capability.
+  render(view(2))
+  await waitFor(() => expect(contentRequests()).toBe(2))
+})
+
+it('hides the content error banner while offline, where Try again cannot work', async () => {
+  vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  vi.mocked(request).mockImplementation(async path => {
+    if (String(path).includes('content-url')) throw new Error('Server unreachable')
+    return {url: 'https://content.test/content/1'}
+  })
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const view = () => <QueryClientProvider client={client}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>
+  const {rerender} = render(view())
+  // Online, the failure is reported next to a retry that can work.
+  await screen.findByText('Server unreachable')
+  expect(screen.getByRole('button', {name: 'Try again'})).toBeTruthy()
+  // The connection drops. The disabled query keeps its error, but the banner
+  // and its dead button must go; the offline notice already says the state.
+  net.online = false
+  rerender(view())
+  await waitFor(() => expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull())
+  expect(screen.queryByText('Server unreachable')).toBeNull()
 })

@@ -17,6 +17,12 @@ export type KeyHint = {keys: readonly string[]; label: string}
 
 type TypographyTriple = Pick<ReadingSettings, 'theme' | 'measure' | 'font'>
 const sameTriple = (a: TypographyTriple, b: TypographyTriple) => a.theme === b.theme && a.measure === b.measure && a.font === b.font
+// A signed content URL is a capability the server issues for hours. Reuse it
+// for a bounded time instead of discarding it on every unmount, which made
+// every reopen of an article refetch the URL. The window stays far under the
+// ticket's lifetime, so an expired URL is never served from the cache, and
+// the account is part of the key so a URL is never reused across accounts.
+const CONTENT_URL_REUSE_MS = 30 * 60_000
 
 // A slim reading-progress edge at the top of the reader pane. It reads the
 // scroller directly and writes a transform, so ordinary scrolling causes no
@@ -57,7 +63,7 @@ function ReadingProgress({scroller, entryID}: {scroller: RefObject<HTMLDivElemen
   return <div className="reader-progress" aria-hidden="true"><span ref={bar} /></div>
 }
 
-export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = []}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]}) {
+export function Reader({entry, subscription, settings, actions, onClose, onSettings, renderBody, onOpen, onNotify, hints = [], userID = 0}: {entry: Entry; subscription?: Subscription; settings: ReadingSettings; actions: ReaderActions; onClose: () => void; onSettings: (value: ReadingSettings) => void; renderBody: (url: string) => ReactNode; onOpen?: (entry: Entry) => void; onNotify?: (message: string) => void; hints?: readonly KeyHint[]; userID?: number}) {
   const online = useOnline()
   const ids = useId()
   const title = useRef<HTMLHeadingElement>(null)
@@ -92,7 +98,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
     query.addEventListener('change', changed)
     return () => query.removeEventListener('change', changed)
   }, [])
-  const content = useQuery({queryKey: ['content', entry.id, typography.theme, typography.measure, typography.font], enabled:online, gcTime:0, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
+  const content = useQuery({queryKey: ['content', userID, entry.id, typography.theme, typography.measure, typography.font], enabled:online, staleTime:CONTENT_URL_REUSE_MS, gcTime:CONTENT_URL_REUSE_MS, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
   const state = actions.state(entry)
   // The reading surface takes the article frame's palette, so a per-feed
   // theme never leaves a light frame floating on a dark pane.
@@ -165,7 +171,10 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
       </header>
       <Summary entryID={entry.id}/>
       {error && <p role="alert" className="banner problem inline">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
-      {content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
+      {/* While offline the query is disabled and keeps its error; its Try
+          again could not work, and the offline notice already says the
+          state, so the banner stays hidden until the connection returns. */}
+      {online && content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
       {online && content.isPending && <div className="article-loading" aria-busy="true"><p role="status" className="sr-only">Opening article…</p><div className="skeleton line" /><div className="skeleton line" /><div className="skeleton line short" /></div>}
       <div className="article-body">{(!online && !content.data) || content.isError ? <OfflineArticle entryID={entry.id}/> : content.data && renderBody(readerURL(content.data.url, typography, dark))}</div>
       {onOpen && online && <MoreLikeThis key={entry.id} entryID={entry.id} onOpen={onOpen}/>}
