@@ -35,6 +35,18 @@ func (t Trusted) contains(ip netip.Addr) bool {
 	return false
 }
 
+// bucketKey names the rate-limit bucket for an address. A public IPv6 address
+// counts as its /64: a network hands out one /64 per site, so whoever has one
+// could otherwise take a fresh bucket for every attempt. Private addresses
+// keep their own bucket, because all devices of a tailnet can share one /64
+// and one mistyped password must not lock out the others.
+func bucketKey(addr netip.Addr) string {
+	if addr.Is6() && !addr.Is4In6() && addr.IsGlobalUnicast() && !addr.IsPrivate() {
+		return netip.PrefixFrom(addr, 64).Masked().Addr().String()
+	}
+	return addr.String()
+}
+
 // key derives the client identity for r.
 //
 // A trusted peer is a reverse proxy, and proxies append the address they
@@ -58,7 +70,7 @@ func (t Trusted) key(r *http.Request) (string, bool) {
 	}
 	ip = ip.Unmap()
 	if !t.contains(ip) {
-		return ip.String(), true
+		return bucketKey(ip), true
 	}
 	// Repeated X-Forwarded-For header lines are one comma-joined list, so
 	// combine them in wire order before scanning from the right.
@@ -79,7 +91,7 @@ func (t Trusted) key(r *http.Request) (string, bool) {
 		if t.contains(addr) {
 			continue // another trusted proxy hop
 		}
-		return addr.String(), true
+		return bucketKey(addr), true
 	}
 	return "", false
 }
