@@ -57,7 +57,7 @@ function newTabClick(event: ReactMouseEvent): boolean {
   return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 }
 
-export function River({view, subscriptions, actions, selected, onSelect, onOpen, onMenu, shortcuts, counts, summary, onNewestLoaded, unreadOnly = false, onUnreadOnlyChange, reading = false, since = '1970-01-01T00:00:00Z', sessionStart = '1970-01-01T00:00:00Z'}: {since?:string; sessionStart?:string; onNewestLoaded?: (seq: number) => void; view: View; subscriptions: Subscription[]; actions: ReaderActions; selected: Entry | null; onSelect: (entry: Entry) => void; onOpen: (entry: Entry, mode?: OpenMode) => void; onMenu?: (event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) => void; shortcuts: boolean; counts: boolean; summary: SessionSummary; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void; reading?: boolean}) {
+export function River({view, subscriptions, actions, selected, onSelect, onOpen, onMenu, onKeptPick, shortcuts, counts, summary, onNewestLoaded, unreadOnly = false, onUnreadOnlyChange, reading = false, since = '1970-01-01T00:00:00Z', sessionStart = '1970-01-01T00:00:00Z'}: {since?:string; sessionStart?:string; onNewestLoaded?: (seq: number) => void; view: View; subscriptions: Subscription[]; actions: ReaderActions; selected: Entry | null; onSelect: (entry: Entry) => void; onOpen: (entry: Entry, mode?: OpenMode) => void; onMenu?: (event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) => void; onKeptPick?: () => void; shortcuts: boolean; counts: boolean; summary: SessionSummary; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void; reading?: boolean}) {
   const pipeline = usePipeline()
   const key = viewKey(view)
   const scroller = useRef<HTMLDivElement>(null)
@@ -486,6 +486,12 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         <h3>{entries.length ? 'That is everything in this view.' : emptyLine(view)}</h3>
         {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} seen, {summary.done} Done, {summary.later} Later, {summary.kept} Keep. Sync status shows any actions still waiting.</p>}
         <SessionChanges since={sessionStart}/>
+        {/* The reread pick is offered only when the local copy holds a kept
+            article: a button that answers "nothing kept" is a small
+            disappointment at the end of a list. The empty Kept view already
+            says how to keep one. The pick itself happens where the sync copy
+            and the open path live, so it works offline. */}
+        {view.kind !== 'kept' && onKeptPick && (actions.keptCandidates?.().length ?? 0) > 0 && <p><button type="button" className="quiet small" onClick={onKeptPick}>One from your Kept shelf</button></p>}
         {entries.length > 0 && <p className="muted">You can leave the rest here.</p>}
       </section>}
     </div>

@@ -389,6 +389,14 @@ export class ReaderSync {
     return this.client.state(principal, entryId);
   }
 
+  // entriesAll lists every entry in this device's local copy (the bootstrap
+  // window), so a consumer can read local state without a network round trip.
+  // The entries carry no titles or bodies; resolve those through the ordinary
+  // entry path when opening one.
+  entriesAll(): Entry[] {
+    return this.client.entriesAll();
+  }
+
   hasEntry(entryId: bigint): boolean {
     return this.client.entry(entryId) !== undefined;
   }

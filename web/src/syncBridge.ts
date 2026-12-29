@@ -6,6 +6,7 @@ import {parseJson} from './sync/json'
 import {decodeEntry, decodeState} from './sync/wire'
 import {formatTime} from './sync/time'
 import type {Register as SyncRegister, State} from './sync/types'
+import {keptCandidates as readKeptCandidates, type KeptCandidate} from './keptPick'
 
 function safeNumber(value: bigint): number {
   const number = Number(value)
@@ -98,6 +99,14 @@ export function useReaderSync(identity: {user_id: number; principal_id: number} 
     newestSeq:():number => {
       const sync=runtime.current
       return sync ? safeNumber(sync.newestSeq()) : 0
+    },
+    // Kept articles as the local copy knows them, for the reread pick at the
+    // end of a list. Reads no network: the copy is the bootstrap window, so
+    // the pick works offline and covers what this device has actually synced.
+    keptCandidates:():KeptCandidate[] => {
+      const sync=runtime.current
+      if (!sync || principal === undefined || !sync.status().bootstrapped) return []
+      return readKeptCandidates(sync.entriesAll(), id => sync.state(BigInt(principal), id))
     },
     retry:() => {setError('');if(runtime.current)runtime.current.kick();else setAttempt(old=>old+1)},
   }
