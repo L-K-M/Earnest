@@ -15,6 +15,7 @@ import {Link, whenPresent} from './router'
 import {explainHealth} from './feeds'
 import {articleMenu} from './menus'
 import {MENU_ATTRIBUTE, type MenuItem} from './ContextMenu'
+import {TideLine, tideLineEnabled, useTideBoundary} from './TideLine'
 
 type ClusterGroup = {entry: Entry; cluster_id?: number; also_in: number}
 type Page = {entries: Entry[]; next_cursor?: string; groups?: ClusterGroup[]}
@@ -115,6 +116,9 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     represented.add(id)
     return true
   }) : candidates, view, subscriptions)
+  // The tide line: one quiet rule between what came since the last visit
+  // and what was there before. Frozen per list, so it never moves mid-read.
+  const tideId = useTideBoundary(entries, since, sessionStart, `${key}|${filterUnread}|${cluster}`, tideLineEnabled(view.kind))
   async function reload() {
     const result = await list.refetch()
     if (!result.isSuccess || !filterUnread) return
@@ -470,6 +474,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
           // the attribute stays off rather than understating the set.
           return <div className="virtual-row" key={entry.id} role="listitem" aria-posinset={row.index + 1} aria-setsize={list.hasNextPage ? undefined : entries.length} data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
             {group && <h3 className="feed-group">{source}</h3>}
+            {entry.id === tideId && <TideLine />}
             <a className="entry" href={viewHref({kind: view.kind, id: view.id}, entry.id)} tabIndex={entry.id === tabStop ? 0 : -1} data-unread={isUnread || undefined} data-selected={selected?.id === entry.id || undefined} aria-current={reading && selected?.id === entry.id ? 'page' : undefined} onFocus={() => onSelect(entry)} onClick={event => { if (newTabClick(event)) return; event.preventDefault(); open(entry) }} onContextMenu={onMenu ? event => rowMenu(event, entry) : undefined} {...(onMenu ? {[MENU_ATTRIBUTE]: ''} : {})}>
               <span className="entry-body">
               <span className="entry-title" data-title={entry.title || 'Untitled'}>{isUnread && <span className="unread-dot" aria-hidden="true" />}<span className="entry-title-text">{entry.title || 'Untitled'}</span></span>
