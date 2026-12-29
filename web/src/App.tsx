@@ -11,6 +11,7 @@ import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
 import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {pickKept, keptDateLabel} from './keptPick'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
@@ -369,6 +370,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     deleted: sync.deleted,
     state: entry => sync.state(entry),
     seenChoices: sync.seenChoices,
+    keptCandidates: sync.keptCandidates,
     act: async (entry, register, value, kind = 'explicit') => {
       const before = sync.state(entry)
       await sync.act(entry, register, value, kind)
@@ -463,6 +465,31 @@ function Session({onLogout}: {onLogout: () => void}) {
   const openElsewhere = (entry: Entry) => {
     markOpened(entry)
     openArticle(entry, {mode: 'push'})
+  }
+  // The reread pick at the end of a list. The candidates come from the local
+  // sync copy, so the pick itself needs no network; resolving the full entry
+  // follows the ordinary open path (cache first, then the API), and a failure
+  // says so instead of opening nothing silently. The toast says when the
+  // article was kept, so a reread explains itself.
+  const keptPickBusy = useRef(false)
+  const openKeptPick = () => {
+    if (keptPickBusy.current || !alive.current) return
+    const pick = pickKept(sync.keptCandidates(), Math.random)
+    if (!pick) return
+    keptPickBusy.current = true
+    const finish = (entry: Entry) => {
+      keptPickBusy.current = false
+      if (!alive.current) return
+      openElsewhere(entry)
+      const label = keptDateLabel(pick.keptAt)
+      notify(label ? `Kept on ${label}.` : 'From your Kept shelf.')
+    }
+    const cached = cachedEntry(pick.id)
+    if (cached) { finish(cached); return }
+    void request<Entry>(`/v1/entries/${pick.id}`).then(finish).catch(error => {
+      keptPickBusy.current = false
+      if (alive.current) setError(error instanceof Error ? error.message : 'Could not open the kept article.')
+    })
   }
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {
@@ -742,7 +769,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       <div id="article-list" className="list-pane" inert={compact && reading}>
         {resolved.missing
           ? <section className="river"><div className="empty-state"><h2 tabIndex={-1}>This {viewRef.kind} is gone</h2><p>It may have been deleted or unsubscribed on another device.</p><p><Link to="/front">Go to Front page</Link></p></div></section>
-          : <River since={since} sessionStart={sessionStart} key={`${viewKey(view)}:${listVisit.number}`} onNewestLoaded={seq => setNewestLoaded({key: viewKey(view), seq})} view={view} subscriptions={subs} actions={actions} selected={current} onSelect={setSelected} onOpen={openFromList} onMenu={showArticleMenu} reading={reading} shortcuts={shortcuts} counts={settings.reading_mode === 'unread_counts'} unreadOnly={unreadOnly} onUnreadOnlyChange={setUnreadOnlyOverride} summary={summary} />}
+          : <River since={since} sessionStart={sessionStart} key={`${viewKey(view)}:${listVisit.number}`} onNewestLoaded={seq => setNewestLoaded({key: viewKey(view), seq})} view={view} subscriptions={subs} actions={actions} selected={current} onSelect={setSelected} onOpen={openFromList} onMenu={showArticleMenu} onKeptPick={openKeptPick} reading={reading} shortcuts={shortcuts} counts={settings.reading_mode === 'unread_counts'} unreadOnly={unreadOnly} onUnreadOnlyChange={setUnreadOnlyOverride} summary={summary} />}
       </div>
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}
       <div className="reader-pane">{readerPane()}</div>
