@@ -570,6 +570,37 @@ func TestParseRejectsDangerousAndBrokenDocuments(t *testing.T) {
 	}
 }
 
+// An Atom entry that carries its body only in media:description (YouTube and
+// other media feeds have no <content>/<summary>) must still open with text.
+func TestParseAtomMediaDescriptionBody(t *testing.T) {
+	t.Parallel()
+
+	doc := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+<title>Ch</title><link rel="alternate" href="https://ch.example.com/"/><id>urn:ch</id><updated>2026-01-15T10:00:00Z</updated>
+<entry><title>Video</title><link rel="alternate" href="https://ch.example.com/v1"/><id>urn:v1</id>
+<published>2026-01-15T10:00:00Z</published><updated>2026-01-15T10:00:00Z</updated>
+<media:group><media:description>Description text with a &lt;a href="/x"&gt;link&lt;/a&gt;.</media:description></media:group>
+</entry></feed>`
+	f, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://ch.example.com/feed.atom"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(f.Items) != 1 {
+		t.Fatalf("items = %d", len(f.Items))
+	}
+	it := f.Items[0]
+	if it.ContentHTML != "" {
+		t.Fatalf("content = %q, want empty", it.ContentHTML)
+	}
+	if !strings.Contains(it.SummaryHTML, "Description text") {
+		t.Fatalf("summary = %q, want it to contain the media:description text", it.SummaryHTML)
+	}
+	if !strings.Contains(it.SummaryHTML, `href="https://ch.example.com/x"`) {
+		t.Fatalf("summary = %q, want the relative link resolved", it.SummaryHTML)
+	}
+}
+
 func TestParseLimits(t *testing.T) {
 	t.Parallel()
 

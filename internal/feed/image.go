@@ -169,6 +169,26 @@ func mediaNodes(n *node, local string) []*node {
 	return out
 }
 
+// mediaDescriptions collects media:description elements from the item's own
+// children and from media:group children, in document order. Media feeds such
+// as YouTube put the body only here.
+func mediaDescriptions(n *node) []*node {
+	var out []*node
+	for _, p := range n.parts {
+		c := p.child
+		if c == nil || !isMediaNamespace(c.name.Space) {
+			continue
+		}
+		switch c.name.Local {
+		case "description":
+			out = append(out, c)
+		case "group":
+			out = append(out, mediaNodes(c, "description")...)
+		}
+	}
+	return out
+}
+
 func isMediaNamespace(space string) bool {
 	return space == nsMediaRSS || space == nsMediaRSSAlt
 }
