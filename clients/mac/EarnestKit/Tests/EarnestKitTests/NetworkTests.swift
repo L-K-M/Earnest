@@ -498,3 +498,116 @@ extension NetworkTests {
 }
 
 private let readerSettingsJSON = #"{"reading_mode":"river","today_decay_days":2,"single_key_shortcuts":true,"theme":"system","measure":68,"font":"serif","feed_overrides":{},"rev":0}"#
+
+/// Records the injected reconnect sleeps without waiting, and a movable
+/// clock, both behind a lock because the closures are @Sendable.
+private final class ReconnectProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var durations: [Duration] = []
+    private var current: Date
+    var onRecord: ((Int) -> Void)?
+
+    init(now: Date) { current = now }
+
+    func sleep(_ duration: Duration) {
+        lock.withLock {
+            durations.append(duration)
+            onRecord?(durations.count)
+        }
+    }
+
+    func now() -> Date {
+        lock.withLock {
+            current += 60
+            return current
+        }
+    }
+
+    func frozenNow() -> Date {
+        lock.withLock { current }
+    }
+
+    var recorded: [Double] { lock.withLock { durations.map(\.totalSeconds) } }
+}
+
+private final class TaskBox: @unchecked Sendable {
+    var task: Task<Void, any Error>?
+}
+
+extension NetworkTests {
+    private func scriptedEventAPI(_ replies: [ScriptedHTTP.Reply]) throws -> (EarnestAPI, URLSession) {
+        let session = ScriptedHTTP.install(replies)
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: TestTokens(), session: session)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ScriptedHTTP.self]
+        api.eventStreamConfiguration = configuration
+        return (api, session)
+    }
+
+    @Test @MainActor func runEventsBacksOffWhenEveryStreamFailsAtOnce() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI((0..<6).map { _ in
+            ScriptedHTTP.Reply(path: "/v1/events", status: 500, body: "{}")
+        })
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 6 { box.task?.cancel() } }
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 2, 4, 8, 8, 8], "Each instant failure waits longer, bounded by the cap")
+        ScriptedHTTP.assertFinished()
+    }
+
+    @Test @MainActor func runEventsResetsBackoffAfterAHealthyStream() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI((0..<3).map { _ in
+            ScriptedHTTP.Reply(path: "/v1/events", body: "", contentType: "text/event-stream")
+        })
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 3 { box.task?.cancel() } }
+        // The clock advances past the healthy-stream threshold on every call,
+        // so each instantly-closing stream still counts as healthy.
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.now)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 1, 1], "A healthy stream resets the backoff to the base delay")
+        ScriptedHTTP.assertFinished()
+    }
+
+    @Test @MainActor func runEventsStopsWithoutReconnectingOnAuthenticationError() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI([
+            ScriptedHTTP.Reply(path: "/v1/events", status: 401, body: "{}"),
+            ScriptedHTTP.Reply(path: "/v1/events", status: 200, body: "", contentType: "text/event-stream"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let task = Task {
+            try await coordinator.runEvents(sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        await #expect(throws: (any Error).self) { try await task.value }
+        #expect(probe.recorded.isEmpty, "An authentication error never sleeps or reconnects")
+        #expect(ScriptedHTTP.pendingCount == 1, "The 200 reply is never requested after the 401")
+    }
+}

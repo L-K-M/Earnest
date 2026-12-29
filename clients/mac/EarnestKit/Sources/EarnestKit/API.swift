@@ -253,6 +253,9 @@ public final class EarnestAPI: Sendable {
     private let session: URLSession
     private let client: Client
     private let keptImportClient: Client
+    /// The event stream runs on its own session because it needs a data
+    /// delegate; tests replace this configuration to script it.
+    nonisolated(unsafe) var eventStreamConfiguration: URLSessionConfiguration = .ephemeral
 
     public init(baseURL: URL, tokenStore: any TokenStore, session: URLSession? = nil) throws {
         guard let scheme = baseURL.scheme?.lowercased(), ["https", "http"].contains(scheme),
@@ -580,7 +583,8 @@ public final class EarnestAPI: Sendable {
         try await generated { try adapt(try await client.todayBriefs(.init()).ok.body.json ?? []) }
     }
     public func eventHints(cursor: String? = nil) throws -> AsyncThrowingStream<APIRevision, Error> {
-        eventStream(baseURL: baseURL, token: try tokenStore.load(), cursor: cursor)
+        eventStream(baseURL: baseURL, token: try tokenStore.load(), cursor: cursor,
+                    configuration: eventStreamConfiguration)
     }
     public func annotations(afterID: Int64 = 0) async throws -> [APIValue] {
         try await generated { try adapt(try await client.listAnnotations(.init(query: .init(includeDeleted: true, afterId: afterID, limit: 1000))).ok.body.json ?? []) }
