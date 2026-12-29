@@ -145,7 +145,7 @@ func TestRetentionStopsOnCancel(t *testing.T) {
 	go func() {
 		// A cancelled context must return before the first sweep, so a nil
 		// service is never dereferenced.
-		runRetention(ctx, nil, time.Hour, slog.Default())
+		runRetention(ctx, nil, nil, time.Hour, slog.Default())
 		close(done)
 	}()
 	select {

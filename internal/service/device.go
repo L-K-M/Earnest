@@ -23,11 +23,27 @@ const deviceLifetime = 10 * time.Minute
 const deviceInterval = 5
 const userCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
+// maxDeviceClientName bounds the client name a start stores. The start
+// endpoint is public, so an unbounded name would let an unauthenticated caller
+// fill device_codes with megabytes per request.
+const maxDeviceClientName = 200
+
 // Device starts are public and unauthenticated, so they are capped per client
 // key. The cap is generous for a household and small enough that a flood
 // cannot grow the device_codes table without bound.
 const deviceStartLimit = 10
 const deviceStartWindow = 15 * time.Minute
+
+// Polling is public too; a valid code is already paced by slow_down, and this
+// cap bounds floods of unknown codes doing one lookup each. The limit is far
+// above what a household of polling devices needs.
+const devicePollLimit = 600
+const devicePollWindow = 15 * time.Minute
+
+// DeviceCodeRetention is how long an expired device_codes row survives before
+// the retention sweep deletes it. Codes live deviceLifetime, so the margin
+// only bounds table growth; the sweep runs at startup and daily.
+const DeviceCodeRetention = 24 * time.Hour
 
 // DeviceAuthorization gives a native client its codes and polling parameters.
 type DeviceAuthorization struct {
@@ -38,10 +54,11 @@ type DeviceAuthorization struct {
 	ExpiresAt       time.Time
 }
 
-// throttleDevice caps device authorization starts per client key. It shares
-// the login attempt map but uses its own "d:" key namespace, so device starts
-// never count against login attempts.
-func (a *Auth) throttleDevice(clientKey string) bool {
+// throttleKey counts calls under namespace+clientKey in the shared attempt
+// map and reports whether the limit is exceeded. Each public endpoint uses
+// its own namespace, so device starts, polls and logins never count against
+// each other.
+func (a *Auth) throttleKey(namespace, clientKey string, limit int, window time.Duration) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
@@ -50,14 +67,24 @@ func (a *Auth) throttleDevice(clientKey string) bool {
 			delete(a.attempts, key)
 		}
 	}
-	key := "d:" + clientKey
+	key := namespace + clientKey
 	v := a.attempts[key]
 	if v.until.IsZero() {
-		v.until = now.Add(deviceStartWindow)
+		v.until = now.Add(window)
 	}
 	v.count++
 	a.attempts[key] = v
-	return v.count > deviceStartLimit
+	return v.count > limit
+}
+
+// throttleDevice caps device authorization starts per client key.
+func (a *Auth) throttleDevice(clientKey string) bool {
+	return a.throttleKey("d:", clientKey, deviceStartLimit, deviceStartWindow)
+}
+
+// throttlePoll caps device polls per client key.
+func (a *Auth) throttlePoll(clientKey string) bool {
+	return a.throttleKey("p:", clientKey, devicePollLimit, devicePollWindow)
 }
 
 // StartDeviceAuth begins a device authorization request. clientKey is the
@@ -66,7 +93,7 @@ func (a *Auth) throttleDevice(clientKey string) bool {
 // behind one NAT gateway share a single bucket; behind a reverse proxy, the
 // API keys clients through EARNEST_TRUSTED_PROXIES like login attempts.
 func (a *Auth) StartDeviceAuth(ctx context.Context, clientName, clientKey string) (DeviceAuthorization, error) {
-	if strings.TrimSpace(clientName) == "" {
+	if strings.TrimSpace(clientName) == "" || len(clientName) > maxDeviceClientName {
 		return DeviceAuthorization{}, fmt.Errorf("client name: %w", ErrInvalid)
 	}
 	if clientKey != "" && a.throttleDevice(clientKey) {
@@ -113,8 +140,13 @@ func (a *Auth) ApproveDevice(ctx context.Context, actor Actor, userCode string) 
 	return nil
 }
 
-// PollDevice returns a token once, or the RFC 8628 polling status.
-func (a *Auth) PollDevice(ctx context.Context, deviceCode string) (TokenSecret, error) {
+// PollDevice returns a token once, or the RFC 8628 polling status. clientKey
+// is the caller's address; an empty key skips the per-client cap, which only
+// tests and in-process callers use.
+func (a *Auth) PollDevice(ctx context.Context, deviceCode, clientKey string) (TokenSecret, error) {
+	if clientKey != "" && a.throttlePoll(clientKey) {
+		return TokenSecret{}, ErrRateLimited
+	}
 	var result TokenSecret
 	var statusErr error
 	err := a.db.WithTx(ctx, func(tx pgx.Tx) error {
@@ -182,4 +214,18 @@ func (a *Auth) PollDevice(ctx context.Context, deviceCode string) (TokenSecret, 
 		return TokenSecret{}, statusErr
 	}
 	return result, nil
+}
+
+// PruneExpiredDeviceCodes deletes device authorization rows whose expiry is
+// more than retention in the past. The start endpoint writes these rows
+// without authentication, so expired rows must not accumulate forever.
+func (a *Auth) PruneExpiredDeviceCodes(ctx context.Context, retention time.Duration) (int64, error) {
+	if retention < 0 {
+		return 0, fmt.Errorf("retention: %w", ErrInvalid)
+	}
+	tag, err := a.db.Pool().Exec(ctx, "DELETE FROM device_codes WHERE expires_at < $1", a.now().Add(-retention))
+	if err != nil {
+		return 0, fmt.Errorf("prune device codes: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

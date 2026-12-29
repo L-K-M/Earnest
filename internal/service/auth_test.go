@@ -141,24 +141,24 @@ func TestSessionAndDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.PollDevice(ctx, device.DeviceCode); !errors.Is(err, ErrAuthorizationPending) {
+	if _, err = a.PollDevice(ctx, device.DeviceCode, ""); !errors.Is(err, ErrAuthorizationPending) {
 		t.Fatalf("pending: %v", err)
 	}
-	if _, err = a.PollDevice(ctx, device.DeviceCode); !errors.Is(err, ErrSlowDown) {
+	if _, err = a.PollDevice(ctx, device.DeviceCode, ""); !errors.Is(err, ErrSlowDown) {
 		t.Fatalf("slow: %v", err)
 	}
 	if err = a.ApproveDevice(ctx, logged, device.UserCode); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(10 * time.Second)
-	issued, err := a.PollDevice(ctx, device.DeviceCode)
+	issued, err := a.PollDevice(ctx, device.DeviceCode, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.ResolveToken(ctx, issued.Secret, AudienceAPI); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.PollDevice(ctx, device.DeviceCode); !errors.Is(err, ErrExpiredToken) {
+	if _, err = a.PollDevice(ctx, device.DeviceCode, ""); !errors.Is(err, ErrExpiredToken) {
 		t.Fatalf("consumed: %v", err)
 	}
 	denied, err := a.StartDeviceAuth(ctx, "denied", "client-denied")
@@ -168,7 +168,7 @@ func TestSessionAndDevice(t *testing.T) {
 	if _, err = db.Pool().Exec(ctx, "UPDATE device_codes SET status='denied' WHERE device_code_hash=$1", hashSecret(denied.DeviceCode)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.PollDevice(ctx, denied.DeviceCode); !errors.Is(err, ErrAccessDenied) {
+	if _, err = a.PollDevice(ctx, denied.DeviceCode, ""); !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("denied: %v", err)
 	}
 	sessions, err := a.ListSessions(ctx, logged)
@@ -190,7 +190,7 @@ func TestSessionAndDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(deviceLifetime)
-	if _, err = a.PollDevice(ctx, device2.DeviceCode); !errors.Is(err, ErrExpiredToken) {
+	if _, err = a.PollDevice(ctx, device2.DeviceCode, ""); !errors.Is(err, ErrExpiredToken) {
 		t.Fatalf("expired device: %v", err)
 	}
 	now = now.Add(sessionIdle)
