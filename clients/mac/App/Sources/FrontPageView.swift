@@ -88,10 +88,20 @@ import EarnestKit
         return date.formatted(date: .long, time: .omitted)
     }
 
+    /// The masthead only claims "Offline" for a real connection failure;
+    /// an interrupted live stream says so instead.
+    static func mastheadSuffix(_ status: ConnectionStatus) -> String? {
+        switch status {
+        case .ok, .degraded: return nil
+        case .offline: return " · Offline"
+        case .retrying: return " · Live updates interrupted"
+        }
+    }
+
     private var updated: String {
         guard let updated = window.frontPageUpdated else { return "" }
         let relative = updated.formatted(.relative(presentation: .named))
-        return model.connectionNote == nil ? "Updated \(relative)" : "Updated \(relative) · Offline"
+        return "Updated \(relative)" + (Self.mastheadSuffix(model.connectionStatus) ?? "")
     }
 
     private var tabs: some View {
