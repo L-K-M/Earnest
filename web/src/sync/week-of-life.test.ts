@@ -269,12 +269,14 @@ async function weekOfLife(seed: number): Promise<void> {
     }
   }
 
-  // Final sync: every device reloads from its store, catches up, flushes its
-  // outbox and pulls once more. Then it must show exactly what the server has.
+  // Drain every outbox first: later flushes would invalidate an earlier
+  // device's verification. Then check each device against the settled server.
   for (const d of devices) {
     d.client = await reload(d.store, server.cursor());
     pull(d);
     flush(d);
+  }
+  for (const d of devices) {
     pull(d);
     await persist(d.store, d.client);
     const label = `seed ${seed} ${d.name}`;
@@ -284,7 +286,12 @@ async function weekOfLife(seed: number): Promise<void> {
       expect(d.client.state(1n, id), `${label}: state of entry ${id}`).toEqual(server.state(1n, id));
     }
     expect(d.client.position(1n, "river"), `${label}: river position`).toEqual(server.position(1n, "river"));
-    for (const e of d.client.entriesAll()) {
+    const serverEntries = server.resources().entries;
+    expect(
+      new Set(d.client.entriesAll().map((e) => e.id)),
+      `${label}: entry ids`,
+    ).toEqual(new Set(serverEntries.map((e) => e.id)));
+    for (const e of serverEntries) {
       expect(d.client.entry(e.id), `${label}: entry ${e.id}`).toEqual(server.entry(e.id));
     }
   }
