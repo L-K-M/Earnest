@@ -5,6 +5,7 @@ import type {Entry, Subscription} from '../reader'
 import {request} from '../request'
 import {usePipeline} from './pipeline'
 import {searchHref, type SearchRoute} from '../routes'
+import {FeedIcon} from '../EntryMedia'
 
 export type SavedSearch = components['schemas']['SavedSearch']
 type Match = components['schemas']['SearchMatch']
@@ -15,7 +16,16 @@ export function useSavedSearches(enabled=true) {
   return useQuery({queryKey:['saved-searches'], enabled, queryFn:({signal}) => request<SavedSearch[] | null>('/v1/saved-searches',{signal})})
 }
 
-function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string}) {
+// The source line under a result's title, matching the river rows' meta:
+// the feed's stored icon or letter mark and its name. Rendered only where
+// the caller can resolve subscriptions (Search); More like this has no list.
+function SourceLine({match, subscriptions}: {match: Match; subscriptions: Subscription[]}) {
+  const subscription = subscriptions.find(sub => sub.id === match.subscription_id && !sub.deleted)
+  const source = subscription?.title || 'Feed'
+  return <p className="search-meta"><FeedIcon subscription={subscription} title={source} /><span className="search-source">{source}</span></p>
+}
+
+function Matches({matches, onOpen, query = '', subscriptions}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string; subscriptions?: Subscription[]}) {
   const [error,setError] = useState('')
   const [opening,setOpening] = useState(false)
   async function open(id: number) {
@@ -30,6 +40,7 @@ function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entr
   }
   return <>{(['entry','agent_note'] as const).map(kind => <section key={kind} aria-label={kind === 'entry' ? 'Article matches' : 'Agent note matches'}><h3>{kind === 'entry' ? 'Articles' : 'Agent notes'}</h3><ul>{matches.filter(match => match.kind === kind).map(match => <li key={`${kind}:${match.entry_id}:${match.annotation_id ?? 0}`}>
     <button disabled={opening} onClick={() => {void open(match.entry_id)}}>{match.title || 'Untitled'}</button>
+    {subscriptions && <SourceLine match={match} subscriptions={subscriptions} />}
     {kind === 'agent_note' && <p>Agent note · {match.agent_name || 'Unknown agent'}</p>}
     <p className="search-snippet">{highlight(match.snippet, query)}</p>
   </li>)}</ul></section>)}{error && <p role="alert">{error}</p>}</>
@@ -171,7 +182,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     {results.isFetching && <p role="status">Searching…</p>}
     {(status === 'disabled' || status === 'paused') && <p role="status">Hybrid search is {status}. <button onClick={() => {setMode('fulltext');publish({mode:'fulltext'},true)}}>Use full-text search</button></p>}
     {results.isSuccess && !unavailable && !matches.length && <p>No matches.</p>}
-    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query}/>}
+    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query} subscriptions={subscriptions}/>}
     {results.hasNextPage && <button disabled={results.isFetchingNextPage} onClick={() => {void results.fetchNextPage()}}>More search results</button>}
     {query && <form onSubmit={event => {void save(event)}}><label>Saved search name<input required value={name} onChange={event => setName(event.target.value)}/></label><button disabled={saving}>Save search as a view</button></form>}
     {savedMessage && <p role="status">{savedMessage}</p>}
