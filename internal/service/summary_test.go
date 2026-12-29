@@ -24,6 +24,7 @@ type generatedProvider struct {
 	mu       sync.Mutex
 	requests []string
 	outputs  map[string]string
+	onEmbed  func()
 }
 
 func (p *generatedProvider) set(name, output string) {
@@ -53,6 +54,9 @@ func (p *generatedProvider) serve(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.requests = append(p.requests, string(data))
 		p.mu.Unlock()
+		if p.onEmbed != nil {
+			p.onEmbed()
+		}
 		vectors := []any{}
 		for i := range request.Input {
 			vectors = append(vectors, map[string]any{"index": i, "embedding": []float32{1, 0}})

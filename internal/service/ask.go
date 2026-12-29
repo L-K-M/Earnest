@@ -79,18 +79,28 @@ func (s *Service) Ask(ctx context.Context, a Actor, question string) (AskResult,
 	}
 	sources := []pipeline.Source{}
 	excerpt := false
-	for _, hit := range candidates {
-		source, err := s.store.SummaryContent(ctx, a.UserID, hit.EntryID)
+	// Load in batches of the source limit so a full answer reads eight candidates
+	// in one query while skipped entries do not preload the whole candidate set.
+	for start := 0; start < len(candidates) && len(sources) < askSourceLimit; start += askSourceLimit {
+		batch := candidates[start:min(start+askSourceLimit, len(candidates))]
+		ids := make([]int64, 0, len(batch))
+		for _, hit := range batch {
+			ids = append(ids, hit.EntryID)
+		}
+		loaded, err := s.store.SummaryContentMap(ctx, a.UserID, ids)
 		if err != nil {
-			return AskResult{}, domainError(err)
+			return AskResult{}, err
 		}
-		if !source.Allowed {
-			continue
-		}
-		sources = append(sources, pipeline.Source{EntryID: source.EntryID, ContentHash: hex.EncodeToString(source.ContentHash), Text: askPassage(source.Text, question), ExcerptOnly: source.ExcerptOnly})
-		excerpt = excerpt || source.ExcerptOnly
-		if len(sources) == askSourceLimit {
-			break
+		for _, hit := range batch {
+			source, ok := loaded[hit.EntryID]
+			if !ok || !source.Allowed {
+				continue
+			}
+			sources = append(sources, pipeline.Source{EntryID: source.EntryID, ContentHash: hex.EncodeToString(source.ContentHash), Text: askPassage(source.Text, question), ExcerptOnly: source.ExcerptOnly})
+			excerpt = excerpt || source.ExcerptOnly
+			if len(sources) == askSourceLimit {
+				break
+			}
 		}
 	}
 	out := AskResult{DailyLimit: AskDailyBudget, RemainingToday: AskDailyBudget - attempts, Claims: []pipeline.GroundedClaim{}, Sources: sources, Model: model, PromptVersion: pipeline.AskPromptVersion, Retrieval: retrieval, Untrusted: true}
