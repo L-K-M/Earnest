@@ -310,8 +310,11 @@ func (c *Client) Do(request *http.Request, p Policy) (*Result, error) {
 }
 
 // AllowsCredentials reports whether credentials may be sent to u: over HTTPS
-// to any host, over HTTP only to loopback or an exact AllowHosts entry. A nil
-// client has no entries. The dial-time address checks apply as well.
+// to any host, over HTTP only to an exact AllowHosts entry or a loopback
+// address that the dial-time checks also permit (for example a matching
+// AllowPrefixes entry). A nil client has no entries. The dial-time address
+// and port checks apply as well, so a destination that could not be dialled
+// is refused here rather than after the credential has been saved.
 func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if u == nil {
 		return false
@@ -325,9 +328,6 @@ func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if u.Scheme != "http" || host == "" || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return false
 	}
-	if loopbackHost(host) {
-		return true
-	}
 	if c == nil {
 		return false
 	}
@@ -336,7 +336,20 @@ func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if port == "" {
 		port = "80"
 	}
-	return c.allowlisted(net.JoinHostPort(host, port))
+	hostport := net.JoinHostPort(host, port)
+	if c.allowlisted(hostport) {
+		return true
+	}
+	if !loopbackHost(host) {
+		return false
+	}
+	if strings.EqualFold(host, localhostName) {
+		// localhost must resolve to loopback and pass the address check; the
+		// exact host:port allowlist was already checked above.
+		return c.allowed(netip.MustParseAddr("127.0.0.1"), hostport) || c.allowed(netip.MustParseAddr("::1"), hostport)
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback() && c.allowed(ip, hostport)
 }
 
 // checkCleartext refuses a hop that would send a secret over untrusted HTTP.

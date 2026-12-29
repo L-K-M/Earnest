@@ -539,13 +539,14 @@ func (f *Fetcher) extractItems(ctx context.Context, jobs []extractJob, deadline 
 	return results
 }
 
-// ProbeError classifies a discovery failure.
+// ProbeError classifies a discovery failure using the fetch error vocabulary.
 type ProbeError struct {
-	Class string
+	class string
 	Err   error
 }
 
-func (e *ProbeError) Error() string { return e.Class + ": " + e.Err.Error() }
+func (e *ProbeError) Class() string { return e.class }
+func (e *ProbeError) Error() string { return e.class + ": " + e.Err.Error() }
 func (e *ProbeError) Unwrap() error { return e.Err }
 
 // parseOrigin returns the scheme://host:port of an absolute URL, folding
@@ -617,7 +618,7 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedC
 		if err == nil {
 			items, e := f.items(ctx, service.FeedToFetch{}, parsed.Items)
 			if e != nil {
-				return "", service.FeedMeta{}, nil, &ProbeError{Class: "parse", Err: e}
+				return "", service.FeedMeta{}, nil, &ProbeError{class: "parse", Err: e}
 			}
 			return r.FinalURL.String(), *metadata(parsed), items, nil
 		}
@@ -636,9 +637,6 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedC
 	if last == nil {
 		last = errors.New("no feed found")
 	}
-	class := string(outbound.ErrorClass(last))
-	if class == "" {
-		class = "parse"
-	}
-	return "", service.FeedMeta{}, nil, &ProbeError{Class: class, Err: last}
+	class := persistedErrorClass(outbound.ErrorClass(last))
+	return "", service.FeedMeta{}, nil, &ProbeError{class: class, Err: last}
 }

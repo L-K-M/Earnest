@@ -3,6 +3,7 @@ package fetcher
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -1126,5 +1127,21 @@ func TestFetchKeepsSrcsetURLsWithCommas(t *testing.T) {
 	}
 	if got := recorded.outcomes[0].Items[0].ContentHTML; !strings.Contains(got, `srcset="`+srcset+`"`) {
 		t.Fatalf("stored srcset is corrupt: %s", got)
+	}
+}
+
+func TestProbeDeniedAddressIsPolicy(t *testing.T) {
+	c, err := outbound.New(outbound.Config{Spacing: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := New(&fakeService{}, c, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, err = f.Probe(t.Context(), "http://127.0.0.1:80/feed", nil)
+	var pe *ProbeError
+	if !errors.As(err, &pe) || pe.Class() != "policy" {
+		t.Fatalf("Probe denied address class = %v (%v), want policy", pe, err)
 	}
 }

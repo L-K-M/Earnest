@@ -159,3 +159,19 @@ func (s *Service) RetainEntries(ctx context.Context, now time.Time, retention ti
 	}
 	return count, nil
 }
+
+// RetainSessions deletes expired session rows. Authentication already ignores
+// them, but failed or abandoned logins would otherwise leave one row per
+// login forever. The sweep is independent of the entry retention window:
+// without use a session expires after a day (or thirty), so rows older than
+// now are dead.
+func (s *Service) RetainSessions(ctx context.Context, now time.Time) (int64, error) {
+	if now.IsZero() {
+		now = s.now()
+	}
+	tag, err := s.store.Pool().Exec(ctx, "DELETE FROM sessions WHERE expires_at <= $1", now)
+	if err != nil {
+		return 0, fmt.Errorf("prune sessions: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
