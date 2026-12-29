@@ -185,6 +185,31 @@ describe("ReaderSync", () => {
     await rs.stop();
   });
 
+  it("drops the raw entry copies an earlier version stored", async () => {
+    const e = env();
+    for (let id = 1n; id <= 5n; id++) e.model.ingest(entry(id), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "s", rev: 0n, deleted: false });
+    const first = sync(e);
+    await first.start();
+    await drive(first);
+    await first.stop();
+    // The cache as an earlier version left it: bootstrapped, so it is never
+    // filled again, with one raw copy beside every decoded entry.
+    const saved = await e.store.load();
+    if (saved === null) throw new Error("nothing was saved");
+    const copies = saved.entries.map((item): [string, JsonValue] => [`entry:${item.id}`, { id: item.id }]);
+    await e.store.save({ ...saved, rawItems: [...(saved.rawItems ?? []), ...copies] });
+
+    const next = sync(e);
+    await next.start();
+    await drive(next);
+    expect(next.hasEntry(1n)).toBe(true);
+    expect(next.resource("subscription", 1n)).toBeDefined();
+    expect(next.resource("entry", 1n)).toBeUndefined();
+    expect((await e.store.load())?.rawItems?.map(([key]) => key)).toEqual(["subscription:1"]);
+    await next.stop();
+  });
+
   it("distinguishes synced tombstones from entries outside the cache", async () => {
     const e = env();
     e.model.ingest(entry(1n), T);

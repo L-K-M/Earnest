@@ -24,6 +24,9 @@ export interface SyncStore {
   // saveDelta writes only what changed, atomically. A store without it is
   // given full snapshots instead.
   saveDelta?(delta: SnapshotDelta): Promise<void>;
+  // dropRawEntries deletes the raw bootstrap copies of entries that earlier
+  // versions stored beside the decoded ones. Nothing reads them.
+  dropRawEntries?(): Promise<void>;
   // loadVersion returns the version of the persisted snapshot, or null when
   // the store has no version record (including a pre-version snapshot). The
   // version also travels in a small record of its own, so a reader can check
@@ -43,6 +46,9 @@ interface StoredMeta {
 }
 
 const deep = <T>(v: T): T => (typeof structuredClone === "function" ? structuredClone(v) : v);
+
+// Raw bootstrap items are keyed "<kind>:<id>".
+export const rawEntryPrefix = "entry:";
 
 const versionKey = (device: string) => `${device}:version`;
 const metaKey = (device: string) => `${device}:meta`;
@@ -119,6 +125,11 @@ export class MemorySyncStore implements SyncStore {
 
   saveDelta(delta: SnapshotDelta): Promise<void> {
     this.apply(delta, deltaMeta(delta));
+    return Promise.resolve();
+  }
+
+  dropRawEntries(): Promise<void> {
+    for (const key of [...this.raw.keys()]) if (key.startsWith(rawEntryPrefix)) this.raw.delete(key);
     return Promise.resolve();
   }
 
@@ -259,6 +270,16 @@ export class IdbSyncStore implements SyncStore {
 
   saveDelta(delta: SnapshotDelta): Promise<void> {
     return this.write(delta, deltaMeta(delta), delta.version);
+  }
+
+  async dropRawEntries(): Promise<void> {
+    const db = await this.open();
+    const tx = db.transaction("sync", "readwrite");
+    const done = idbDone(tx);
+    // One range is one request, however many articles the account has. ";"
+    // is the character after ":", so the range ends behind the last entry.
+    tx.objectStore("sync").delete(IDBKeyRange.bound(this.key("raw", rawEntryPrefix), this.key("raw", "entry;"), false, true));
+    await done;
   }
 
   private async write(delta: SnapshotDelta, meta: StoredMeta, version: number | null): Promise<void> {

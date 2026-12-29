@@ -11,7 +11,7 @@
 
 import { SyncClient, type ClientSnapshot, type DroppedOperation, type FlushRequest } from "./client.js";
 import { asArray, asObj, boolIn, intIn, parseJson, strIn, stringifyJson, type JsonObject, type JsonValue } from "./json.js";
-import { MemorySyncStore, defaultStore, type SnapshotDelta, type SyncStore } from "./store.js";
+import { MemorySyncStore, defaultStore, rawEntryPrefix, type SnapshotDelta, type SyncStore } from "./store.js";
 import {
   errInvalid,
   SyncError,
@@ -526,7 +526,13 @@ export class ReaderSync {
       this.client = SyncClient.fromSnapshot(snap);
       // Older caches cannot distinguish gone acknowledgements from tombstones.
       this.bootstrapped = snap.bootstrapped === true && snap.goneEntries !== undefined;
-      this.rawItems = new Map(snap.rawItems ?? []);
+      // Earlier versions stored a raw copy of every entry, and a cache that is
+      // already bootstrapped is never filled again. Leave the copies out of
+      // memory and drop them from the store; if that fails, nothing is lost
+      // and the next start tries again.
+      const raw = snap.rawItems ?? [];
+      this.rawItems = new Map(raw.filter(([key]) => !key.startsWith(rawEntryPrefix)));
+      if (this.rawItems.size !== raw.length) await this.store.dropRawEntries?.().catch(() => undefined);
       this.version = snap.version ?? 0;
     } else {
       this.version = 0;
