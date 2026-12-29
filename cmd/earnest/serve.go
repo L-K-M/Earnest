@@ -72,6 +72,7 @@ func serve() error {
 	slog.SetLogLoggerLevel(cfg.LogLevel)
 	logger := slog.Default()
 	logger.Info("configuration", "config", cfg)
+	config.WarnUnknownEnvironment(logger, os.Environ())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
