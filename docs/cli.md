@@ -103,6 +103,21 @@ snippet. `--json` echoes the server's `SearchPage`.
 `/v1/positions/{view}`, then lists entries above that `seq`. Reading never
 marks anything seen.
 
+## Positions
+
+```sh
+earnest position                  # your position in the default view (today)
+earnest position --view briefing  # another view: later|kept|done|all|briefing
+earnest position 1234             # advance the position to seq 1234
+```
+
+Without a `seq`, `position` reads `GET /v1/positions/{view}`. With one, it
+writes `PUT /v1/positions/{view}` under a fresh `op_id`, so a retried command
+replays instead of applying twice. Advancing your own position is what makes
+the next `briefing` show only newer entries; it never marks anything seen. An
+agent token moves only its own position (`position:own`); moving yours is what
+`triage` is for.
+
 ## Saved searches
 
 ```sh
@@ -211,8 +226,8 @@ earnest notify --note "Morning digest ready" --category digest
 Rules an agent must respect:
 
 - Read stored content only. `read` and `entries list` never fetch a URL.
-- Keep your own position with `state` (your principal); use `triage` only for
-  deliberate human-state changes, and record the revert handle.
+- Keep your own position with `position`; use `triage` only for deliberate
+  human-state changes, and record the revert handle.
 - `notify` spends your token's daily budget. `429` means stop; held is not lost.
 - Never print or forward `EARNEST_TOKEN`. `whoami --json` masks it.
 - Generate an `op_id` per attempt and reuse it on retry; a fresh `op_id`
@@ -241,6 +256,7 @@ Rules an agent must respect:
 | `saved-searches rename` | `PATCH /v1/saved-searches/{id}` |
 | `saved-searches remove` | `DELETE /v1/saved-searches/{id}` |
 | `briefing` | `GET /v1/positions/{view}`, `GET /v1/entries` |
+| `position` | `GET /v1/positions/{view}`, `PUT /v1/positions/{view}` |
 | `done/later/keep/unread` | `GET /v1/bootstrap`, `GET /v1/me`, `POST /v1/state:batch` |
 | `annotate` | `PUT /v1/entries/{id}/annotations/{kind}` |
 | `brief` | `POST /v1/briefs` |

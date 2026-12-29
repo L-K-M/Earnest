@@ -183,6 +183,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		err = a.state(ctx, stateAction(args[0]), args[1:])
 	case "briefing":
 		err = a.briefing(ctx, args[1:])
+	case "position":
+		err = a.position(ctx, args[1:])
 	case "annotate":
 		err = a.annotate(ctx, args[1:])
 	case "brief":
@@ -271,6 +273,7 @@ Token:  EARNEST_TOKEN or the config written by earnest login
   read <id>                 print the stored plain text
   search [flags] <query>    search entries and notes (--feed, --folder, --limit, --cursor)
   briefing                  entries new since this principal's position
+  position [--view v] [seq] show or advance your own read position
 
   done|later|keep|unkeep|unread <id>...
                             change state, one op_id per entry

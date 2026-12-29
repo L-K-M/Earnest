@@ -60,7 +60,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "--json", "-json", "login", "logout", "whoami", "feeds", "entries", "read", "search",
-		"done", "later", "keep", "unread", "briefing", "annotate", "brief",
+		"done", "later", "keep", "unkeep", "unread", "briefing", "position", "annotate", "brief",
 		"notify", "triage", "revert", "activity", "saved-searches", "changes":
 		cli.Version = version
 		os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
@@ -81,8 +81,8 @@ func main() {
 	default:
 		fmt.Fprint(os.Stderr, "usage: earnest [serve|healthcheck|migrate|openapi|eval|generation|version|\n"+
 			"  user|token|compat-password|login|logout|whoami|feeds|entries|read|search|\n"+
-			"  done|later|keep|unread|briefing|annotate|brief|notify|triage|revert|\n"+
-			"  activity|saved-searches|changes]\n")
+			"  done|later|keep|unkeep|unread|briefing|position|annotate|brief|notify|\n"+
+			"  triage|revert|activity|saved-searches|changes]\n")
 		os.Exit(2)
 	}
 }
