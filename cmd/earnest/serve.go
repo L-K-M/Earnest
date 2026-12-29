@@ -318,6 +318,13 @@ func pruneRetention(ctx context.Context, svc *service.Service, auth *service.Aut
 	} else if n > 0 {
 		logger.Info("expired device codes pruned", "count", n)
 	}
+	if n, err := svc.RetainSessions(ctx, now); err != nil {
+		if ctx.Err() == nil {
+			logger.Error("session retention failed", "error", err)
+		}
+	} else if n > 0 {
+		logger.Info("expired sessions pruned", "count", n)
+	}
 }
 
 // nextIdle paces delivery passes: a pass that did work polls again eagerly,
