@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,7 +60,7 @@ func (s *Service) Triage(ctx context.Context, a Actor, r TriageRequest) (TriageR
 			return err
 		}
 		if current.Generation != r.Generation {
-			return ErrGone
+			return staleGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "Triage", r.OpID)
 		if err != nil {
@@ -138,6 +139,9 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 		var ids []int64
 		err := tx.QueryRow(ctx, "SELECT principal_id,generation::text,activity_ids,expires_at FROM triage_handles WHERE handle_hash=$1", hashSecret(handle)).Scan(&principal, &generation, &ids, &expires)
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("unknown revert handle: %w", ErrNotFound)
+			}
 			return domainError(err)
 		}
 		if principal != a.PrincipalID {
@@ -151,7 +155,7 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 			return err
 		}
 		if current.Generation != generation {
-			return ErrGone
+			return staleGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "RevertTriage", opID)
 		if err != nil {

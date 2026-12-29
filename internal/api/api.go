@@ -254,7 +254,9 @@ func (s *server) problem(err error) *problem {
 			s.logger.Error("API operation failed", "error", err)
 		}
 	} else {
-		p.Detail = err.Error()
+		// Internal wrapper prefixes and sentinel suffixes stay out of the
+		// client-facing detail; the type and status carry the machine part.
+		p.Detail = service.PublicDetail(err)
 	}
 	if status == http.StatusTooManyRequests {
 		// Budget-bearing service errors may supply structured details without HTTP dependencies.

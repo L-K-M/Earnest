@@ -112,12 +112,26 @@ func addTool[In any](server *sdk.Server, name, description string, effect toolEf
 	})
 }
 
+// toolError keeps the domain sentinel for errors.Is while presenting only the
+// actionable message as tool content.
+type toolError struct {
+	msg    string
+	domain error
+}
+
+func (e *toolError) Error() string { return e.msg }
+func (e *toolError) Unwrap() error { return e.domain }
+
 // Only domain errors are safe for governed actors; driver errors can contain
-// connection details and must not become tool content.
+// connection details and must not become tool content. The presented message
+// drops internal wrapper prefixes and the sentinel's own text.
 func safeToolError(err error) error {
 	for _, domain := range []error{service.ErrInvalid, service.ErrUnauthorized, service.ErrForbidden, service.ErrNotFound, service.ErrConflict, service.ErrGone, service.ErrRateLimited, service.ErrUnavailable} {
 		if errors.Is(err, domain) {
-			return err
+			if detail := service.PublicDetail(err); detail != "" {
+				return &toolError{msg: detail, domain: domain}
+			}
+			return domain
 		}
 	}
 	return errors.New("internal error")

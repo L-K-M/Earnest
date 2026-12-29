@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,18 @@ func TestTriageAndRevert(t *testing.T) {
 		}
 		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo"); err != nil {
 			t.Fatal("replay undo", err)
+		}
+	})
+	t.Run("actionable_errors", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		ctx := context.Background()
+		id := f.ingest(t, "article")
+		a := surfaceAgent(t, f, "Morning", 3)
+		if _, err := f.s.Triage(ctx, a, TriageRequest{OpID: "t", Generation: "stale-generation", EntryIDs: []int64{id}, Action: TriageDone}); !errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "stale database generation") {
+			t.Fatalf("triage stale generation error = %v", err)
+		}
+		if err := f.s.RevertTriage(ctx, a, "not-a-real-handle", "r"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "unknown revert handle") {
+			t.Fatalf("unknown handle error = %v", err)
 		}
 	})
 	t.Run("human_edit_blocks_revert", func(t *testing.T) {
