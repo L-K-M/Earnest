@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,7 @@ import (
 
 // parseJSONFeed reads a JSON Feed. Items are streamed through RawMessage so
 // the item cap and deadline apply during the walk rather than after a full
-// decode. Content after the top-level object is ignored.
+// decode. Trailing whitespace is allowed; any other content is malformed.
 func parseJSONFeed(data []byte, opts ParseOptions) (*Feed, error) {
 	limits := opts.Limits.withDefaults()
 	deadline := limits.deadline()
@@ -45,6 +46,9 @@ func parseJSONFeed(data []byte, opts ParseOptions) (*Feed, error) {
 		}
 
 		if key == "items" {
+			if sawItems {
+				return nil, fmt.Errorf("%w: duplicate items array", ErrMalformed)
+			}
 			sawItems = true
 			startTok, err := dec.Token()
 			if err != nil {
@@ -89,6 +93,12 @@ func parseJSONFeed(data []byte, opts ParseOptions) (*Feed, error) {
 	}
 	if err := expectDelim(endTok, '}'); err != nil {
 		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return nil, malformedJSON(err)
+		}
+		return nil, fmt.Errorf("%w: data after the feed object", ErrMalformed)
 	}
 
 	version := coerceString(values["version"])
