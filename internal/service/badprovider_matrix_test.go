@@ -468,11 +468,10 @@ func runMatrixSurface(t *testing.T, f *coreFixture, ctx context.Context, server 
 		run := func() (int, error) { return f.s.RunPipeline(ctx, 10) }
 		processed, err := run()
 		if mode == matrix500x3 {
-			for range 2 {
+			for range 3 {
 				_, _ = f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind='classify'`)
 				_, _ = run()
 			}
-			_, _ = run()
 		}
 		var results, cache, jobs int
 		var labels string
@@ -484,12 +483,13 @@ func runMatrixSurface(t *testing.T, f *coreFixture, ctx context.Context, server 
 		stored := fmt.Sprintf("classifier_rows=%d labels=[%s] cache=%d jobs=%d", results, labels, cache, jobs)
 		retry := "none"
 		if jobs > 0 {
-			retry = "deferred job attempt=1, next in 1m (then 2m, then indefinitely deferred)"
+			retry = "deferred job attempt=1, next in 1m, then at growing delays"
 		}
 		if mode == matrix500x3 {
-			var infinity int
-			_ = f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='classify' AND run_at='infinity'`).Scan(&infinity)
-			retry = fmt.Sprintf("3 automatic attempts at 1m, 2m, then run_at=infinity (%d); 4th good call never made", infinity)
+			if results != 1 || jobs != 0 {
+				t.Fatalf("recovered provider not used: results=%d jobs=%d", results, jobs)
+			}
+			retry = "3 failed calls at growing delays, 4th call succeeded"
 		}
 		matrixLog(t, mode, surface, reader, stored, charged(), retry)
 		if mode == matrix429 || mode == matrix429Retry {
@@ -511,11 +511,10 @@ func runMatrixSurface(t *testing.T, f *coreFixture, ctx context.Context, server 
 		run := func() (int, error) { return f.s.RunPipeline(ctx, 10) }
 		processed, err := run()
 		if mode == matrix500x3 {
-			for range 2 {
+			for range 3 {
 				_, _ = f.db.Pool().Exec(ctx, `UPDATE jobs SET run_at=now()-interval '1 second' WHERE kind='embed'`)
 				_, _ = run()
 			}
-			_, _ = run()
 		}
 		var vectors, jobs, cache int
 		_ = f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM embeddings WHERE entry_id=$1`, id).Scan(&vectors)
@@ -525,12 +524,13 @@ func runMatrixSurface(t *testing.T, f *coreFixture, ctx context.Context, server 
 		stored := fmt.Sprintf("embedding_rows=%d cache=%d jobs=%d", vectors, cache, jobs)
 		retry := "none"
 		if jobs > 0 {
-			retry = "deferred job attempt=1, next in 1m (then 2m, then indefinitely deferred)"
+			retry = "deferred job attempt=1, next in 1m, then at growing delays"
 		}
 		if mode == matrix500x3 {
-			var infinity int
-			_ = f.db.Pool().QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind='embed' AND run_at='infinity'`).Scan(&infinity)
-			retry = fmt.Sprintf("3 automatic attempts at 1m, 2m, then run_at=infinity (%d); 4th good call never made", infinity)
+			if vectors != 1 || jobs != 0 {
+				t.Fatalf("recovered provider not used: results=%d jobs=%d", vectors, jobs)
+			}
+			retry = "3 failed calls at growing delays, 4th call succeeded"
 		}
 		matrixLog(t, mode, surface, reader, stored, charged(), retry)
 		if mode == matrix429 || mode == matrix429Retry {

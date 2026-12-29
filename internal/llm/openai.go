@@ -156,7 +156,7 @@ func (p *OpenAI) Embed(ctx context.Context, req EmbedRequest) (*EmbedResult, err
 		tokens = response.Usage.TotalTokens
 	}
 	if len(response.Data) != len(req.Texts) {
-		return &EmbedResult{Usage: Usage{Input: tokens}}, fmt.Errorf("llm: provider %s returned %d embeddings for %d texts", p.name, len(response.Data), len(req.Texts))
+		return &EmbedResult{Usage: Usage{Input: tokens}}, fmt.Errorf("%w: provider %s returned %d embeddings for %d texts", ErrInvalidOutput, p.name, len(response.Data), len(req.Texts))
 	}
 	sort.SliceStable(response.Data, func(i, j int) bool { return response.Data[i].Index < response.Data[j].Index })
 	vectors := make([][]float32, 0, len(response.Data))
