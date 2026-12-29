@@ -55,13 +55,18 @@ beforeEach(() => {
 })
 afterEach(() => {cleanup(); vi.clearAllMocks(); localStorage.clear(); online.value = true})
 
-function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: ReaderActions) {
+function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: ReaderActions, options: {selected?: Entry | null; reading?: boolean; shortcuts?: boolean} = {}) {
   const write = vi.fn().mockResolvedValue(undefined)
   const reader: ReaderActions = actions ?? {act: write, state: value => value.state, deleted: () => false}
   const onOpen = vi.fn()
-  const onSelect = vi.fn()
+  let selected = options.selected ?? null
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  const view = render(<QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>)
+  const ui = () => <QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={selected} reading={options.reading ?? false} shortcuts={options.shortcuts ?? true} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>
+  const onSelect = vi.fn((entry: Entry) => {
+    selected = entry
+    view.rerender(ui())
+  })
+  const view = render(ui())
   return {client, onOpen, onSelect, write, actions: reader, container: view.container}
 }
 
@@ -159,7 +164,7 @@ describe('front page rendering', () => {
 
   it('renders text only when the picture is absent or fails', async () => {
     current = page('rev-1', [story('entry:9', 'No picture', {image_url: undefined})])
-    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" /></QueryClientProvider>)
+    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} reading={false} shortcuts={true} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" /></QueryClientProvider>)
     await screen.findByText('No picture')
     expect(container.querySelector('img.front-image')).toBeNull()
     cleanup()
@@ -173,6 +178,65 @@ describe('front page rendering', () => {
     await waitFor(() => expect(brokenContainer.querySelector('img.front-image')).toBeNull())
   })
 })
+
+describe('front page keyboard reading', () => {
+  it('moves through stories with j and k and opens the selection with o', async () => {
+    const {onOpen, onSelect} = mount()
+    await screen.findByText('Lead story')
+
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({id: 1}))
+    expect(document.activeElement).toBe(screen.getByRole('link', {name: 'Lead story'}))
+
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({id: 2}))
+    expect(document.activeElement).toBe(screen.getByRole('link', {name: 'Second story'}))
+
+    fireEvent.keyDown(document.body, {key: 'k'})
+    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({id: 1}))
+
+    fireEvent.keyDown(document.body, {key: 'o'})
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 1}))
+  })
+
+  it('opens the next story in place while an article is reading', async () => {
+    const first = current.sections[0].stories[0].entry
+    const {onOpen} = mount('daily', 1, undefined, {selected: first, reading: true})
+    await screen.findByText('Lead story')
+
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 2}), 'replace')
+  })
+
+  it('applies reading state shortcuts to the selected story', async () => {
+    const write = vi.fn().mockResolvedValue(undefined)
+    mount('daily', 1, {act: write, state: value => value.state, deleted: () => false})
+    await screen.findByText('Lead story')
+
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(document.body, {key: 'f'})
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({id: 1}), 'kept', true)
+    fireEvent.keyDown(document.body, {key: 'e'})
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({id: 1}), 'shelf', 'done')
+    fireEvent.keyDown(document.body, {key: 'm'})
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({id: 1}), 'seen', 'unseen')
+  })
+
+  it('leaves keys alone when single-key shortcuts are off or a control has focus', async () => {
+    const {onSelect} = mount('daily', 1, undefined, {shortcuts: false})
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onSelect).not.toHaveBeenCalled()
+
+    cleanup()
+    const enabled = mount()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(screen.getByRole('button', {name: 'Refresh'}), {key: 'Enter'})
+    expect(enabled.onOpen).not.toHaveBeenCalled()
+  })
+})
+
 
 describe('front page opening and refresh', () => {
   it('opens the representative and never writes during render, tab switch or coverage expansion', async () => {

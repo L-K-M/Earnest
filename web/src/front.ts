@@ -29,6 +29,17 @@ export function storyRead(story: FrontStory, state: (entry: Entry) => EntryState
   })
 }
 
+// The representative is the original entry while it survives, otherwise the
+// newest visible coverage member, matching the story card's headline link.
+export function representativeCoverage(story: FrontStory, deleted: (entry: Entry) => boolean): FrontCoverage | undefined {
+  const coverage = (story.coverage ?? []).filter(item => !deleted(item.entry))
+  return coverage.find(item => item.entry.id === story.entry.id) ?? coverage[0]
+}
+
+export function representativeEntry(story: FrontStory, deleted: (entry: Entry) => boolean): Entry | undefined {
+  return representativeCoverage(story, deleted)?.entry
+}
+
 export function normalizeFrontPage(raw: unknown): FrontPage | null {
   if (!raw || typeof raw !== 'object') return null
   const value = raw as Partial<FrontPage>

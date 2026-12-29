@@ -1,12 +1,12 @@
 import {useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import type {Entry, ReaderActions} from './reader'
+import {isMarkUnreadShortcut, originalURL, shortcutsAllowed, type Entry, type ReaderActions, type Register, type Value} from './reader'
 import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
 import {Icon} from './Icon'
 import {longDate, shortAge} from './format'
-import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
+import {FRONT_WINDOWS, representativeCoverage, representativeEntry, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
@@ -63,7 +63,7 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   const coverage = originalCoverage.filter(item => !deleted(item.entry))
   // A deleted representative must not take the story down while other coverage
   // survives; the newest visible member becomes the headline link.
-  const representative = coverage.find(item => item.entry.id === original.entry.id) ?? coverage[0]
+  const representative = representativeCoverage(original, deleted)
   if (!representative) return null
   const sameOriginal = representative.entry.id === original.entry.id
   const live = new Set(coverage.map(item => item.entry.id))
@@ -116,11 +116,13 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   </article>
 }
 
-export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart}: {
+export function FrontPage({period, userID, actions, selected, reading = false, shortcuts = true, onSelect, onOpen, since, sessionStart}: {
   period: FrontPeriod
   userID: number
   actions: ReaderActions
   selected: Entry | null
+  reading?: boolean
+  shortcuts?: boolean
   onSelect: (entry: Entry) => void
   onOpen: (entry: Entry, mode?: 'push' | 'replace') => void
   since: string
@@ -131,6 +133,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   const [page, setPage] = useState<StoredFrontPage | undefined>(stored)
   const [available, setAvailable] = useState<FrontPageData | undefined>()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [actionError, setActionError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -175,6 +178,10 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       stories: (section.stories ?? []).filter(visible),
     })).filter(section => section.stories.length > 0)
   }, [page, actions])
+  const keyboardStories = useMemo(() => sections.flatMap(section => section.stories.flatMap(story => {
+    const entry = representativeEntry(story, item => item.deleted || actions.deleted?.(item) === true)
+    return entry ? [{entry, coverageIDs: new Set((story.coverage ?? []).map(item => item.entry.id))}] : []
+  })), [sections, actions])
   const leadID = sections[0]?.stories[0]?.id
   const loading = query.isPending && !page
   const error = query.error as Error | null
@@ -206,6 +213,68 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       return next
     })
   }
+
+  const keyboardState = useRef({stories: keyboardStories, selected, reading, actions, onOpen, onSelect})
+  useEffect(() => {
+    keyboardState.current = {stories: keyboardStories, selected, reading, actions, onOpen, onSelect}
+  }, [keyboardStories, selected, reading, actions, onOpen, onSelect])
+
+  useEffect(() => {
+    if (!shortcuts) return
+    function focusStory(entry: Entry) {
+      const target = document.querySelector<HTMLElement>(`.front [data-entry="${entry.id}"] .front-headline a`)
+      if (!target) return
+      target.scrollIntoView?.({block: 'nearest'})
+      target.focus({preventScroll: true})
+    }
+    function save(entry: Entry, register: Register, value: Value) {
+      void keyboardState.current.actions.act(entry, register, value).then(() => setActionError('')).catch(error => setActionError(error instanceof Error ? error.message : 'Could not save action.'))
+    }
+    function keyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || !shortcutsAllowed(event.target, true)) return
+      const {stories, selected, reading, actions, onOpen, onSelect} = keyboardState.current
+      if (stories.length === 0) return
+      const index = stories.findIndex(story => story.entry.id === selected?.id || story.coverageIDs.has(selected?.id ?? -1))
+      if (index < 0 && event.key !== 'j' && event.key !== 'k') return
+      if (event.key === 'j' || event.key === 'k') {
+        event.preventDefault()
+        const next = index < 0 ? (event.key === 'j' ? 0 : stories.length - 1) : Math.max(0, Math.min(stories.length - 1, index + (event.key === 'j' ? 1 : -1)))
+        if (next === index) return
+        const entry = stories[next].entry
+        if (reading) onOpen(entry, 'replace')
+        else {
+          onSelect(entry)
+          focusStory(entry)
+        }
+        return
+      }
+      if (index < 0) return
+      const entry = stories[index].entry
+      if (event.key === 'o' || event.key === 'Enter') {
+        if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return
+        event.preventDefault()
+        if (reading) onOpen(entry, 'replace')
+        else onOpen(entry)
+        return
+      }
+      if (event.key === 'v') {
+        const original = originalURL(entry)
+        if (!original) return
+        event.preventDefault()
+        window.open(original, '_blank', 'noopener,noreferrer')
+        return
+      }
+      const state = actions.state(entry)
+      const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
+      const action = event.key === 'e' ? ['shelf', 'done'] as const : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const : event.key === 'f' ? ['kept', state.kept.value !== true] as const : markUnread ? ['seen', 'unseen'] as const : null
+      if (action) {
+        event.preventDefault()
+        save(entry, action[0], action[1])
+      }
+    }
+    window.addEventListener('keydown', keyboard)
+    return () => window.removeEventListener('keydown', keyboard)
+  }, [shortcuts])
 
   // Focus the masthead when the page first appears without an article open.
   useEffect(() => {
@@ -249,6 +318,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
         })}
       </nav>
       <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : ''}</p>
+      {actionError && <p role="alert" className="banner inline problem">{actionError}</p>}
       {available && <p role="status" className="front-available"><span>New coverage available</span> <button type="button" className="quiet small" onClick={applyAvailable}>Refresh</button></p>}
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>
