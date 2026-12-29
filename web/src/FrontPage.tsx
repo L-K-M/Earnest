@@ -5,7 +5,7 @@ import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
 import {Icon} from './Icon'
-import {longDate, shortAge} from './format'
+import {longDate, longDay, shortAge, shortTime} from './format'
 import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
@@ -95,10 +95,7 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
         {read && <span className="front-read"><Icon name="check" size={14} /> Read</span>}
       </p>
       {story.summary && (story.summary.claims?.length ?? 0) > 0 ? <StorySummary story={story} onOpen={onOpen} />
-        : story.excerpt ? <div className="front-excerpt-block">
-          <p className="front-excerpt">{story.excerpt}</p>
-          <p className="front-attribution">Excerpt from {story.source_title}</p>
-        </div>
+        : story.excerpt ? <p className="front-excerpt">{story.excerpt}</p>
         : <p className="muted front-no-text">No summary or excerpt is available.</p>}
       {others.length > 0 && <div className="front-coverage">
         <button type="button" className="quiet small" aria-expanded={expanded} aria-label={`Other sources for ${title}`} onClick={() => onToggleCoverage(story.id)}>
@@ -233,11 +230,12 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     <header className="front-masthead">
       <div>
         <h2 ref={heading} tabIndex={-1} className="front-title">Front page</h2>
-        <p className="front-date"><time dateTime={dated} title={longDate(dated)}>{longDate(dated)}</time></p>
+        <p className="front-date"><time dateTime={dated} title={longDate(dated)}>{longDay(dated)}</time></p>
       </div>
       <div className="front-tools">
-        <p className="front-updated">Updated <time dateTime={updatedAt}>{longDate(updatedAt)}</time>{!online && <span className="front-offline"> · Offline</span>}</p>
-        <button type="button" className="quiet small" disabled={query.isFetching} onClick={refresh}><Icon name="refresh" size={16} />Refresh</button>
+        <p className="front-updated">Updated <time dateTime={updatedAt} title={longDate(updatedAt)}>{shortTime(updatedAt)}</time>{!online && <span className="front-offline"> · Offline</span>}</p>
+        <button type="button" className={`quiet small${available ? ' front-refresh-waiting' : ''}`} disabled={query.isFetching} onClick={refresh}><Icon name="refresh" size={16} />Refresh</button>
+        {available && <p role="status" className="front-available">New coverage available</p>}
       </div>
       <nav className="front-tabs" aria-label="Front page window">
         {FRONT_WINDOWS.map(window => {
@@ -249,7 +247,6 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
         })}
       </nav>
       <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : ''}</p>
-      {available && <p role="status" className="front-available"><span>New coverage available</span> <button type="button" className="quiet small" onClick={applyAvailable}>Refresh</button></p>}
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>
     <div className="front-agents">

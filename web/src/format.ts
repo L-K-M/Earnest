@@ -23,3 +23,19 @@ export function longDate(iso: string | undefined): string {
   const at = new Date(iso)
   return Number.isNaN(at.getTime()) ? '' : at.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
 }
+
+// A newspaper dateline names the day, not the clock: "Tuesday, December 29,
+// 2026". The full date and time stays available in the time element's title.
+export function longDay(iso: string | undefined): string {
+  if (!iso) return ''
+  const at = new Date(iso)
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleDateString(undefined, {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'})
+}
+
+// The refresh line sits directly under the dateline, so it carries only the
+// clock time: "Updated 9:01 PM".
+export function shortTime(iso: string | undefined): string {
+  if (!iso) return ''
+  const at = new Date(iso)
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString(undefined, {timeStyle: 'short'})
+}

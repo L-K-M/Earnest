@@ -5,6 +5,7 @@ import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import type {Entry, EntryState, ReaderActions} from './reader'
 import type {FrontPage as FrontPageData, FrontStory} from './front'
 import {request} from './request'
+import {longDate, longDay, shortTime} from './format'
 import {FrontPage} from './FrontPage'
 import {frontCacheKey} from './front-store'
 
@@ -99,10 +100,24 @@ describe('front page rendering', () => {
     })
   })
 
-  it('shows the attributed excerpt when there is no cached summary', async () => {
+  it('shows the excerpt once, without repeating the byline as an attribution', async () => {
     mount()
     expect(await screen.findAllByText('An attributed excerpt.')).toHaveLength(2)
-    expect(screen.getAllByText('Excerpt from Lead Source')).toHaveLength(2)
+    expect(screen.queryByText(/Excerpt from/)).toBeNull()
+  })
+
+  it('sets a newspaper dateline and a clock-only updated line', async () => {
+    mount()
+    await screen.findByText('Lead story')
+    const dateline = document.querySelector('.front-date time')!
+    // The dateline names the day, not the clock; the full timestamp stays in
+    // the title. The updated line repeats neither the date nor the year.
+    expect(dateline.textContent).toBe(longDay('2026-11-12T10:00:00Z'))
+    expect(dateline.textContent).not.toBe(longDate('2026-11-12T10:00:00Z'))
+    expect(dateline.getAttribute('title')).toBe(longDate('2026-11-12T10:00:00Z'))
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(shortTime(updated.getAttribute('dateTime')!))
+    expect(updated.textContent).not.toContain('2026')
   })
 
   it('renders a cached summary with provenance and expandable passages', async () => {
