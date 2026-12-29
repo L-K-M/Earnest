@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
@@ -323,8 +323,14 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
   }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
 
+  const keyboardState = useRef({entries, selected, shortcuts, open, move, actions, reading, advancePastEnd})
+  useLayoutEffect(() => {
+    keyboardState.current = {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd}
+  })
+
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
+      const {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd} = keyboardState.current
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
       // An empty list has no end to start from; j and k are no-ops too.
       if (entries.length === 0) return
@@ -362,7 +368,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions, reading, advancePastEnd])
+  }, [])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
