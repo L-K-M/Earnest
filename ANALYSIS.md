@@ -171,6 +171,20 @@ row up to "Implemented in this review" only after its PR merges.
 | gReader `stream/items/contents` buffered up to 10,000 full bodies in memory (O6) | #383 | `mistral-large-4-agents/greader-contents-stream` | `TestContentsStreamsInBatches` (450 real plus 10 unknown ids, flushed per batch, valid JSON, bad id 400 before bytes) and `TestContentBodies`. Live: 360 ids come back `Transfer-Encoding: chunked` with the present entries, unknown ids omitted, and `i=zzz` gets 400 with no streamed JSON. |
 | Agent skill still said MCP `search` was unavailable | #357 | `mistral-large-4-agents/skill-search-row` | Docs-only; MCP `search` verified live over JSON-RPC returning entry and author-labelled note hits marked untrusted; `docs/agents.md` was already correct. |
 
+## In flight from the 2026-12-29 reading pass
+
+These draft PRs were cut from `origin/main` during the pass and left open for
+the owner to merge. All three passed `go`, `web`, `image` and `compose` CI on
+their latest commit; the enclosures PR also passed `android` and `kit`. The GLM
+review job is skipped for drafts, so no reviewer findings were posted. Move a
+row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification |
+| --- | --- | --- | --- |
+| Narrow desktop windows cramped the article beside the list (R4) | #414 | `swe-2-1/intermediate-reading` | Default panes give reading the full workspace below a 600 px reader column (760-1279 px windows), keeping the list mounted and inert so Back restores selection and scroll, and split side by side at 1280 px. Pane-width and app layout tests cover 1024, 1100, 1279 and 1280 px; typecheck, lint and production build pass. Browser measurements and screenshots at 1440, 1280, 1024 and 390 px in light and dark, including Back restoring list scroll and selection. Dragging across the threshold and physical touch were not checked. |
+| Feed enclosures were stored but never exposed or shown (C12) | #415 | `swe-2-1/reader-enclosures` | Additive `enclosures` field on entry API responses with regenerated schema and web types; Mac and Android wire models carry it for contract checks. The web reader shows audio/video inline with `preload="none"`, decoded file-name labels shortened to 60 characters, open links and byte sizes; unsafe URLs and picture enclosures are omitted. Service, API and web tests with Postgres, Android OpenAPI contract, 154 EarnestKit tests, typecheck, lint, production build and screenshots of an earlier build at 1440, 1024 and 390 px light and dark. The final label and picture filtering are covered by component tests, not fresh screenshots. Real playback and native UI rendering were not checked. |
+| The river rebound its window keydown listener on list changes (C2) | #416 | `swe-2-1/river-keyboard-stable` | One listener per mounted river reads the latest entries, selection, shortcut setting and callbacks through a ref updated before paint. Regression checks window add/remove counts across a list controls rerender; River tests, typecheck, lint and build pass. |
+
 ## Priority map
 
 | Priority | Work |
@@ -225,6 +239,9 @@ Use infinite scrolling or a bounded recent window with explicit Load more.
 Group in one pass. Fetch full agent history only when its panel is expanded.
 Acceptance: thousands of rows do not trigger unbounded initial requests or a
 main-thread grouping spike; filters and revert/cancel behavior stay intact.
+An in-flight pass covers the activity action filter and history bounds; after
+it lands, check whether notifications still need paging and whether the UI
+explains retention honestly.
 
 ### R2: Measure and reduce front-page polling cost
 
@@ -336,9 +353,14 @@ rows and folder organization. This is a small, high-frequency productivity win.
 
 ### R15: Expose labels in article actions
 
-The API supports native labels, but web reader/list actions do not expose
-membership. Add a label submenu or popover with clear selected states,
-optimistic feedback and Undo. Keep labels shared with rules and import.
+The API supports label definitions and membership (`/v1/labels`), but web
+reader/list actions do not expose membership and there is no public batch
+lookup for selected states, even though the service has `EntryLabelNames`
+internally. Add a label submenu or popover with clear selected states,
+optimistic feedback and Undo, backed by an additive batch lookup or safe
+projection. Labels are not in the offline reading-state outbox, so this should
+start online-only and fail visibly instead of queuing silently. Keep labels
+shared with rules and import.
 
 ### R16: Add mark-through actions to Mac and Android
 
@@ -718,7 +740,11 @@ issues a fresh `GET /v1/integrations`. A 30 s `staleTime` removes the request.
 The Mac client moves through front-page stories with `j` and `k`
 (`canBrowse` includes `.frontPage`); the web client supports only Tab and
 Enter. A roving selection with `j`/`k`/arrows and Enter to open would match
-the native apps and the river.
+the native apps and the river. PR #372 moves through stories with `j`, `k`
+and `o`; the earlier attempt (#412) was closed in favour of it. Still to do
+after that lands: `e`, `s`, `f`, `m` and `v` for the selected story without
+opening it (respecting the single-key-shortcut setting and ignoring key
+repeat), and the `j`/`k` hint in the reader toolbar on the front page.
 
 ### D6: The reader toolbar can show a scrollbar track
 
@@ -729,9 +755,12 @@ rule, so Chrome and Safari draw a track over the toolbar on a narrow pane.
 
 `web/src/River.tsx` re-derives `loaded` with `flatMap` on every render,
 re-sorts it with `orderEntries`, and scans the subscription array once per
-visible row. Memoize `loaded`, the subscription lookup and the ordered entries;
-the list re-renders on every scroll frame and selection change. This
-complements C2 (the keyboard listener).
+visible row. It also rebuilds group maps, cluster info, unread counts and row
+visibility sets, and updates `admitted` state during render (around line 105).
+Move admission reconciliation into an effect and memoize the pure derivations,
+with behavior coverage for unread admission and cluster representation. The
+list re-renders on every scroll frame and selection change. This complements
+C2 (the keyboard listener).
 
 ### D8: More quiet delights
 
