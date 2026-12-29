@@ -132,6 +132,25 @@ launch wherever the state lived (scene storage, the sidebar or the row).
 PR #269 uses `OutlineGroup`, which leaves expansion to the outline view;
 folders start collapsed.
 
+## In flight from the 2026-12-29 feeds pass
+
+These draft PRs were cut from `origin/main` during the pass and left open for
+the owner to merge. Each adds a regression test that failed before its fix.
+All eight passed `go`, `web`, `image` and `compose` CI on their latest commit;
+the GLM review job is skipped for drafts, so no reviewer findings were posted.
+Move a row up to "Implemented in this review" only after its PR merges.
+
+| Item | PR | Branch | Verification |
+| --- | --- | --- | --- |
+| Reject only real DTD directives, not `<!DOCTYPE` text inside article CDATA (half of R35) | #307 | `mistral-large-4-feeds/dtd-prolog-only` | Parser fixture `rss2_cdata_doctype` plus DTD rejection tests. |
+| Parse common named time zones host-independently (CET, JST, EET, ...) | #313 | `mistral-large-4-feeds/named-timezones` | Named-zone date tests run on a UTC host; previously host-dependent. |
+| Keep the stored publication date when a feed stops sending one (O8) | #327 | `mistral-large-4-feeds/keep-stored-published-date` | `RecordFetch` regression: an edit that drops the date keeps `published_at` and falls back to `first_seen_at` only for new entries. |
+| Discover XHTML pages served as `text/xml` and up to two below-the-page-path candidates | #343 | `mistral-large-4-feeds/autodiscovery-below-path-and-xhtml` | Autodiscovery tests for declared links, root paths and the bounded below-path candidates. |
+| Accept JSON Feed with a bare version `"1"` | #353 | `mistral-large-4-feeds/jsonfeed-version-1` | JSON Feed parser fixture test. |
+| Store one plain-language sentence as the feed health error message | #358 | `mistral-large-4-feeds/feed-health-error-words` | Per-error-class ingest tests; `error_class` unchanged and the private-feed replacement preserved. |
+| Use `media:description` as the body when an Atom entry has no content or summary | #371 | `mistral-large-4-feeds/atom-media-description-body` | Fixture `atom_media_description`, including `media:group`. |
+| Tolerate non-English weekday names in feed dates | #375 | `mistral-large-4-feeds/localized-weekday-dates` | Fixture `rss2_de_weekday` and date-layout tests. |
+
 ## Priority map
 
 | Priority | Work |
@@ -152,6 +171,9 @@ P2 adds O1-O5, O9, O10, O11 and O16; P3 adds O6-O8 and O12-O15; design
 quality adds O17-O19; delight adds O20.
 
 The 2026-12-29 web client engine pass adds W1-W3; P3 adds W1-W3.
+
+The 2026-12-29 feeds pass adds F1-F7; P3 adds F1-F5, while F6 and F7 need an
+owner decision.
 
 ## Web accessibility
 
@@ -355,8 +377,9 @@ icon or letter mark, matching the web and Mac readers.
 
 Wrong-method requests return 404 instead of 405, and the feed charset scanner
 rejects a literal `<!DOCTYPE` or `<!ENTITY` anywhere in a document, including
-article text. Keep the XML attack rejection but narrow the scan to the prolog,
-and answer known paths with 405 when the method is wrong.
+article text. PR #307 (in flight) narrows the scan to real DTD directives in
+the prolog. Keep the XML attack rejection and answer known paths with 405 when
+the method is wrong.
 
 ### R40: Publish typed Mac connection status
 
@@ -864,6 +887,8 @@ date, the update writes a null `published_at` over the stored one, so the
 article falls back to `first_seen_at`. PR #251 keeps the first date for
 entries dated by `<updated>`; extending that to "no date at all" changes
 behavior for every feed and was left out of that PR. Raised by its review.
+PR #327 (in flight) now keeps the stored date when a feed drops it; whether a
+wholesale date rewrite on unchanged articles should be ignored is F7.
 
 ### O9: Android correctness items to reproduce *(unverified)*
 
@@ -1052,6 +1077,107 @@ pass. Record a pending re-kick while busy and run once more after the current
 pass if a hint arrived, with a test covering coalesced hints during a busy step
 and one arriving while idle.
 
+## Additional findings from the 2026-12-29 feeds pass
+
+This pass ran 41 hand-written synthetic publisher feeds through feed parsing
+and sanitization, then drove the real service on a test Postgres database with
+`httptest` feed servers to measure the life of a feed over a simulated year.
+The publisher set covered WordPress, Ghost, Substack, Medium, Blogger, Tumblr,
+Squarespace, Hugo, Jekyll, Drupal, Discourse, YouTube, Reddit, Mastodon,
+Bluesky, GitHub releases and commits, GitLab, a podcast with chapters, a
+headline-only newspaper, arXiv, Hacker News, a changelog without dates, Atom
+XHTML, RSS 1.0, JSON Feed 1.1, German ISO-8859-1, Japanese, Arabic, relative
+URLs, srcset, tracking parameters, duplicate items, rotating GUIDs, `xml:base`,
+bad dates, future dates, enclosure images and Media RSS. Two defects shared by
+several publishers were repaired in the in-flight PRs above: empty Atom bodies
+when only `media:description` is present (#371) and nil dates when the weekday
+is localized (#375); DTD-like text in CDATA was also repaired in #307.
+
+Life-of-feed measurements against the real service (entries after each phase):
+
+| Scenario | Entries | Result |
+| --- | --- | --- |
+| GUID changed once, same links and titles | 10 to 20 | 10 duplicates, 2 requests |
+| GUID changed every fetch, 5 fetches | 50 | 40 duplicates, 5 requests |
+| Whole archive re-sent with new dates | 10 | no duplicates, `published_at` rewritten on 10/10 |
+| Feed shortened to 3 entries | 10 kept | no loss, 2 requests |
+| Republished with small edits | 10 | no duplicates, content-hash update |
+| Moved with 301 | 1 | `permanent_redirect` recorded, no duplicates |
+| Moved with 302 | 1 | no `permanent_redirect`, no duplicates |
+| HTTP 410 for a fetch, then ok | 1 preserved | no loss |
+| HTML page for a day, then feed again | 1 preserved | no loss |
+| HTTP 500 for a fetch, then ok | 1 preserved | no loss |
+
+HTTPS upgrade and TLS certificate expiry still need a TLS test server with a
+controllable certificate; the 301-move and network-class failures cover the
+same no-loss and no-duplicate path. The pass also checked conditional
+requests/304, Retry-After and Cache-Control scheduling, per-host spacing, SSRF
+dial-time checks, deep-nesting bounds, legacy identity adoption, charset
+decoding, the sanitizer allowlist/srcset/URL policy and the YouTube/Reddit
+discovery mappings and found them sound.
+
+### F1: Strip tracking parameters from links inside article bodies
+
+The parser cleans item and GUID URLs of tracking parameters, but the sanitizer
+does not strip `fbclid` or `utm_*` from in-body `href`s. Changing sanitizer
+output alters stored content, so decide the rule and cache-version impact
+first. Acceptance: sanitization removes tracking parameters from body links
+while preserving relative URLs, fragments and signed URLs, with tests for
+`fbclid` and `utm_*`.
+
+### F2: Keep a useful link when the sanitizer drops an embed
+
+The sanitizer intentionally drops `iframe` and video embeds for safety, so a
+WordPress embed post keeps only its caption text. Preserve a safe fallback such
+as a link to the embed source or an enclosure, using the existing URL policy.
+Test an embed-only post and confirm the fallback does not bypass sanitization.
+
+### F3: Show all authors in multi-author feeds
+
+An arXiv feed entry renders only the first author in the author field. Preserve
+all authors or render a combined byline, with tests for feeds that send
+multiple authors and for entries that send only one.
+
+### F4: Promote Mastodon `media:content` images to the item image
+
+A Mastodon entry carries its image as `media:content` inside the body, but the
+item image stays empty. Promote it when the entry has no other image while
+keeping the in-body image, and add a fixture test.
+
+### F5: Do not strip literal markup-like plain text in descriptions
+
+The `looksLikeHTML` heuristic treats a plain-text description containing a
+literal `<!DOCTYPE` or tag-like text as HTML and loses the text. Narrow the
+heuristic to actual markup and add plain-text fixtures for doctype-like and
+tag-like descriptions.
+
+### F6: Adopt an entry when a publisher changes its GUID (owner decision)
+
+Measured cost of doing nothing: a one-time GUID change duplicates every
+article in the feed (10/10 above), and rotating the GUID every fetch duplicates
+10 per fetch (50 entries after 5 fetches). Proposed rule: on a fetch, when a
+new identity is absent but the feed contains an existing entry with the same
+URL and title and that entry's stored GUID is absent from the current document
+(the publisher replaced it), adopt it by updating `identity_hash` in place
+using the existing legacy-identity mechanism, keeping `first_seen` and `seq`.
+
+This needs an owner decision rather than a silent build: the identity rule is
+frozen, and URL plus title alone can conflate two genuinely different articles
+that reuse the same link and title (for example a recurring "Week in review").
+Acceptance if adopted: a regression proves two different articles with
+different content or title are never merged, and an unchanged article keeps
+its `first_seen` and `seq`.
+
+### F7: Decide whether re-sent archive dates may rewrite published_at (owner decision)
+
+Re-sending the whole archive with new dates leaves 10 entries with no
+duplicates but rewrites `published_at` on 10/10 unchanged articles. The current
+rule is that the publisher date wins; PR #327 only stops the date being nulled
+when a feed drops it. Decide whether an unchanged article should keep its
+stored date when the feed rewrites dates wholesale. Acceptance: a documented
+policy and regressions for a changed date on unchanged content, a dropped
+date, and a new entry with a new date.
+
 ## Additional performance candidates
 
 Code-reading claims from the review backlog that are not covered by the
@@ -1218,3 +1344,11 @@ it is redesigned.
   time-to-reading, longest pause and hour-long memory in Chrome remain
   unverified. No screenshots were needed: none of the changes alters visible
   layout (D2 only suppresses an offline error banner).
+- The 2026-12-29 feeds pass ran 41 hand-written synthetic publisher feeds
+  through feed parsing and sanitization and the life-of-feed scenarios through
+  the real service on a test Postgres database with `httptest` servers. Its
+  eight draft PRs passed `go`, `web`, `image` and `compose` CI plus focused
+  package tests, gofmt and go vet. Full local CI, per-feed browser rendering
+  (the feed table came from the parsed and sanitized fields, not per-feed
+  screenshots) and HTTPS/TLS certificate expiry scenarios (which need a
+  controllable TLS test server) were not checked.
