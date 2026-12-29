@@ -329,28 +329,36 @@ type RetentionEntry struct {
 	PublishedAt *time.Time
 }
 
-// DiscoverRetentionEntries lists undeleted entries every active subscriber's
-// retention window has expired: no subscriber's threshold still covers the
-// entry's first_seen_at, and no principal keeps it or holds it on the Later
-// shelf. A user settings retention_days overrides the fallback. Entries on
-// feeds with no active subscribers qualify.
-func DiscoverRetentionEntries(ctx context.Context, tx pgx.Tx, now time.Time, fallback time.Duration) ([]RetentionEntry, error) {
-	rows, err := tx.Query(ctx, `SELECT e.id, e.feed_id, e.seq, e.first_seen_at, e.published_at
-FROM entries e
+// DiscoverRetentionEntries lists up to limit undeleted entries every active
+// subscriber's retention window has expired: no subscriber's threshold
+// still covers the entry's first_seen_at, and no principal keeps it or holds
+// it on the Later shelf. A user settings retention_days overrides the
+// fallback. Entries on feeds with no active subscribers qualify.
+//
+// The per-subscriber thresholds are folded once per feed into the widest
+// window (an entry is covered iff some subscriber's threshold covers it, so
+// uncovered means older than the max threshold); probing subscriptions and
+// users per entry row cost a join per entry on large backlogs.
+func DiscoverRetentionEntries(ctx context.Context, tx pgx.Tx, now time.Time, fallback time.Duration, limit int) ([]RetentionEntry, error) {
+	rows, err := tx.Query(ctx, `WITH windows AS (
+  SELECT s.feed_id, max(COALESCE(
+    CASE WHEN jsonb_typeof(u.settings -> 'retention_days') = 'number'
+              AND (u.settings ->> 'retention_days')::numeric BETWEEN 1 AND 36500
+         THEN floor((u.settings ->> 'retention_days')::numeric)::int * 86400
+    END, $2)) AS keep_secs
+  FROM subscriptions s JOIN users u ON u.id = s.user_id
+  WHERE s.deleted_at IS NULL
+  GROUP BY s.feed_id
+)
+SELECT e.id, e.feed_id, e.seq, e.first_seen_at, e.published_at
+FROM entries e LEFT JOIN windows w ON w.feed_id = e.feed_id
 WHERE e.deleted_at IS NULL
   AND (EXISTS (SELECT 1 FROM subscriptions s WHERE s.feed_id = e.feed_id AND s.deleted_at IS NULL)
        OR e.first_seen_at < $1::timestamptz - make_interval(secs => $2))
   AND NOT EXISTS (SELECT 1 FROM entry_state st WHERE st.entry_id = e.id AND (st.kept OR st.shelf = 'later'))
-  AND NOT EXISTS (
-    SELECT 1 FROM subscriptions s JOIN users u ON u.id = s.user_id
-    WHERE s.feed_id = e.feed_id AND s.deleted_at IS NULL
-      AND e.first_seen_at >= $1::timestamptz - COALESCE(
-            CASE WHEN jsonb_typeof(u.settings -> 'retention_days') = 'number'
-                      AND (u.settings ->> 'retention_days')::numeric BETWEEN 1 AND 36500
-                 THEN make_interval(days => floor((u.settings ->> 'retention_days')::numeric)::int)
-            END,
-            make_interval(secs => $2)))
-ORDER BY e.id`, now, fallback.Seconds())
+  AND (w.feed_id IS NULL OR e.first_seen_at < $1::timestamptz - make_interval(secs => w.keep_secs))
+ORDER BY e.id
+LIMIT $3`, now, fallback.Seconds(), limit)
 	if err != nil {
 		return nil, fmt.Errorf("discover retention entries: %w", err)
 	}
@@ -394,30 +402,40 @@ WHERE e.id = ANY($1) ORDER BY e.id, s.user_id`, entryIDs)
 	return out, rows.Err()
 }
 
-// TombstoneEntry soft-deletes an entry's body fields while retaining its
-// identity, so ingestion can never resurrect it. The search trigger clears
-// indexed text on the tombstone.
-func TombstoneEntry(ctx context.Context, tx pgx.Tx, entry int64, at time.Time) error {
-	if _, err := tx.Exec(ctx, "UPDATE entries SET deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL", entry, at); err != nil {
-		return fmt.Errorf("tombstone entry: %w", err)
+// TombstoneEntries soft-deletes each listed entry still live in one
+// statement, retaining identity so ingestion can never resurrect it. The
+// search trigger clears indexed text on each tombstone.
+func TombstoneEntries(ctx context.Context, tx pgx.Tx, entries []int64, at time.Time) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "UPDATE entries SET deleted_at = $2 WHERE id = ANY($1) AND deleted_at IS NULL", entries, at); err != nil {
+		return fmt.Errorf("tombstone entries: %w", err)
 	}
 	return nil
 }
 
-// DeleteContents reclaims the stored bodies of a tombstoned entry. State rows
-// remain for dedupe and the client reads a 404 as a tombstone.
-func DeleteContents(ctx context.Context, tx pgx.Tx, entry int64) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM contents WHERE entry_id = $1", entry); err != nil {
+// DeleteContentsFor reclaims the stored bodies of tombstoned entries in one
+// statement. State rows remain for dedupe and the client reads a 404 as a
+// tombstone.
+func DeleteContentsFor(ctx context.Context, tx pgx.Tx, entries []int64) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM contents WHERE entry_id = ANY($1)", entries); err != nil {
 		return fmt.Errorf("delete contents: %w", err)
 	}
 	return nil
 }
 
-// DeleteEntryImage drops an entry's thumbnail and its fetch state with the
-// body it illustrated.
-func DeleteEntryImage(ctx context.Context, tx pgx.Tx, entry int64) error {
-	if _, err := tx.Exec(ctx, "DELETE FROM entry_images WHERE entry_id = $1", entry); err != nil {
-		return fmt.Errorf("delete entry image: %w", err)
+// DeleteEntryImagesFor drops the listed entries' thumbnails and fetch state
+// with the bodies they illustrated, in one statement.
+func DeleteEntryImagesFor(ctx context.Context, tx pgx.Tx, entries []int64) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM entry_images WHERE entry_id = ANY($1)", entries); err != nil {
+		return fmt.Errorf("delete entry images: %w", err)
 	}
 	return nil
 }
@@ -427,6 +445,23 @@ func StampEntryRevision(ctx context.Context, tx pgx.Tx, user, entry, rev int64) 
 	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions (user_id, entry_id, rev) VALUES ($1, $2, $3)
   ON CONFLICT (user_id, entry_id) DO UPDATE SET rev = EXCLUDED.rev`, user, entry, rev); err != nil {
 		return fmt.Errorf("stamp entry revision: %w", err)
+	}
+	return nil
+}
+
+// StampEntryRevisions records each listed entry's revision for one user in a
+// single statement, pairing each entry with the revision at the same index.
+func StampEntryRevisions(ctx context.Context, tx pgx.Tx, user int64, entries, revs []int64) error {
+	if len(entries) != len(revs) {
+		return fmt.Errorf("entries and revisions must pair")
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO entry_revisions (user_id, entry_id, rev)
+  SELECT $1, e, r FROM unnest($2::bigint[], $3::bigint[]) AS u(e, r)
+  ON CONFLICT (user_id, entry_id) DO UPDATE SET rev = EXCLUDED.rev`, user, entries, revs); err != nil {
+		return fmt.Errorf("stamp entry revisions: %w", err)
 	}
 	return nil
 }
