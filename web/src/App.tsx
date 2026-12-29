@@ -717,7 +717,11 @@ function Session({onLogout}: {onLogout: () => void}) {
   if (resettingGeneration) return <main className="login"><Brand /><p role="status" className="muted center">Refreshing reading copies…</p>{error && <p role="alert">{error} <button onClick={() => refreshResources('generation')}>Retry</button></p>}</main>
   if (!identity) return <Login onSignIn={login} />
 
-  const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && (onboardingStarted || (subscriptions.isSuccess && subscriptions.data.length === 0 && preferences.isSuccess && preferences.data.rev === 0))
+  // Onboarding stays up while the account has no subscriptions, whether the
+  // reader arrived fresh or started and left mid-flow. Once an import lands
+  // subscriptions, a started-but-unfinished onboarding must not trap the
+  // reader on step 1 again.
+  const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && subscriptions.isSuccess && subscriptions.data.length === 0 && (onboardingStarted || (preferences.isSuccess && preferences.data.rev === 0))
   const reading = openID !== undefined
   // Offline, failed requests are expected; the offline notice says so once
   // instead of a banner per failed request.

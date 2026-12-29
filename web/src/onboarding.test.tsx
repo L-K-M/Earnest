@@ -143,4 +143,26 @@ describe('decay input and volume polling', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('lets the reader continue while volume is still being measured', async () => {
+    // A feed whose first fetch has not finished keeps healthPending true, so
+    // the report step would poll. Continue must not wait for the polls.
+    const pending = sub({health: {...baseHealth, last_attempt_at: '', next_fetch_at: ''}})
+    api({
+      '/v1/opml:import': [{path: [0], deferred: true, subscription: pending}],
+      '/v1/subscriptions': [pending],
+      '/v1/settings': {},
+    })
+    const done = vi.fn()
+    render(<Onboarding onComplete={done} />)
+    fireEvent.change(screen.getByLabelText('OPML subscription file'), {target: {files: [new window.File(['<opml/>'], 'feeds.opml')]}})
+    fireEvent.click(screen.getByRole('button', {name: 'Import and continue'}))
+    await screen.findByText('Import complete')
+    // The measurement is still running (the feed is pending), but Continue
+    // is enabled and reaches the mode step without waiting for the polls.
+    const continueButton = screen.getByRole('button', {name: 'Continue'})
+    expect(continueButton.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(continueButton)
+    await screen.findByText('How do you like to read?')
+  })
 })
