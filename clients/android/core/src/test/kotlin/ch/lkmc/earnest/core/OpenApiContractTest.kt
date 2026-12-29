@@ -376,6 +376,7 @@ class OpenApiContractTest {
         rev = 5,
         deleted = false,
         state = state(),
+        enclosures = listOf(Enclosure("https://media.example.test/episode.mp3", "audio/mpeg", 1234567)),
         thumbnailUrl = "/v1/entries/1/thumbnail?v=0123abcd",
     )
 

@@ -90,7 +90,7 @@ it('plays safe audio and video enclosures inline without preloading them', () =>
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
   const entry = {id: 1, feed_id: 2, title: 'An episode', url: 'https://publisher.test/episode', enclosures: [
     {url: 'https://media.example.test/episode.mp3', type: 'audio/mpeg; charset=binary', length: 1234567},
-    {url: 'https://media.example.test/clip', type: 'video/mp4'},
+    {url: 'https://media.example.test/watch/', type: 'video/mp4'},
     {url: 'javascript:alert(1)', type: 'audio/mpeg'},
     {url: 'https://user:secret@media.example.test/private.mp3', type: 'audio/mpeg'},
   ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
@@ -104,13 +104,71 @@ it('plays safe audio and video enclosures inline without preloading them', () =>
   expect(audio[0].getAttribute('src')).toBe('https://media.example.test/episode.mp3')
   expect(audio[0].getAttribute('preload')).toBe('none')
   expect(video).toHaveLength(1)
-  expect(video[0].getAttribute('src')).toBe('https://media.example.test/clip')
+  expect(video[0].getAttribute('src')).toBe('https://media.example.test/watch/')
   expect(video[0].getAttribute('preload')).toBe('none')
-  expect(within(attachments).getByRole('link', {name: 'Open audio attachment'}).getAttribute('href')).toBe('https://media.example.test/episode.mp3')
-  expect(within(attachments).getByRole('link', {name: 'Open video attachment'}).getAttribute('href')).toBe('https://media.example.test/clip')
+  expect(within(attachments).getByRole('link', {name: 'Open episode.mp3'}).getAttribute('href')).toBe('https://media.example.test/episode.mp3')
+  expect(within(attachments).getByRole('link', {name: 'Open video attachment'}).getAttribute('href')).toBe('https://media.example.test/watch/')
   expect(attachments.textContent).toContain('1.2 MB')
   expect(attachments.textContent).not.toContain('private.mp3')
   expect(container.querySelector('script')).toBeNull()
+})
+
+it('uses decoded file names to tell same-kind attachments apart', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An episode', url: 'https://publisher.test/episode', enclosures: [
+    {url: 'https://media.example.test/shows/first%20episode.mp3', type: 'audio/mpeg'},
+    {url: 'https://media.example.test/shows/second-episode.mp3', type: 'audio/mpeg'},
+  ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const attachments = screen.getByRole('region', {name: 'Attachments'})
+  expect(screen.getByLabelText('Play first episode.mp3')).toBeTruthy()
+  expect(screen.getByLabelText('Play second-episode.mp3')).toBeTruthy()
+  expect(within(attachments).getByRole('link', {name: 'Open first episode.mp3'})).toBeTruthy()
+  expect(within(attachments).getByRole('link', {name: 'Open second-episode.mp3'})).toBeTruthy()
+  expect(within(attachments).queryByRole('link', {name: 'Open audio attachment'})).toBeNull()
+})
+
+it('shortens long attachment file names without dropping their endings', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const name = 'a-very-long-podcast-episode-name-that-keeps-going-until-it-is-far-too-long.mp3'
+  const entry = {id: 1, feed_id: 2, title: 'An episode', url: 'https://publisher.test/episode', enclosures: [
+    {url: `https://media.example.test/${name}`, type: 'audio/mpeg'},
+  ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const shortened = 'a-very-long-podcast-episode-name-that-k…-is-far-too-long.mp3'
+  expect(shortened).toHaveLength(60)
+  expect(screen.getByLabelText(`Play ${shortened}`)).toBeTruthy()
+  expect(screen.getByRole('link', {name: `Open ${shortened}`})).toBeTruthy()
+})
+
+it('leaves picture enclosures out of the attachment section', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An article', url: 'https://publisher.test/story', enclosures: [
+    {url: 'https://media.example.test/thumbnail.jpg', type: 'image/jpeg'},
+  ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  expect(screen.queryByRole('region', {name: 'Attachments'})).toBeNull()
+})
+
+it('shows media but not a picture from the same enclosure list', () => {
+  vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
+  const entry = {id: 1, feed_id: 2, title: 'An episode', url: 'https://publisher.test/episode', enclosures: [
+    {url: 'https://media.example.test/cover.webp', type: ''},
+    {url: 'https://media.example.test/episode.mp3', type: 'audio/mpeg'},
+  ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
+  const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
+  </QueryClientProvider>)
+  const attachments = screen.getByRole('region', {name: 'Attachments'})
+  expect(container.querySelectorAll('audio')).toHaveLength(1)
+  expect(within(attachments).getByRole('link', {name: 'Open episode.mp3'})).toBeTruthy()
+  expect(attachments.textContent).not.toContain('cover.webp')
 })
 
 it('leaves the attachment section out when the article has none', () => {
