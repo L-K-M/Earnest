@@ -151,12 +151,10 @@ public struct SyncReport: Sendable {
         var backoff = backoff
         while !Task.isCancelled {
             let started = now()
-            var deliveredHint = false
             do {
                 let cursor = try engine.snapshot().cursor
                 let text = cursor.map { "\($0.generation):\($0.rev)" }
                 for try await _ in try api.eventHints(cursor: text) {
-                    deliveredHint = true
                     let report = try await synchronize()
                     await onSync(report)
                 }
@@ -167,7 +165,7 @@ public struct SyncReport: Sendable {
                     await onSync(report)
                 } else if isAuthenticationError(error) { throw error }
             }
-            if backoff.wasHealthy(started: started, deliveredHint: deliveredHint, now: now()) {
+            if backoff.wasHealthy(started: started, now: now()) {
                 backoff.reset()
             }
             try await sleep(backoff.next())

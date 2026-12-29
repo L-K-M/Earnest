@@ -567,6 +567,38 @@ extension NetworkTests {
         ScriptedHTTP.assertFinished()
     }
 
+    @Test @MainActor func runEventsBacksOffWhenAStreamDeliversHintThenClosesImmediately() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let emptyChanges = #"{"changes":[],"next":{"generation":"g1","rev":1},"next_cursor":"g1:1"}"#
+        var replies: [ScriptedHTTP.Reply] = []
+        for _ in 0..<10 {
+            replies.append(.init(path: "/v1/events", body: "event: changes\ndata: {\"generation\":\"g1\",\"rev\":1}\n\n",
+                                 contentType: "text/event-stream"))
+            replies.append(.init(path: "/v1/mutes", body: "[]"))
+            replies.append(.init(path: "/v1/settings", body: readerSettingsJSON))
+            replies.append(.init(path: "/v1/changes", body: emptyChanges))
+            replies.append(.init(path: "/v1/changes", body: emptyChanges))
+        }
+        let (api, session) = try scriptedEventAPI(replies)
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 10 { box.task?.cancel() } }
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 2, 4, 8, 8, 8, 8, 8, 8, 8],
+                "An initial hint does not make an instantly closing stream healthy")
+        ScriptedHTTP.assertFinished()
+    }
+
     @Test @MainActor func runEventsResetsBackoffAfterAHealthyStream() async throws {
         let engine = SyncEngine(store: MemorySyncStore())
         try engine.bootstrap(Cursor(generation: "g1", rev: 1))

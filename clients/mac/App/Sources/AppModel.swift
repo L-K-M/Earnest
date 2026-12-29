@@ -411,12 +411,10 @@ struct ReaderPreferencesScope: Equatable {
             while !Task.isCancelled {
                 guard let self, let api = self.api, self.session == s else { return }
                 let started = Date()
-                var deliveredHint = false
                 do {
                     let cursor = try self.engine?.snapshot().cursor
                     let text = cursor.map { "\($0.generation):\($0.rev)" }
                     for try await _ in try api.eventHints(cursor: text) {
-                        deliveredHint = true
                         guard self.session == s, !Task.isCancelled else { return }
                         self.scheduleSync()
                     }
@@ -430,7 +428,7 @@ struct ReaderPreferencesScope: Equatable {
                     }
                 }
                 guard !Task.isCancelled, self.session == s else { return }
-                if backoff.wasHealthy(started: started, deliveredHint: deliveredHint, now: Date()) {
+                if backoff.wasHealthy(started: started, now: Date()) {
                     backoff.reset()
                 }
                 // A graceful server close also interrupts live hints; reconnect

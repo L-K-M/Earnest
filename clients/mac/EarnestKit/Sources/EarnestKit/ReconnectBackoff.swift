@@ -3,15 +3,16 @@ import Foundation
 /// Bounded exponential backoff with jitter for reconnecting an interrupted
 /// event stream. A proxy or server that closes every connection immediately
 /// must not turn the reconnect loop into a request-per-second storm, so each
-/// failed or instantly-closing attempt waits longer, up to `cap`. A stream
-/// that delivered hints or stayed open for `healthyStream` was healthy, and
-/// the next delay resets to `base`.
+/// failed or instantly-closing attempt waits longer, up to `cap`. Only a
+/// stream that stayed open for `healthyStream` was healthy; a server that
+/// sends its initial hint and then closes at once is not, because every
+/// connection starts with a hint. The next delay after a healthy stream
+/// resets to `base`.
 public struct ReconnectBackoff: Sendable {
     public let base: Duration
     public let factor: Double
     public let cap: Duration
-    /// How long a stream must stay open without delivering a hint to still
-    /// count as healthy.
+    /// How long a stream must stay open to count as healthy.
     public let healthyStream: Duration
     /// Returns a multiplier in [-spread, +spread] for one raw delay.
     private let jitter: @Sendable (Duration) -> Double
@@ -44,10 +45,10 @@ public struct ReconnectBackoff: Sendable {
     /// A healthy stream: the next failure starts again from `base`.
     public mutating func reset() { attempt = 0 }
 
-    /// Whether a stream that opened at `started` and delivered `deliveredHint`
-    /// was healthy, given the time now.
-    public func wasHealthy(started: Date, deliveredHint: Bool, now: Date) -> Bool {
-        deliveredHint || now.timeIntervalSince(started) >= healthyStream.totalSeconds
+    /// Whether a stream that opened at `started` was healthy, given the time
+    /// now. Only the time it stayed open counts.
+    public func wasHealthy(started: Date, now: Date) -> Bool {
+        now.timeIntervalSince(started) >= healthyStream.totalSeconds
     }
 }
 

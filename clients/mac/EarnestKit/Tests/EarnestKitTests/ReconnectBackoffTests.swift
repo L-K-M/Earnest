@@ -32,14 +32,13 @@ import Testing
         #expect(capped.next().totalSeconds == 60, "Positive jitter past the cap is clamped to the cap")
     }
 
-    @Test func aHealthyStreamIsAHintOrALongOpenConnection() {
+    @Test func aHealthyStreamStayedOpenForTheThreshold() {
         var backoff = ReconnectBackoff(base: .seconds(1), cap: .seconds(60), healthyStream: .seconds(30))
         _ = backoff.next()
         _ = backoff.next()
         let started = Date()
-        #expect(backoff.wasHealthy(started: started, deliveredHint: true, now: started))
-        #expect(backoff.wasHealthy(started: started, deliveredHint: false, now: started.addingTimeInterval(30)))
-        #expect(!backoff.wasHealthy(started: started, deliveredHint: false, now: started.addingTimeInterval(29)))
+        #expect(backoff.wasHealthy(started: started, now: started.addingTimeInterval(30)))
+        #expect(!backoff.wasHealthy(started: started, now: started.addingTimeInterval(29)))
         backoff.reset()
         #expect(backoff.currentAttempt == 0)
     }
