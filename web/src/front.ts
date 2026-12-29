@@ -29,6 +29,23 @@ export function storyRead(story: FrontStory, state: (entry: Entry) => EntryState
   })
 }
 
+// How many stories the waiting edition has that the page on screen does not.
+// A revision can change without any new story (re-ranking alone); then the
+// count is zero and the refresh offer keeps its plain words.
+export function newStoryCount(displayed: FrontPage, available: FrontPage): number {
+  const shown = new Set(displayed.sections.flatMap(section => section.stories.map(story => story.id)))
+  let count = 0
+  for (const section of available.sections) {
+    for (const story of section.stories) {
+      if (!shown.has(story.id)) {
+        shown.add(story.id)
+        count++
+      }
+    }
+  }
+  return count
+}
+
 export function normalizeFrontPage(raw: unknown): FrontPage | null {
   if (!raw || typeof raw !== 'object') return null
   const value = raw as Partial<FrontPage>

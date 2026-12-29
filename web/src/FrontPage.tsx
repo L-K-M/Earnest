@@ -6,7 +6,7 @@ import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
 import {Icon} from './Icon'
 import {longDate, longDay, shortAge, updatedLabel} from './format'
-import {FRONT_WINDOWS, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
+import {FRONT_WINDOWS, newStoryCount, storyRead, type FrontPage as FrontPageData, type FrontStory} from './front'
 import {loadFrontPage, saveFrontPage, type StoredFrontPage} from './front-store'
 import {useOnline} from './offline/Offline'
 import {TodayAgents, SessionChanges} from './agents/Surfaces'
@@ -176,6 +176,9 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     })).filter(section => section.stories.length > 0)
   }, [page, actions])
   const leadID = sections[0]?.stories[0]?.id
+  // How many stories the waiting edition has that this page does not show,
+  // said beside the refresh offer so the reader can judge whether to take it.
+  const newCount = useMemo(() => available && page ? newStoryCount(page.page, available) : 0, [available, page])
   const loading = query.isPending && !page
   const error = query.error as Error | null
   const updatedAt = page?.updated_at
@@ -253,9 +256,12 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       {/* One reserved status slot: "Updating…" while a fetch runs, otherwise
           "New coverage available" when a newer revision waits. The slot is
           always rendered at a fixed height, so the message never moves the
-          stories. The Refresh button stays enabled throughout — a press
+          stories. The Refresh button stays enabled throughout; a press
           applies waiting coverage even mid-fetch and keeps its focus. */}
-      <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : available ? 'New coverage available' : ''}</p>
+      <p role="status" className="front-updating">{query.isFetching ? 'Updating…' : available ? <>
+        <span>New coverage available</span>
+        {newCount > 0 && <> <span className="front-available-count">· {newCount} new {newCount === 1 ? 'story' : 'stories'}</span></>}
+      </> : ''}</p>
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>
     <div className="front-agents">
