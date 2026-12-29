@@ -533,3 +533,34 @@ it('leaves Enter on a brief summary to the summary instead of opening the select
   expect(event.defaultPrevented).toBe(false)
   expect(vi.mocked(request).mock.calls.length).toBe(onOpenCalls)
 })
+
+describe('list semantics for screen readers', () => {
+  function mountList(rows: Entry[], nextCursor?: string) {
+    vi.mocked(request).mockImplementation(async path => path === '/v1/pipeline' ? {blurb:'disabled'} : path.startsWith('/v1/positions') ? {seq:0} : nextCursor ? {entries:rows, next_cursor:nextCursor} : {entries:rows})
+    const view = render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><River view={{kind:'feed',id:9,title:'Rust'}} subscriptions={[]} actions={{act:vi.fn().mockResolvedValue(undefined),state:entry=>entry.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} shortcuts counts={false} summary={{seen:0,done:0,later:0,kept:0}} /></QueryClientProvider>)
+    return view.container
+  }
+  it('names the list after its view heading', async () => {
+    const container = mountList(entries)
+    await screen.findByText('Article 1')
+    const list = container.querySelector('[role="list"]')!
+    const labelledby = list.getAttribute('aria-labelledby')
+    expect(labelledby).toBeTruthy()
+    expect(container.querySelector(`[id="${labelledby}"]`)?.textContent).toBe('Rust')
+  })
+  it('exposes each rendered row its position and the size of a complete set', async () => {
+    const container = mountList(entries)
+    await screen.findByText('Article 1')
+    const rows = [...container.querySelectorAll('[role="listitem"]')]
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.map(row => row.getAttribute('aria-posinset'))).toEqual(rows.map((_, index) => String(index + 1)))
+    for (const row of rows) expect(row.getAttribute('aria-setsize')).toBe(String(entries.length))
+  })
+  it('omits the set size while another page can load', async () => {
+    const container = mountList(entries, 'cursor-2')
+    await screen.findByText('Article 1')
+    const rows = [...container.querySelectorAll('[role="listitem"]')]
+    expect(rows[0].getAttribute('aria-posinset')).toBe('1')
+    expect(rows[0].getAttribute('aria-setsize')).toBeNull()
+  })
+})
