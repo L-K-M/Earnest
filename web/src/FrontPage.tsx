@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import type {Entry, ReaderActions} from './reader'
+import {isMarkUnreadShortcut, originalURL, shortcutsAllowed} from './reader'
 import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
@@ -116,7 +117,7 @@ function Story({story: original, period, lead, actions, expanded, onToggleCovera
   </article>
 }
 
-export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart}: {
+export function FrontPage({period, userID, actions, selected, onSelect, onOpen, since, sessionStart, shortcuts, reading}: {
   period: FrontPeriod
   userID: number
   actions: ReaderActions
@@ -125,6 +126,8 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   onOpen: (entry: Entry, mode?: 'push' | 'replace') => void
   since: string
   sessionStart: string
+  shortcuts: boolean
+  reading: boolean
 }) {
   const online = useOnline()
   const [stored] = useState<StoredFrontPage | undefined>(() => loadFrontPage(userID, period))
@@ -176,6 +179,78 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     })).filter(section => section.stories.length > 0)
   }, [page, actions])
   const leadID = sections[0]?.stories[0]?.id
+  // Every entry a rendered story can open, by id. The keyboard handler reads
+  // the rendered order from the DOM (data-entry), so the selection always
+  // matches what the reader sees, representative swaps included.
+  const entryById = useMemo(() => {
+    const map = new Map<number, Entry>()
+    for (const section of sections) for (const story of section.stories) {
+      map.set(story.entry.id, story.entry)
+      for (const item of story.coverage ?? []) map.set(item.entry.id, item.entry)
+    }
+    return map
+  }, [sections])
+  // j and k walk the stories like the river and the Mac client do: the
+  // selection follows the focus, the paper scrolls with it, and moving alone
+  // marks nothing read. While an article is open, moving opens the next story
+  // in place; the action letters act on the selected story, with u and
+  // Shift+U left to the app while reading, as in the river.
+  useEffect(() => {
+    function keyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
+      // A held key repeats keydown; only movement may repeat, so one press
+      // cannot toggle an action several times before the state settles.
+      if (event.repeat && event.key !== 'j' && event.key !== 'k') return
+      const storyEls = [...document.querySelectorAll<HTMLElement>('.front .front-story')]
+      if (storyEls.length === 0) return
+      const ids = storyEls.map(el => Number(el.dataset.entry))
+      const index = ids.findIndex(id => id === selected?.id)
+      if (event.key === 'j' || event.key === 'k') {
+        event.preventDefault()
+        const next = index < 0
+          ? (event.key === 'j' ? 0 : ids.length - 1)
+          : Math.max(0, Math.min(ids.length - 1, index + (event.key === 'j' ? 1 : -1)))
+        const entry = entryById.get(ids[next])
+        if (!entry) return
+        onSelect(entry)
+        storyEls[next].querySelector<HTMLAnchorElement>('.front-headline a')?.focus()
+        if (reading && index >= 0 && next !== index) onOpen(entry, 'replace')
+        return
+      }
+      if (index < 0) return
+      const entry = entryById.get(ids[index])
+      if (!entry) return
+      // Enter belongs to whatever control has focus; it opens the selection
+      // only from plain content.
+      if (event.key === 'o' || event.key === 'Enter') {
+        if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return
+        event.preventDefault()
+        onOpen(entry)
+        return
+      }
+      if (event.key === 'v') {
+        const original = originalURL(entry)
+        if (!original) return
+        event.preventDefault()
+        window.open(original, '_blank', 'noopener,noreferrer')
+        return
+      }
+      const state = actions.state(entry)
+      // When the reader is open, the app handles u and Shift+U for the
+      // displayed article.
+      const markUnread = event.key === 'm' || (!reading && isMarkUnreadShortcut(event))
+      const action = event.key === 'e' ? ['shelf', 'done'] as const
+        : event.key === 's' ? ['shelf', state.shelf.value === 'later' ? 'none' : 'later'] as const
+        : event.key === 'f' ? ['kept', state.kept.value !== true] as const
+        : markUnread ? ['seen', 'unseen'] as const : null
+      if (action) {
+        event.preventDefault()
+        void actions.act(entry, action[0], action[1]).catch(() => {})
+      }
+    }
+    window.addEventListener('keydown', keyboard)
+    return () => window.removeEventListener('keydown', keyboard)
+  }, [shortcuts, reading, selected, onSelect, onOpen, actions, entryById])
   const loading = query.isPending && !page
   const error = query.error as Error | null
   const updatedAt = page?.updated_at
