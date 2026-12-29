@@ -767,7 +767,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     else await moveFolder(item.id, parentID)
     await Promise.all(['subscriptions', 'folders', 'unread-counts', 'river'].map(resource => queryClient.invalidateQueries({queryKey: [resource]})))
   }
-  const sidebar = <Sidebar route={route} pins={sidebarPins.pins} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} />
+  const sidebar = <Sidebar route={route} pins={sidebarPins.pins} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} resizeHandle={narrow ? undefined : <ResizeHandle label="Navigation width" controls="navigation-pane" {...paneWidths.navigation} />} />
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
@@ -827,7 +827,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     </header>}
     {narrow
       ? <dialog ref={drawer} className="drawer" aria-label="Navigation" onClose={() => setDrawerOpen(false)} onToggle={event => setDrawerOpen(event.currentTarget.open)} onClick={event => {if (event.target === drawer.current) drawer.current.close()}}>{sidebar}</dialog>
-      : <div id="navigation-pane" className="navigation-pane">{sidebar}<ResizeHandle label="Navigation width" controls="navigation-pane" {...paneWidths.navigation} /></div>}
+      : <div id="navigation-pane" className="navigation-pane">{sidebar}</div>}
     <div className="workspace">
       <div className="banners">
         {error && <p role="alert" className="banner problem">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
