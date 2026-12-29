@@ -893,3 +893,40 @@ func TestUnreadCountsMatchWalkForAgents(t *testing.T) {
 		t.Fatal("missing scope accepted", err)
 	}
 }
+
+func TestContentBodies(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := entriesTestNew(t, template)
+	ctx := context.Background()
+	feed := entriesTestFeed(t, f.db, "https://contentbodies.test/rss", 0)
+	entriesTestSub(t, f.db, f.a.UserID, feed, "today")
+	e1 := f.ingest(t, feed, "one", f.now().Add(-time.Hour))
+	e2 := f.ingest(t, feed, "two", f.now().Add(-2*time.Hour))
+	e3 := f.ingest(t, feed, "three", f.now().Add(-3*time.Hour))
+	if _, err := f.db.Pool().Exec(ctx, "UPDATE entries SET deleted_at=now() WHERE id=$1", e3); err != nil {
+		t.Fatal(err)
+	}
+	bodies, err := f.s.ContentBodies(ctx, f.a, []int64{e1, e2, e3, e1 + 9999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("bodies = %d, want the two visible entries only: %v", len(bodies), bodies)
+	}
+	if bodies[e1].HTML != "<p>one</p>" || bodies[e1].Text != "text one" || bodies[e1].EntryID != e1 {
+		t.Fatalf("body e1 = %+v", bodies[e1])
+	}
+	if _, ok := bodies[e3]; ok {
+		t.Fatal("tombstone body returned")
+	}
+	if b, err := f.s.ContentBodies(ctx, f.a, nil); err != nil || len(b) != 0 {
+		t.Fatalf("empty ids: %v %v", b, err)
+	}
+	if _, err := f.s.ContentBodies(ctx, f.a, make([]int64, maxEntryIDs+1)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("over cap: %v", err)
+	}
+	other := entriesTestOtherUser(t, f.db, "contentBodiesOther")
+	if b, err := f.s.ContentBodies(ctx, other, []int64{e1}); err != nil || len(b) != 0 {
+		t.Fatalf("foreign bodies leaked: %v %v", b, err)
+	}
+}

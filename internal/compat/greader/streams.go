@@ -1,6 +1,8 @@
 package greader
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -224,6 +226,41 @@ func (h *handler) ids(w http.ResponseWriter, r *http.Request, a service.Actor) e
 	writeJSON(w, out)
 	return nil
 }
+
+// contentsBatch is the body-loading page size; it matches the service's
+// per-call id limit.
+const contentsBatch = 200
+
+// contentItem renders one stream/items/contents item. The shape is the Google
+// Reader contract and must not change.
+func contentItem(e service.Entry, subMap map[int64]service.Subscription, folderMap map[int64]string, members map[int64][]string, bodies map[int64]service.EntryContent) any {
+	s := subMap[e.SubscriptionID]
+	categories := []string{statePrefix + "reading-list"}
+	if e.State.GoogleRead() {
+		categories = append(categories, statePrefix+"read")
+	}
+	if e.State.Kept.Value == syncmodel.True {
+		categories = append(categories, statePrefix+"starred")
+	}
+	seen := map[string]bool{}
+	if name := folderMap[s.FolderID]; name != "" {
+		seen[name] = true
+		categories = append(categories, labelPrefix+name)
+	}
+	for _, name := range members[e.ID] {
+		if !seen[name] {
+			categories = append(categories, labelPrefix+name)
+			seen[name] = true
+		}
+	}
+	content := ""
+	if c, ok := bodies[e.ID]; ok {
+		content = c.HTML
+	}
+	ts := entryTime(e).Unix()
+	return map[string]any{"id": itemID(e.ID), "crawlTimeMsec": strconv.FormatInt(e.FirstSeenAt.UnixMilli(), 10), "timestampUsec": strconv.FormatInt(e.FirstSeenAt.UnixMicro(), 10), "published": ts, "updated": ts, "title": e.Title, "author": e.Author, "categories": categories, "origin": map[string]string{"streamId": "feed/" + s.URL, "title": s.Title, "htmlUrl": s.SiteURL}, "alternate": []any{map[string]string{"href": e.URL, "type": "text/html"}}, "content": map[string]string{"direction": "ltr", "content": content}}
+}
+
 func (h *handler) contents(w http.ResponseWriter, r *http.Request, a service.Actor) error {
 	ids := []int64{}
 	for _, v := range r.Form["i"] {
@@ -252,51 +289,83 @@ func (h *handler) contents(w http.ResponseWriter, r *http.Request, a service.Act
 	for _, f := range folders {
 		folderMap[f.ID] = f.Name
 	}
-	items := []any{}
-	for start := 0; start < len(ids); start += 200 {
-		end := start + 200
+	// Validate everything and load the light rows and label memberships up
+	// front, in service-capped batches, so a rejected request fails before
+	// the first byte of the response. The heavy bodies stream batch by batch
+	// afterwards: a request may name 10,000 ids, and holding every body at
+	// once is the cost this avoids.
+	visible := []service.Entry{}
+	members := map[int64][]string{}
+	for start := 0; start < len(ids); start += contentsBatch {
+		end := start + contentsBatch
 		if end > len(ids) {
 			end = len(ids)
 		}
-		entries, err := h.svc.GetByIDsWithContent(r.Context(), a, ids[start:end])
+		entries, err := h.svc.GetByIDs(r.Context(), a, ids[start:end])
 		if err != nil {
 			return err
 		}
-		members, err := h.svc.EntryLabelNames(r.Context(), a, ids[start:end])
-		if err != nil {
-			return err
-		}
+		entryIDs := make([]int64, 0, len(entries))
 		for _, e := range entries {
 			if e.Deleted {
 				continue
 			}
-			s := subMap[e.SubscriptionID]
-			categories := []string{statePrefix + "reading-list"}
-			if e.State.GoogleRead() {
-				categories = append(categories, statePrefix+"read")
-			}
-			if e.State.Kept.Value == syncmodel.True {
-				categories = append(categories, statePrefix+"starred")
-			}
-			seen := map[string]bool{}
-			if name := folderMap[s.FolderID]; name != "" {
-				seen[name] = true
-				categories = append(categories, labelPrefix+name)
-			}
-			for _, name := range members[e.ID] {
-				if !seen[name] {
-					categories = append(categories, labelPrefix+name)
-					seen[name] = true
-				}
-			}
-			content := ""
-			if e.Content != nil {
-				content = e.Content.HTML
-			}
-			ts := entryTime(e).Unix()
-			items = append(items, map[string]any{"id": itemID(e.ID), "crawlTimeMsec": strconv.FormatInt(e.FirstSeenAt.UnixMilli(), 10), "timestampUsec": strconv.FormatInt(e.FirstSeenAt.UnixMicro(), 10), "published": ts, "updated": ts, "title": e.Title, "author": e.Author, "categories": categories, "origin": map[string]string{"streamId": "feed/" + s.URL, "title": s.Title, "htmlUrl": s.SiteURL}, "alternate": []any{map[string]string{"href": e.URL, "type": "text/html"}}, "content": map[string]string{"direction": "ltr", "content": content}})
+			visible = append(visible, e)
+			entryIDs = append(entryIDs, e.ID)
+		}
+		batchMembers, err := h.svc.EntryLabelNames(r.Context(), a, entryIDs)
+		if err != nil {
+			return err
+		}
+		for id, names := range batchMembers {
+			members[id] = names
 		}
 	}
-	writeJSON(w, map[string]any{"id": statePrefix + "reading-list", "items": items, "updated": time.Now().Unix()})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	flusher, _ := w.(http.Flusher)
+	fmt.Fprintf(w, `{"id":%q,"items":[`, statePrefix+"reading-list")
+	wrote := false
+	// Only a database-level failure can happen after the first flush; it
+	// closes the array as valid JSON and is logged, never hidden.
+batch:
+	for start := 0; start < len(visible); start += contentsBatch {
+		end := start + contentsBatch
+		if end > len(visible) {
+			end = len(visible)
+		}
+		batch := make([]int64, 0, end-start)
+		for _, e := range visible[start:end] {
+			batch = append(batch, e.ID)
+		}
+		bodies, err := h.svc.ContentBodies(r.Context(), a, batch)
+		if err != nil {
+			if !wrote {
+				return err
+			}
+			h.logger.Error("google reader contents batch failed mid-stream", "error", err)
+			break batch
+		}
+		for _, e := range visible[start:end] {
+			item, err := json.Marshal(contentItem(e, subMap, folderMap, members, bodies))
+			if err != nil {
+				if !wrote {
+					return err
+				}
+				h.logger.Error("google reader contents item failed mid-stream", "error", err)
+				break batch
+			}
+			if wrote {
+				fmt.Fprint(w, ",")
+			}
+			if _, err := w.Write(item); err != nil {
+				return err
+			}
+			wrote = true
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	fmt.Fprintf(w, `],"updated":%d}`, time.Now().Unix())
 	return nil
 }

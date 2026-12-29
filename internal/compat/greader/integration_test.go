@@ -728,3 +728,97 @@ func TestStreamFilters(t *testing.T) {
 		}
 	}
 }
+
+// TestContentsStreamsInBatches checks that stream/items/contents answers a
+// large id list with one streamed JSON document: valid end to end, flushed
+// per batch, unknown ids omitted, and a rejected request fails before any
+// byte is written.
+func TestContentsStreamsInBatches(t *testing.T) {
+	ctx := context.Background()
+	db := storetest.NewTemplate(t).New(t)
+	key := []byte(strings.Repeat("c", 32))
+	auth := service.NewAuth(db, nil, key)
+	actor, err := auth.CreateUser(ctx, "reader", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := auth.SetCompatPassword(ctx, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := service.New(db, service.Deps{SecretKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feedID int64
+	if err = db.Pool().QueryRow(ctx, "INSERT INTO feeds(url,title) VALUES('https://example.com/feed','Feed') RETURNING id").Scan(&feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, "INSERT INTO subscriptions(user_id,feed_id) VALUES($1,$2)", actor.UserID, feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, `INSERT INTO entries(feed_id,seq,identity_hash,title,content_hash) SELECT $1,n,decode(md5(n::text)||md5(n::text),'hex'),'Item '||n,decode(md5('b'||n::text)||md5('b'||n::text),'hex') FROM generate_series(1,450) n`, feedID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Pool().Exec(ctx, `INSERT INTO contents(entry_id,content_hash,sanitizer_version,source,html,text) SELECT e.id,e.content_hash,1,'feed','<p>body '||e.seq||'</p>','body '||e.seq FROM entries e WHERE e.feed_id=$1`, feedID); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(svc, auth, nil)
+	loginRec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodPost, prefix+"accounts/ClientLogin", strings.NewReader(url.Values{"Email": {"reader"}, "Passwd": {password}}.Encode()))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	handler.ServeHTTP(loginRec, loginReq)
+	var token string
+	for _, line := range strings.Split(loginRec.Body.String(), "\n") {
+		if v, ok := strings.CutPrefix(line, "Auth="); ok {
+			token = v
+		}
+	}
+	if token == "" {
+		t.Fatalf("login: %s", loginRec.Body.String())
+	}
+	call := func(form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, prefix+api+"stream/items/contents", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", "GoogleLogin auth="+token)
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	form := url.Values{}
+	for i := 1; i <= 460; i++ { // 451..460 do not exist
+		form.Add("i", strconv.Itoa(i))
+	}
+	rec := call(form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	if !rec.Flushed {
+		t.Fatal("response was buffered, not streamed per batch")
+	}
+	var body struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Content struct {
+				Content string `json:"content"`
+			} `json:"content"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("streamed body is not valid JSON: %v", err)
+	}
+	if len(body.Items) != 450 {
+		t.Fatalf("items = %d, want 450 (unknown ids omitted)", len(body.Items))
+	}
+	if body.Items[0].Content.Content != "<p>body 1</p>" {
+		t.Fatalf("first item content = %q", body.Items[0].Content.Content)
+	}
+	if !strings.HasPrefix(body.Items[0].ID, itemPrefix) {
+		t.Fatalf("first item id = %q", body.Items[0].ID)
+	}
+	bad := call(url.Values{"i": {"zzz"}})
+	if bad.Code != http.StatusBadRequest || strings.Contains(bad.Body.String(), `"items"`) {
+		t.Fatalf("bad id: status %d body %q, want 400 with no streamed JSON", bad.Code, bad.Body.String())
+	}
+}
