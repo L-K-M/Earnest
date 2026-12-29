@@ -156,7 +156,17 @@ func (s *server) identityRoutes() {
 				return deviceToken{}, err
 			}
 		}
-		tok, err := s.auth.PollDevice(ctx, in.Body.DeviceCode)
+		// Polls are public: cap them per client, keyed like device starts so a
+		// trusted proxy's clients get separate buckets. With no usable client
+		// address, share the peer's bucket rather than skip the cap.
+		client, ok := clientip.Key(request(ctx))
+		if !ok {
+			client = "peer:" + request(ctx).RemoteAddr
+			if host, _, err := net.SplitHostPort(request(ctx).RemoteAddr); err == nil {
+				client = "peer:" + host
+			}
+		}
+		tok, err := s.auth.PollDevice(ctx, in.Body.DeviceCode, client)
 		if err != nil {
 			for _, code := range []error{service.ErrAuthorizationPending, service.ErrSlowDown, service.ErrAccessDenied, service.ErrExpiredToken} {
 				if errors.Is(err, code) {
