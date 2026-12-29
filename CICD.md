@@ -1,8 +1,9 @@
 # CI/CD — Earnest
 
-**Mac jobs.** GitHub has few Mac machines, so the Mac jobs run only for releases and
-when started by hand (`gh workflow run mac.yml --ref <branch>`). On pull requests and
-pushes to `main` they are skipped.
+**Mac jobs.** GitHub has few Mac machines, so the macOS `app` job runs only for
+releases and when started by hand (`gh workflow run mac.yml --ref <branch>`).
+The Linux `kit` package tests still run for relevant pull requests. `mac.yml`
+has no direct push trigger; reusable release runs use the tag revision.
 
 ## Workflows (`.github/workflows/`)
 
