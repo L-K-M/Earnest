@@ -327,7 +327,7 @@ export function KeptImportTools({busy, act}: {busy: boolean; act: Act}) {
 
   const summary = report && summarizeKeptImport(report)
   const skippedTotal = summary?.skipped.reduce((total, group) => total + group.count, 0) ?? 0
-  return <section aria-labelledby="kept-import-heading"><h3 id="kept-import-heading">Starred articles</h3>
+  return <section className="card" aria-labelledby="kept-import-heading"><h3 id="kept-import-heading">Starred articles</h3>
     <p>Bring starred articles from another reader into Kept. Export them as Google Reader JSON, for example from FreshRSS or Inoreader.</p>
     <label>Import starred articles<input type="file" accept=".json,application/json" disabled={working} onChange={e => choose(e.target.files?.[0] ?? null)} /></label>
     <label><input type="checkbox" checked={subscribe} disabled={working} onChange={e => setSubscribe(e.target.checked)} /> Also subscribe to feeds you don't follow</label>
@@ -388,14 +388,20 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
 
 function SubscriptionSection({subs, folders, busy, act}: {subs: Subscription[]; folders: Folder[]; busy: boolean; act: Act}) {
   const [filter, setFilter] = useState('')
+  const [failingOnly, setFailingOnly] = useState(false)
   const needle = filter.trim().toLowerCase()
-  const visible = needle
-    ? subs.filter(sub => `${sub.title}\n${sub.url}\n${folders.find(folder => folder.id === sub.folder_id)?.name ?? ''}`.toLowerCase().includes(needle))
-    : subs
+  const matches = (sub: Subscription) => {
+    if (failingOnly && !explainHealth(sub.health)) return false
+    if (!needle) return true
+    return `${sub.title}\n${sub.url}\n${folders.find(folder => folder.id === sub.folder_id)?.name ?? ''}`.toLowerCase().includes(needle)
+  }
+  const visible = subs.filter(matches)
+  const failingCount = subs.filter(sub => explainHealth(sub.health)).length
   if (subs.length === 0) return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3><p>No subscriptions yet.</p></section>
   return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3>
     <label>Filter subscriptions<input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Name or folder" /></label>
-    {needle && visible.length === 0 && <p role="status">No subscriptions match “{filter.trim()}”.</p>}
+    {failingCount > 0 && <label className="check"><input type="checkbox" checked={failingOnly} onChange={e => setFailingOnly(e.target.checked)} /> Show only failing ({failingCount})</label>}
+    {(needle || failingOnly) && visible.length === 0 && <p role="status">No subscriptions match the current filter.</p>}
     {groupByFolder(visible, folders).map(group => group.subscriptions.length === 0 ? null : <div key={group.folder?.id ?? 0}>
       {group.folder && <h4>{group.folder.name}</h4>}
       <ul>{group.subscriptions.map(sub => <SubscriptionRow key={sub.id} sub={sub} folders={folders} busy={busy} act={act} />)}</ul>

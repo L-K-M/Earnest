@@ -198,6 +198,39 @@ describe('Feeds', () => {
     expect(screen.getByText('Broken Feed')).toBeTruthy()
   })
 
+  it('filters subscriptions to failing feeds only', async () => {
+    api({
+      '/v1/subscriptions': [
+        sub(),
+        sub({id: 2, title: 'Broken Feed', health: {...baseHealth, consecutive_failures: 2, error_class: 'gone'}}),
+      ],
+      '/v1/folders': [],
+      '/v1/mutes': [],
+    })
+    render(<Feeds onChanged={() => {}} />)
+    await screen.findByText('Broken Feed')
+    // The toggle appears only when at least one feed is failing.
+    const toggle = screen.getByLabelText(/Show only failing/)
+    expect(toggle).toBeTruthy()
+    expect(screen.getByText('Feed One')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.queryByText('Feed One')).toBeNull()
+    expect(screen.getByText('Broken Feed')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Feed One')).toBeTruthy()
+  })
+
+  it('hides the failing-only toggle when no feed is failing', async () => {
+    api({
+      '/v1/subscriptions': [sub(), sub({id: 2, title: 'Feed Two'})],
+      '/v1/folders': [],
+      '/v1/mutes': [],
+    })
+    render(<Feeds onChanged={() => {}} />)
+    await screen.findByText('Feed Two')
+    expect(screen.queryByLabelText(/Show only failing/)).toBeNull()
+  })
+
   it('opens the edit details of a failing feed by default', async () => {
     api({
       '/v1/subscriptions': [sub(), sub({id: 2, title: 'Broken Feed', health: {...baseHealth, consecutive_failures: 2, error_class: 'gone'}})],
