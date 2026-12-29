@@ -101,12 +101,20 @@ it('coalesces sync-driven resource refreshes into one burst', async () => {
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
   const before = count()
-  act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)) })
-  expect(count()).toBe(before)
-  await act(async () => { await waitFor(() => expect(count()).toBe(before + 1), {timeout: 3000}) })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)) })
-  expect(count()).toBe(before + 1)
+  // Only the timers are faked: a slow machine can sleep past the whole window,
+  // and then a real half-second wait finds the refresh already sent.
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1400) })
+    expect(count()).toBe(before)
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(count()).toBe(before + 1)
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(count()).toBe(before + 1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('does not starve the refresh while sync keeps acknowledging', async () => {
