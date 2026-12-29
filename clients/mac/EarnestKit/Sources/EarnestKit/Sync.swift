@@ -157,6 +157,18 @@ public struct Write: Codable, Equatable, Sendable {
 }
 /// The durable client cache: everything under `cursor` plus the ordered
 /// outbox. Saving must atomically replace the whole snapshot.
+/// One element of a persisted collection. A row that no longer decodes is
+/// absent rather than fatal, so one corrupt row cannot lose the whole
+/// snapshot; the next sync re-fetches what is missing.
+private struct FailableRow<Wrapped: Codable>: Codable {
+    let value: Wrapped?
+    init(from decoder: Decoder) { value = try? Wrapped(from: decoder) }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
 public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var cursor: Cursor?
     public var bootstrapComplete = false
@@ -172,17 +184,26 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var outbox: [OutboxItem] = []
     public init() {}
     private enum CodingKeys: String, CodingKey { case cursor, bootstrapComplete, entries, states, objects, labelDefinitions, annotations, positions, unreadCounts, outbox }
+
+    /// Decode a collection row by row: one undecodable row is skipped.
+    private static func tolerantRows<Wrapped: Codable>(_ container: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [Wrapped] {
+        let boxed = (try? container.decodeIfPresent([FailableRow<Wrapped>].self, forKey: key)) ?? nil
+        return boxed?.compactMap(\.value) ?? []
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         cursor = try container.decodeIfPresent(Cursor.self, forKey: .cursor)
         bootstrapComplete = try container.decodeIfPresent(Bool.self, forKey: .bootstrapComplete) ?? false
-        entries = try container.decodeIfPresent([SyncEntry].self, forKey: .entries) ?? []
-        states = try container.decodeIfPresent([State].self, forKey: .states) ?? []
-        objects = try container.decodeIfPresent([SyncObject].self, forKey: .objects) ?? []
-        labelDefinitions = try container.decodeIfPresent([LabelDefinition].self, forKey: .labelDefinitions) ?? []
-        annotations = try container.decodeIfPresent([SyncAnnotation].self, forKey: .annotations) ?? []
-        positions = try container.decodeIfPresent([SyncPosition].self, forKey: .positions) ?? []
+        entries = Self.tolerantRows(container, .entries)
+        states = Self.tolerantRows(container, .states)
+        objects = Self.tolerantRows(container, .objects)
+        labelDefinitions = Self.tolerantRows(container, .labelDefinitions)
+        annotations = Self.tolerantRows(container, .annotations)
+        positions = Self.tolerantRows(container, .positions)
         unreadCounts = try container.decodeIfPresent(APIUnreadCounts.self, forKey: .unreadCounts)
+        // The outbox stays strict: a queued action must never be dropped
+        // silently; a corrupt one fails the load so the caller can recover.
         let values = try container.decodeIfPresent([APIValue].self, forKey: .outbox) ?? []
         outbox = try values.map { value in
             let encoded = try JSONEncoder().encode(value)
