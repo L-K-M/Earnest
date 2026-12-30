@@ -102,7 +102,7 @@ export function ColophonSetting() {
   return <section aria-labelledby="colophon-setting-title">
     <h3 id="colophon-setting-title">Front page colophon</h3>
     <label><input type="checkbox" checked={shown} onChange={event => setColophonShown(event.target.checked)} /> Show the colophon at the end of the front page</label>
-    <p className="muted">The colophon says how the edition was made — the hour it was set, the typeface, your own server. This choice is saved in this browser only.</p>
+    <p className="muted">The colophon says how the edition was made: the hour it was set, the typeface and your own server. This choice is saved in this browser only.</p>
   </section>
 }
 type TypographySettings = Pick<ReadingSettings, 'theme' | 'measure' | 'font'>
