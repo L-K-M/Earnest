@@ -167,7 +167,7 @@ func TestMCPRightsTable(t *testing.T) {
 						text += tc.Text
 					}
 				}
-				denied := result.IsError && strings.Contains(strings.ToLower(text), "forbidden")
+				denied := result.IsError && refusedForRights(text)
 				wantAllowed := slices.Contains(cred.scope, service.Scope(policy))
 				if policy == toolNotify && cred.name == "agent-notify:urgent" {
 					// notify:urgent alone does not include the send permission.
@@ -179,6 +179,19 @@ func TestMCPRightsTable(t *testing.T) {
 			})
 		}
 	}
+}
+
+// refusedForRights tells a refusal for missing rights from any other tool
+// error. A refusal names the scope; whether the message also carries the word
+// "forbidden" is a matter of wording and no part of the rights table.
+func refusedForRights(text string) bool {
+	text = strings.ToLower(text)
+	for _, sign := range []string{"forbidden", "token lacks scope", "is human-only", "requires a human principal"} {
+		if strings.Contains(text, sign) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestMCPToolForeignEntryNotVisible(t *testing.T) {
