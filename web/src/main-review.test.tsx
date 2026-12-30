@@ -100,11 +100,21 @@ async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 }
 
-it('coalesces sync-driven resource refreshes into one burst', async () => {
+/**
+ * Renders the app until the subscriptions have been asked for once. The Sign out
+ * button is there earlier, and on a slow machine the first load would then be
+ * counted as a refresh.
+ */
+async function renderLoaded() {
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
+  await waitFor(() => expect(count()).toBeGreaterThan(0))
+  return {before: count(), count}
+}
+
+it('coalesces sync-driven resource refreshes into one burst', async () => {
+  const {before, count} = await renderLoaded()
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
   try {
     act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
@@ -120,10 +130,7 @@ it('coalesces sync-driven resource refreshes into one burst', async () => {
 })
 
 it('does not starve the refresh while sync keeps acknowledging', async () => {
-  render(app)
-  await screen.findByRole('button',{name:'Sign out'})
-  const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
+  const {before, count} = await renderLoaded()
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
   try {
     for (let i = 0; i < 10; i++) {
@@ -141,10 +148,7 @@ it('does not starve the refresh while sync keeps acknowledging', async () => {
 })
 
 it('cancels the pending window when the generation rotates', async () => {
-  render(app)
-  await screen.findByRole('button',{name:'Sign out'})
-  const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
+  const {before, count} = await renderLoaded()
   vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
   try {
     act(() => { sync.refresh!() })
