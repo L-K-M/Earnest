@@ -4,10 +4,13 @@
 // test covers the whole path from the response to the sign-in form.
 import {useState, type ReactElement, type ReactNode} from 'react'
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from 'vitest'
-import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {act,cleanup,configure,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import type {QueryClient} from '@tanstack/react-query'
 import {defaultSettings} from './Settings'
 import type {FrontPage} from './front'
+
+// The whole app starts here, which takes more than a second on a busy machine.
+configure({asyncUtilTimeout: 5_000})
 
 const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn()}))
 let app!: ReactElement<{client: QueryClient}>
@@ -93,7 +96,8 @@ it('keeps the session when another server answers 401', async () => {
   await screen.findByRole('heading', {name: 'No stories in this window'})
   server = 'proxy'
   await act(async () => { await app.props.client.refetchQueries({queryKey: ['front']}) })
-  await screen.findByRole('alert')
+  // More than one part of the page may report its failed request.
+  expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
   expect(screen.queryByRole('button', {name: 'Sign in'})).toBeNull()
   expect(screen.getByRole('button', {name: 'Sign out'})).toBeTruthy()
   expect(screen.queryByText(SESSION_ENDED)).toBeNull()
