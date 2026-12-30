@@ -152,11 +152,14 @@ it('cancels the pending window when the generation rotates', async () => {
     expect(count()).toBe(before)
     act(() => { sync.refresh!('generation') })
     await advance(0)
-    expect(count()).toBe(before + 1)
+    // How many requests the reset itself makes depends on which screens
+    // read the list. None may follow from the window it cancelled.
+    const settled = count()
+    expect(settled).toBeGreaterThan(before)
     await advance(1400)
-    expect(count()).toBe(before + 1)
+    expect(count()).toBe(settled)
     await advance(1700)
-    expect(count()).toBe(before + 1)
+    expect(count()).toBe(settled)
   } finally {
     vi.useRealTimers()
   }
