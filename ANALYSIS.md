@@ -1568,6 +1568,10 @@ Draft #351: rewrites entry state filters as anti-joins so the planner walks the 
 
 ### Drafts of this review
 
+These drafts came into `main` together, through the branch
+`review/all-drafts-2026-12`. The text below describes them as they were during
+the review.
+
 | Number | What a reader or operator notices | Needs first |
 | --- | --- | --- |
 | #304 | Large accounts keep much less memory and sync faster: bootstrap stops storing raw entry copies that nothing reads. |  |
