@@ -11,7 +11,7 @@ import (
 // same server, so each of them currently gets its own spacing window and
 // the publisher sees k requests per spacing period instead of one.
 func TestLimiterKeyCanonicalizesHostSpellings(t *testing.T) {
-	c := client(t, Config{Spacing: time.Second})
+	c := client(t, Config{Spacing: time.Millisecond})
 	variants := []string{
 		"example.test",
 		"Example.Test",  // ASCII case
@@ -22,19 +22,25 @@ func TestLimiterKeyCanonicalizesHostSpellings(t *testing.T) {
 		"bücher.test",                             // IDNA name
 		"xn--bcher-kva.test",                      // its punycode
 	}
+	// Read the keys while a request holds its limiter: an idle one may be
+	// dropped at any time.
+	seen := map[string]bool{}
 	for _, v := range variants {
 		r, err := c.acquire(context.Background(), v)
 		if err != nil {
 			t.Fatal(err)
 		}
+		c.mu.Lock()
+		for k := range c.hosts {
+			seen[k] = true
+		}
+		c.mu.Unlock()
 		r()
 	}
-	c.mu.Lock()
-	keys := make([]string, 0, len(c.hosts))
-	for k := range c.hosts {
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
 		keys = append(keys, k)
 	}
-	c.mu.Unlock()
 	t.Logf("limiter keys for %d spellings: %v", len(variants), keys)
 	if len(keys) != 3 {
 		t.Fatalf("distinct limiter keys = %d, want 3 (example.test, 2001:db8::1, bücher.test): %v", len(keys), keys)
