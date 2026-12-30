@@ -175,9 +175,12 @@ it('clears a generation reset error after a successful retry',async () => {
   await screen.findByRole('heading',{name:'No feeds, no news.'})
 })
 
+// The front page has its data, whatever an empty page says.
+const frontLoaded = () => waitFor(() => expect(app.props.client.getQueryData(['front',1,'daily'])).toBeDefined())
+
 it('drops cached entry and content queries when the generation rotates',async () => {
   render(app)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await frontLoaded()
   const client = app.props.client
   client.setQueryData(['entry',1,99],{id:99,title:'Stale article'})
   client.setQueryData(['content',99,'system',34,'serif'],{url:'/content/stale'})
@@ -188,7 +191,7 @@ it('drops cached entry and content queries when the generation rotates',async ()
 
 it('does not let a remounted front page adopt pre-rotation query data',async () => {
   render(app)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await frontLoaded()
   const client = app.props.client
   const stale = {...emptyFrontPage,revision:'stale-revision'}
   client.setQueryData(['front',1,'daily'],stale)
