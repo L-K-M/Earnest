@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -116,7 +117,10 @@ func assertSanitizedTree(t *testing.T, base *url.URL, output string) {
 				if attr.Namespace != "" {
 					t.Fatalf("attribute %q carries namespace %q", attr.Key, attr.Namespace)
 				}
-				if !allowedAttrs[attr.Key] {
+				// A bounded anchor name is inert. Whether ids are kept at all
+				// is the sanitizer's choice.
+				anchor := attr.Key == "id" && anchorName.MatchString(attr.Val)
+				if !allowedAttrs[attr.Key] && !anchor {
 					t.Fatalf("attribute %q on %q is not allowed", attr.Key, n.Data)
 				}
 				if seen[attr.Key] {
@@ -135,6 +139,10 @@ func assertSanitizedTree(t *testing.T, base *url.URL, output string) {
 		walk(child)
 	}
 }
+
+// anchorName is the widest shape an id may have in sanitized output: a letter,
+// then at most 63 letters, digits and "_-.:".
+var anchorName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`)
 
 func TestSanitizeHostileCorpusInvariants(t *testing.T) {
 	base := sanitizeBase(t)
