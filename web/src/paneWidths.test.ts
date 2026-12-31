@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {act, cleanup, renderHook} from '@testing-library/react'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
-import {usePaneWidths} from './paneWidths'
+import {READER_COMFORTABLE_WIDTH, usePaneWidths} from './paneWidths'
 
 const key = 'earnest.pane-widths'
 function viewport(width: number) {
@@ -25,6 +25,31 @@ it('starts at the existing widths and saves each pane independently across remou
   expect([restored.current.navigation.value, restored.current.list.value]).toEqual([248, 560])
   act(() => restored.current.list.onReset())
   expect(restored.current.list.value).toBe(432)
+})
+
+it('reports the reader width left by the navigation and list panes', () => {
+  const {result, rerender} = renderHook(({narrow}) => usePaneWidths(narrow), {initialProps: {narrow: false}})
+  act(() => viewport(1100))
+  expect(result.current.readerWidth).toBe(420)
+  act(() => viewport(1024))
+  rerender({narrow: true})
+  expect(result.current.readerWidth).toBe(592)
+  act(() => result.current.list.onChange(304))
+  act(() => viewport(1200))
+  rerender({narrow: false})
+  expect(result.current.readerWidth).toBe(648)
+})
+
+it.each([
+  {width: 1024, narrow: true, reader: 592, overlay: true},
+  {width: 1100, narrow: false, reader: 420, overlay: true},
+  {width: 1279, narrow: false, reader: 599, overlay: true},
+  {width: 1280, narrow: false, reader: 600, overlay: false},
+])('keeps the 1280 px boundary with the default panes at $width px', ({width, narrow, reader, overlay}) => {
+  const {result} = renderHook(() => usePaneWidths(narrow))
+  act(() => viewport(width))
+  expect(result.current.readerWidth).toBe(reader)
+  expect(result.current.readerWidth < READER_COMFORTABLE_WIDTH).toBe(overlay)
 })
 
 it('reserves reader space without overwriting preferred widths when the window shrinks', () => {

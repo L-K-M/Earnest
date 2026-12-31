@@ -1,11 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -133,32 +135,138 @@ func stateEntries(ctx context.Context, tx pgx.Tx, user int64, ids []int64) (map[
 }
 
 func loadStateOperation(ctx context.Context, tx pgx.Tx, actor int64, id string) (*stateOperation, error) {
-	var body []byte
-	err := tx.QueryRow(ctx, "SELECT result FROM op_ids WHERE principal_id=$1 AND op_id=$2", actor, id).Scan(&body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+	ops, err := loadStateOperations(ctx, tx, actor, []string{id})
+	if err != nil {
+		return nil, err
 	}
+	return ops[id], nil
+}
+
+// loadStateOperations reads a whole set of deduplication records in one
+// statement; absent IDs are simply missing from the map.
+func loadStateOperations(ctx context.Context, tx pgx.Tx, actor int64, ids []string) (map[string]*stateOperation, error) {
+	out := make(map[string]*stateOperation, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, "SELECT op_id, result FROM op_ids WHERE principal_id=$1 AND op_id=ANY($2)", actor, ids)
 	if err != nil {
 		return nil, fmt.Errorf("state deduplication: %w", err)
 	}
-	var op stateOperation
-	if err := json.Unmarshal(body, &op); err != nil {
-		return nil, fmt.Errorf("decode state operation: %w", err)
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return nil, fmt.Errorf("state deduplication: %w", err)
+		}
+		var op stateOperation
+		if err := json.Unmarshal(body, &op); err != nil {
+			return nil, fmt.Errorf("decode state operation: %w", err)
+		}
+		opCopy := op
+		out[id] = &opCopy
 	}
-	return &op, nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("state deduplication: %w", err)
+	}
+	return out, nil
 }
+
 func saveStateOperation(ctx context.Context, tx pgx.Tx, actor int64, id string, op stateOperation, at time.Time) error {
-	body, err := json.Marshal(op)
-	if err != nil {
-		return fmt.Errorf("encode state operation: %w", err)
+	return saveStateOperations(ctx, tx, actor, []namedStateOperation{{opID: id, op: op}}, at)
+}
+
+type namedStateOperation struct {
+	opID string
+	op   stateOperation
+}
+
+// saveStateOperations records a whole set of deduplication results in one
+// statement. IDs must be distinct and not already present for the actor.
+func saveStateOperations(ctx context.Context, tx pgx.Tx, actor int64, ops []namedStateOperation, at time.Time) error {
+	if len(ops) == 0 {
+		return nil
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO op_ids(principal_id,op_id,result,created_at) VALUES($1,$2,$3,$4)", actor, id, body, at); err != nil {
+	ids := make([]string, len(ops))
+	bodies := make([]string, len(ops))
+	for i, named := range ops {
+		body, err := json.Marshal(named.op)
+		if err != nil {
+			return fmt.Errorf("encode state operation: %w", err)
+		}
+		ids[i] = named.opID
+		bodies[i] = string(body)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO op_ids(principal_id,op_id,result,created_at)
+SELECT $1, r.op_id, r.result::jsonb, $3 FROM unnest($2::text[], $4::text[]) AS r(op_id, result)`,
+		actor, ids, at, bodies); err != nil {
 		return fmt.Errorf("remember state operation: %w", err)
 	}
 	return nil
 }
 
-func replayState(ctx context.Context, tx pgx.Tx, user int64, original syncmodel.Result) (syncmodel.Result, error) {
+// loadPrincipalKinds reads the user's principals named by a batch in one
+// statement, so target-scope checks need no per-write round trip.
+func loadPrincipalKinds(ctx context.Context, tx pgx.Tx, user int64, ids []int64) (map[int64]PrincipalKind, error) {
+	out := make(map[int64]PrincipalKind, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, "SELECT id, kind FROM principals WHERE user_id=$1 AND id=ANY($2)", user, ids)
+	if err != nil {
+		return nil, fmt.Errorf("state target: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var kind PrincipalKind
+		if err := rows.Scan(&id, &kind); err != nil {
+			return nil, fmt.Errorf("state target: %w", err)
+		}
+		out[id] = kind
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("state target: %w", err)
+	}
+	return out, nil
+}
+
+// checkStateTarget is stateTarget against a preloaded principal set: same
+// rules, same errors, no per-write query.
+func checkStateTarget(a Actor, known map[int64]PrincipalKind, principal syncmodel.ID) error {
+	kind, ok := known[int64(principal)]
+	if !ok {
+		return ErrForbidden
+	}
+	if int64(principal) == a.PrincipalID {
+		return nil
+	}
+	if a.Kind == PrincipalAgent && kind == PrincipalHuman && a.Has(ScopeStateWriteHuman) {
+		return nil
+	}
+	if a.Kind == PrincipalPipeline && a.Via == CredentialInternal && kind == PrincipalHuman && a.Has(ScopeStateWrite) {
+		return nil
+	}
+	return ErrForbidden
+}
+
+// replayState returns a remembered operation's original outcome with the
+// current effective state, against state and entry maps preloaded for the
+// whole batch. A deleted or unsubscribed target reports gone.
+func replayState(original syncmodel.Result, states map[stateKey]syncmodel.State, entries map[syncmodel.ID]syncmodel.Entry) syncmodel.Result {
+	original.Replay = true
+	key := stateKey{original.State.Principal, original.State.EntryID}
+	original.State = states[key]
+	if e := entries[original.State.EntryID]; e.ID == 0 || e.Deleted {
+		original.Status = syncmodel.Gone
+	}
+	return original
+}
+
+// replayStateDB is the single-operation form used by Through and Cluster
+// replays, which resolve one remembered operation at a time.
+func replayStateDB(ctx context.Context, tx pgx.Tx, user int64, original syncmodel.Result) (syncmodel.Result, error) {
 	original.Replay = true
 	state, err := store.LoadState(ctx, tx, int64(original.State.Principal), int64(original.State.EntryID))
 	if err != nil {
@@ -210,6 +318,41 @@ func (s *Service) batchTx(ctx context.Context, tx pgx.Tx, a Actor, writes []sync
 		stateKey
 		register syncmodel.RegisterName
 	}
+	// Preload every per-write resource in one statement each: a 10,000-write
+	// batch otherwise pays 6+ round trips per write while holding LockCore.
+	// Validation and resolution below keep their per-item order.
+	principalIDs := make([]int64, 0, len(writes))
+	entryIDs := make([]int64, 0, len(writes))
+	opIDs := make([]string, 0, len(writes))
+	seenPrincipal := map[int64]bool{}
+	seenEntry := map[int64]bool{}
+	seenOp := map[string]bool{}
+	for _, w := range writes {
+		if !seenPrincipal[int64(w.Principal)] {
+			seenPrincipal[int64(w.Principal)] = true
+			principalIDs = append(principalIDs, int64(w.Principal))
+		}
+		if !seenEntry[int64(w.EntryID)] {
+			seenEntry[int64(w.EntryID)] = true
+			entryIDs = append(entryIDs, int64(w.EntryID))
+		}
+		if !seenOp[w.OpID] {
+			seenOp[w.OpID] = true
+			opIDs = append(opIDs, w.OpID)
+		}
+	}
+	principals, err := loadPrincipalKinds(ctx, tx, a.UserID, principalIDs)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := stateEntries(ctx, tx, a.UserID, entryIDs)
+	if err != nil {
+		return nil, err
+	}
+	ops, err := loadStateOperations(ctx, tx, a.PrincipalID, opIDs)
+	if err != nil {
+		return nil, err
+	}
 	targets := map[target]bool{}
 	ids := map[string]bool{}
 	old := make([]*stateOperation, len(writes))
@@ -219,7 +362,7 @@ func (s *Service) batchTx(ctx context.Context, tx pgx.Tx, a Actor, writes []sync
 		if !validOpID(w.OpID) {
 			return nil, fmt.Errorf("batch operation ID: %w", ErrInvalid)
 		}
-		if err := s.stateTarget(ctx, tx, a, w.Principal); err != nil {
+		if err := checkStateTarget(a, principals, w.Principal); err != nil {
 			return nil, err
 		}
 		if _, err := syncmodel.ResolveWrite(trusted, w, syncmodel.Entry{}, syncmodel.InitialState(w.Principal, w.EntryID), next); err != nil {
@@ -231,69 +374,111 @@ func (s *Service) batchTx(ctx context.Context, tx pgx.Tx, a Actor, writes []sync
 		}
 		targets[t] = true
 		ids[w.OpID] = true
-		op, err := loadStateOperation(ctx, tx, a.PrincipalID, w.OpID)
+		if op, ok := ops[w.OpID]; ok {
+			if op.Kind != "state" || op.Result == nil {
+				return nil, fmt.Errorf("operation belongs to another mutation: %w", ErrInvalid)
+			}
+			old[i] = op
+			// A replay reports its original target, which may differ from this
+			// write's; preload its entry visibility too.
+			if e := int64(op.Result.State.EntryID); !seenEntry[e] {
+				seenEntry[e] = true
+				entryIDs = append(entryIDs, e)
+			}
+		}
+	}
+	if len(entryIDs) > 0 {
+		// The visibility map only grows; re-querying replaces it wholesale.
+		if entries, err = stateEntries(ctx, tx, a.UserID, entryIDs); err != nil {
+			return nil, err
+		}
+	}
+	// Preload the current state of every write target and replay target,
+	// grouped by principal, in one statement per principal.
+	byPrincipal := map[syncmodel.ID][]int64{}
+	keys := map[stateKey]bool{}
+	for i, w := range writes {
+		key := stateKey{w.Principal, w.EntryID}
+		if !keys[key] {
+			keys[key] = true
+			byPrincipal[w.Principal] = append(byPrincipal[w.Principal], int64(w.EntryID))
+		}
+		if old[i] != nil {
+			key := stateKey{old[i].Result.State.Principal, old[i].Result.State.EntryID}
+			if !keys[key] {
+				keys[key] = true
+				byPrincipal[key.principal] = append(byPrincipal[key.principal], int64(key.entry))
+			}
+		}
+	}
+	states := make(map[stateKey]syncmodel.State, len(keys))
+	for principal, entryList := range byPrincipal {
+		loaded, err := store.LoadStates(ctx, tx, int64(principal), entryList)
 		if err != nil {
 			return nil, err
 		}
-		if op != nil && (op.Kind != "state" || op.Result == nil) {
-			return nil, fmt.Errorf("operation belongs to another mutation: %w", ErrInvalid)
+		for _, entry := range entryList {
+			states[stateKey{principal, syncmodel.ID(entry)}] = loaded[entry]
 		}
-		old[i] = op
 	}
-	states := map[stateKey]syncmodel.State{}
 	results := make([]syncmodel.Result, 0, len(writes))
 	applied := false
+	touched := map[stateKey]bool{}
+	var activity []stateActivityItem
 	for i, w := range writes {
 		if old[i] != nil {
-			r, err := replayState(ctx, tx, a.UserID, *old[i].Result)
-			if err != nil {
-				return nil, err
-			}
-			results = append(results, r)
+			results = append(results, replayState(*old[i].Result, states, entries))
 			continue
 		}
 		key := stateKey{w.Principal, w.EntryID}
-		state, ok := states[key]
-		if !ok {
-			var err error
-			state, err = store.LoadState(ctx, tx, int64(w.Principal), int64(w.EntryID))
-			if err != nil {
-				return nil, err
-			}
-		}
-		entry, err := stateEntry(ctx, tx, a.UserID, w.EntryID)
-		if err != nil {
-			return nil, err
-		}
-		r, err := syncmodel.ResolveWrite(trusted, w, entry, state, next)
+		state := states[key]
+		r, err := syncmodel.ResolveWrite(trusted, w, entries[w.EntryID], state, next)
 		if err != nil {
 			return nil, err
 		}
 		if r.Status == syncmodel.Applied {
-			if err := store.SaveState(ctx, tx, r.State); err != nil {
-				return nil, err
-			}
-			if err := s.stateActivity(ctx, tx, a, w, state, r.State, receipt); err != nil {
-				return nil, err
-			}
+			touched[key] = true
 			applied = true
+			if a.Kind == PrincipalAgent && int64(w.Principal) != a.PrincipalID {
+				activity = append(activity, stateActivityItem{write: w, before: state, after: r.State})
+			}
 		}
 		states[key] = r.State
 		results = append(results, r)
 	}
-	// Return each target's final state, including Done clearing and later register writes.
-	for i := range results {
-		r := &results[i]
-		state, err := store.LoadState(ctx, tx, int64(r.State.Principal), int64(r.State.EntryID))
-		if err != nil {
+	// Persist the final state of every touched target once: within this
+	// transaction a batch may write one (principal, entry) through several
+	// registers, and the last resolved state is the committed one.
+	if applied {
+		saved := make([]syncmodel.State, 0, len(touched))
+		for key := range touched {
+			saved = append(saved, states[key])
+		}
+		slices.SortFunc(saved, func(a, b syncmodel.State) int {
+			if a.Principal != b.Principal {
+				return cmp.Compare(a.Principal, b.Principal)
+			}
+			return cmp.Compare(a.EntryID, b.EntryID)
+		})
+		if err := store.SaveStates(ctx, tx, saved); err != nil {
 			return nil, err
 		}
-		r.State = state
-		if old[i] == nil {
-			if err := saveStateOperation(ctx, tx, a.PrincipalID, writes[i].OpID, stateOperation{Kind: "state", Result: r}, receipt); err != nil {
-				return nil, err
-			}
+		if err := s.stateActivities(ctx, tx, a, activity, receipt); err != nil {
+			return nil, err
 		}
+	}
+	// Return each target's final state, including Done clearing, later register
+	// writes and replayed operations whose target this batch also mutated.
+	remembered := make([]namedStateOperation, 0, len(writes))
+	for i := range results {
+		r := &results[i]
+		r.State = states[stateKey{r.State.Principal, r.State.EntryID}]
+		if old[i] == nil {
+			remembered = append(remembered, namedStateOperation{opID: writes[i].OpID, op: stateOperation{Kind: "state", Result: r}})
+		}
+	}
+	if err := saveStateOperations(ctx, tx, a.PrincipalID, remembered, receipt); err != nil {
+		return nil, err
 	}
 	if applied {
 		rev, err := s.change(ctx, tx, a.UserID, syncmodel.StateUpdated, map[string]any{"results": results})
@@ -307,39 +492,16 @@ func (s *Service) batchTx(ctx context.Context, tx pgx.Tx, a Actor, writes []sync
 	return results, nil
 }
 
-func (s *Service) stateActivity(ctx context.Context, tx pgx.Tx, a Actor, w syncmodel.Write, before, after syncmodel.State, at time.Time) error {
-	if a.Kind != PrincipalAgent || int64(w.Principal) == a.PrincipalID {
-		return nil
-	}
-	target, err := json.Marshal(map[string]any{"principal": w.Principal, "entry_id": w.EntryID, "register": w.Register, "op_id": w.OpID})
-	if err != nil {
-		return err
-	}
-	b, err := json.Marshal(before)
-	if err != nil {
-		return err
-	}
-	n, err := json.Marshal(after)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO activity(user_id,principal_id,action,target,before,after,revert_state,created_at) VALUES($1,$2,'state.updated',$3,$4,$5,$5,$6)`, a.UserID, a.PrincipalID, target, b, n, at)
-	if err != nil {
-		return fmt.Errorf("record agent activity: %w", err)
-	}
-	return nil
-}
-
-// stateActivityItem is one pending agent-activity row for a range member.
+// stateActivityItem is one pending agent-activity row for a state write.
 type stateActivityItem struct {
 	write  syncmodel.Write
 	before syncmodel.State
 	after  syncmodel.State
 }
 
-// stateActivities is the batched form of stateActivity: one INSERT preserving
-// member order. Callers collect rows only under stateActivity's condition,
-// agent writes on another principal's entries.
+// stateActivities records agent writes on another principal's entries: one
+// INSERT preserving item order. Callers collect rows only when the actor is
+// an agent writing another principal's state.
 func (s *Service) stateActivities(ctx context.Context, tx pgx.Tx, a Actor, items []stateActivityItem, at time.Time) error {
 	if len(items) == 0 {
 		return nil
@@ -444,7 +606,7 @@ func (s *Service) through(ctx context.Context, a Actor, request ThroughRequest, 
 			result = *old.Range
 			result.Replay = true
 			for i, r := range result.Results {
-				result.Results[i], err = replayState(ctx, tx, a.UserID, r)
+				result.Results[i], err = replayStateDB(ctx, tx, a.UserID, r)
 				if err != nil {
 					return err
 				}
@@ -702,7 +864,7 @@ func (s *Service) Cluster(ctx context.Context, a Actor, clusterID int64, templat
 			}
 			results = make([]syncmodel.Result, len(old.Results))
 			for i, result := range old.Results {
-				results[i], err = replayState(ctx, tx, a.UserID, result)
+				results[i], err = replayStateDB(ctx, tx, a.UserID, result)
 				if err != nil {
 					return err
 				}

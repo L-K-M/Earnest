@@ -1,7 +1,7 @@
-import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
+import {Component, lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import type {components} from './api.generated'
-import {request, RequestError, setCSRF} from './request'
+import {request, RequestError, SESSION_ENDED, setCSRF} from './request'
 import {readUnreadCounts} from './counts'
 import {River, type SessionSummary} from './River'
 import {FrontPage} from './FrontPage'
@@ -11,9 +11,11 @@ import {defaultSettings, type ReadingSettings} from './Settings'
 import {ActivityScreen, Notifications} from './agents/Surfaces'
 import {useReaderSync} from './syncBridge'
 import {originalURL, isMarkUnreadShortcut, newestFirst, paletteUnread, shortcutsAllowed, viewKey, type Entry, type EntryState, type RangeScope, type ReaderActions, type Register, type Value, type View} from './reader'
+import {pickKept, keptDateLabel} from './keptPick'
 import {Search, useSavedSearches} from './search/Search'
 import {markRestCommand} from './markRest'
 import {ContextMenu, menuRequest, SEPARATOR, tidy, useContextMenuKey, type MenuItem, type MenuRequest} from './ContextMenu'
+import {ConfirmDialog, type ConfirmOptions} from './ConfirmDialog'
 import {useSidebarPins} from './sidebarPins'
 import {listMenu, markUpToHere, newestListed} from './menus'
 import type {FeedPrefill} from './FeedSettings'
@@ -27,10 +29,11 @@ import {Icon} from './Icon'
 import {Login, type SignIn} from './Login'
 import {READING_VIEWS, Sidebar} from './Sidebar'
 import {ResizeHandle} from './ResizeHandle'
-import {usePaneWidths} from './paneWidths'
+import {READER_COMFORTABLE_WIDTH, usePaneWidths} from './paneWidths'
 import {currentHref, initializeHistory, Link, navigate, openedFrom, resetLocation, returnTo, useLocation, useScrollRestoration, whenPresent} from './router'
 import {activityHref, frontHref, parseRoute, routeSection, searchHref, targetHref, TODAY, viewHref, type FrontPeriod, type FrontTarget, type Route, type ViewRef} from './routes'
 import {clearFrontCache, loadFrontPage} from './front-store'
+import {clearReadingPlaces} from './readingPlace'
 import {LAST_VISIT_HEARTBEAT_MS, recordVisit, visitWindow} from './lastVisit'
 
 type Identity = {user_id: number; principal_id: number}
@@ -50,9 +53,11 @@ const GO_TO: Record<string, string> = {t:'/front', e:'/front?period=weekly', l:'
 const DAILY: FrontTarget = {kind: 'front', period: 'daily'}
 const THEME_COLORS: Record<string, string> = {light:'#f8f6ef', dark:'#1d1d1b', black:'#000000', eink:'#ffffff'}
 // The reader toolbar's spare room recalls the shortcuts that work beside it,
-// most useful first. j and k need an article list's key handler; the Front
-// page and a list that is gone have none, so their reader recalls the help.
+// most useful first. Both the front page and the river handle j and k.
+// A missing list only offers help.
 const HELP_HINT: KeyHint = {keys:['?'], label:'All shortcuts'}
+// Said once above the form when a session ended by itself.
+const SESSION_ENDED_NOTICE = 'Your session ended. Sign in to continue where you left off.'
 const LIST_READER_HINTS: readonly KeyHint[] = [{keys:['j','k'], label:'Next or previous'}, HELP_HINT]
 const READER_HINTS: readonly KeyHint[] = [HELP_HINT]
 
@@ -96,7 +101,7 @@ class ScreenBoundary extends Component<{resetKey: string; children: ReactNode}, 
     if (!this.state.error) return this.props.children
     return <div className="page"><div className="page-inner"><div className="problem" role="alert">
       <h2>This screen did not load</h2>
-      <p>{this.state.error.message || 'Something went wrong.'} Check your connection, then try again. Your reading actions are kept.</p>
+      <p>{this.state.error.message ? `${this.state.error.message} ` : ''}Check your connection, then try again. Your reading actions are kept.</p>
       <button type="button" className="primary" onClick={() => { for (const screen of lazyScreens) screen.reset(); this.setState({error: null}) }}>Try again</button>
     </div></div></div>
   }
@@ -123,10 +128,13 @@ function inField(target: EventTarget | null): boolean {
 
 export function App() {
   const [session, setSession] = useState(0)
-  return <Session key={session} onLogout={() => setSession(value => value + 1)} />
+  // Why the last session ended, so sign-in can say it in one line. It
+  // survives the remount that ends a session.
+  const [ended, setEnded] = useState<'expired' | null>(null)
+  return <Session key={session} ended={ended} onEnded={reason => {setEnded(reason);setSession(value => value + 1)}} onResumed={() => setEnded(null)} onLogout={() => {setEnded(null);setSession(value => value + 1)}} />
 }
 
-function Session({onLogout}: {onLogout: () => void}) {
+function Session({ended, onEnded, onResumed, onLogout}: {ended: 'expired' | null; onEnded: (reason: 'expired') => void; onResumed: () => void; onLogout: () => void}) {
   const queryClient = useQueryClient()
   // A request started by a signed-out session can resolve after the next one
   // signs in; everything that navigates or opens an article checks this.
@@ -138,6 +146,9 @@ function Session({onLogout}: {onLogout: () => void}) {
   const go = useCallback((to: string, options?: {replace?: boolean; from?: string}) => alive.current && navigate(to, options), [])
   const [identity, setIdentity] = useState<Identity | null>(null)
   const sessionRevoked = useRef(false)
+  // Set while signing out, so the server's answer to that one request is
+  // not also taken for a session that ended by itself.
+  const signingOut = useRef(false)
   const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('earnest.csrf')))
   const [resettingGeneration, setResettingGeneration] = useState(false)
   const [error, setError] = useState('')
@@ -233,7 +244,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const savedSearches = useSavedSearches(signedIn)
   const unreadCounts = useQuery({queryKey:['unread-counts'],enabled:signedIn && settings.reading_mode === 'unread_counts',queryFn:({signal})=>readUnreadCounts(signal),staleTime:30_000})
   const shortcuts = settings.single_key_shortcuts && preferences.isSuccess
-  const subs = (subscriptions.data ?? []).filter(sub => !sub.deleted)
+  const subs = useMemo(() => (subscriptions.data ?? []).filter(sub => !sub.deleted), [subscriptions.data])
 
   // Resolve the route's view against the loaded resources. A feed, folder or
   // label that no longer exists is reported, not shown as an empty list.
@@ -287,12 +298,21 @@ function Session({onLogout}: {onLogout: () => void}) {
       const open = routeRef.current
       // Back to the list the article was opened from, as closing it would.
       if (open.name === 'river' && open.entry !== undefined) returnTo(viewHref(open.view))
+      if (open.name === 'front' && open.entry !== undefined) returnTo(frontHref(open.period))
       // Old revision numbers must not re-enter sync from an offline response.
       clearFrontCache()
+      clearReadingPlaces()
       void clearOffline().then(async () => {
         await request<Identity>('/v1/me')
+        // Cached pages, articles and content URLs belong to the old
+        // generation: reset them with the river and position queries, so a
+        // remounted screen cannot adopt them as current and write them back
+        // to local storage.
         await queryClient.resetQueries({queryKey:['position']})
         await queryClient.resetQueries({queryKey:['river']})
+        await queryClient.resetQueries({queryKey:['front']})
+        await queryClient.resetQueries({queryKey:['entry']})
+        await queryClient.resetQueries({queryKey:['content']})
         invalidateResources()
         setError('')
         setResettingGeneration(false)
@@ -369,6 +389,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     deleted: sync.deleted,
     state: entry => sync.state(entry),
     seenChoices: sync.seenChoices,
+    keptCandidates: sync.keptCandidates,
     act: async (entry, register, value, kind = 'explicit') => {
       const before = sync.state(entry)
       await sync.act(entry, register, value, kind)
@@ -464,6 +485,31 @@ function Session({onLogout}: {onLogout: () => void}) {
     markOpened(entry)
     openArticle(entry, {mode: 'push'})
   }
+  // The reread pick at the end of a list. The candidates come from the local
+  // sync copy, so the pick itself needs no network; resolving the full entry
+  // follows the ordinary open path (cache first, then the API), and a failure
+  // says so instead of opening nothing silently. The toast says when the
+  // article was kept, so a reread explains itself.
+  const keptPickBusy = useRef(false)
+  const openKeptPick = () => {
+    if (keptPickBusy.current || !alive.current) return
+    const pick = pickKept(sync.keptCandidates(), Math.random)
+    if (!pick) return
+    keptPickBusy.current = true
+    const finish = (entry: Entry) => {
+      keptPickBusy.current = false
+      if (!alive.current) return
+      openElsewhere(entry)
+      const label = keptDateLabel(pick.keptAt)
+      notify(label ? `Kept on ${label}.` : 'From your Kept shelf.')
+    }
+    const cached = cachedEntry(pick.id)
+    if (cached) { finish(cached); return }
+    void request<Entry>(`/v1/entries/${pick.id}`).then(finish).catch(error => {
+      keptPickBusy.current = false
+      if (alive.current) setError(error instanceof Error ? error.message : 'Could not open the kept article.')
+    })
+  }
   const listHref = frontRoute ? frontHref(frontRoute.period) : viewHref(viewRef)
   const closeReader = useCallback(() => {
     if (!alive.current) return
@@ -546,7 +592,9 @@ function Session({onLogout}: {onLogout: () => void}) {
     // Capture phase: the second key of "g e" must not also reach the list's
     // single-key handler as "e" (Done).
     function keyboard(event: KeyboardEvent) {
-      if (!alive.current || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+      // Every key here is discrete (close, go-to, unread, undo), so a held
+      // key's repeats must not fire it again before the state settles.
+      if (!alive.current || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return
       const reading = (routeRef.current.name === 'river' || routeRef.current.name === 'front') && routeRef.current.entry !== undefined
       if (event.key === 'Escape') {
         if (reading && !inField(event.target) && !document.querySelector(':popover-open')) { event.preventDefault(); closeReaderRef.current() }
@@ -573,6 +621,7 @@ function Session({onLogout}: {onLogout: () => void}) {
   const [menu, setMenu] = useState<MenuRequest | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialogState | null>(null)
   const [subscribePrefill, setSubscribePrefill] = useState<FeedPrefill | null>(null)
+  const [confirmDialog, setConfirmDialog] = useState<{options: ConfirmOptions; resolve: (confirmed: boolean) => void} | null>(null)
   const consumeSubscribePrefill = useCallback(() => setSubscribePrefill(null), [])
   const closeMenu = useCallback(() => setMenu(null), [])
   useContextMenuKey()
@@ -589,7 +638,23 @@ function Session({onLogout}: {onLogout: () => void}) {
   // The palette's reading shortcuts act on the entries this river view has
   // loaded. The front page keeps its own selection and is not included.
   const paletteEntries = route.name === 'river' ? paletteUnread(riverEntries(queryClient, viewKey(view)), actions.state) : []
-  const confirmAction = (message: string) => window.confirm(message)
+  // The confirmation is a styled dialog, not window.confirm. The sequence
+  // boundary for "mark the rest read" is captured when the menu or command is
+  // built, before the dialog opens, so articles arriving while the dialog is
+  // open stay unread.
+  const confirmAction = useCallback((message: string): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmDialog({
+        options: {
+          title: 'Confirm',
+          message: <p>{message}</p>,
+          confirmLabel: 'Continue',
+          onConfirm: () => undefined,
+        },
+        resolve,
+      })
+    })
+  }, [])
   function showListMenu(event: ReactMouseEvent<HTMLElement>, target: View) {
     showMenu(event, `${target.title} actions`, listMenu(target, subs, {
       ...sidebarPins, newest: newestKnown, markRange, confirm: confirmAction, notify,
@@ -645,7 +710,7 @@ function Session({onLogout}: {onLogout: () => void}) {
       notify('Link copied.')
     }),
     {id:'undo', title:'Undo the last action', key:'z', group:'Article', disabled:!toast?.undo, run:async () => {await toast?.undo?.()}},
-    ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq)), group:'Article' as const, key:undefined}] : []),
+    ...(route.name === 'river' ? [{...markRestCommand(view, subs, newestLoaded.key === viewKey(view) ? newestLoaded.seq : 0, (scope, throughSeq) => sync.actRange(scope, throughSeq), confirmAction), group:'Article' as const, key:undefined}] : []),
     ...(route.name === 'river' ? [
       {id:'jump-oldest-unread', title:'Jump to oldest unread article', group:'Go to', disabled:paletteEntries.length === 0, run:() => {
         const oldest = paletteEntries[paletteEntries.length - 1]
@@ -672,17 +737,36 @@ function Session({onLogout}: {onLogout: () => void}) {
     try {
       const result = await request<{csrf_token: string}>('/v1/session/login', {method:'POST', body:JSON.stringify(credentials)})
       setCSRF(result.csrf_token)
-      startVisit(await request<Identity>('/v1/me')); setError('')
+      startVisit(await request<Identity>('/v1/me')); setError(''); onResumed()
       return null
     } catch (error) {
       // The server's problem titles are terse; say what to do instead.
       if (error instanceof RequestError && error.status === 401) return 'That username and password do not match. Check both and try again.'
       if (error instanceof RequestError && error.status === 429) return 'Too many sign-in attempts. Wait a minute, then try again.'
       if (!(error instanceof RequestError)) return 'Earnest could not be reached. Check your connection and try again.'
-      return error.message || 'Sign in failed.'
+      return error.message || 'Sign-in did not go through. Try again.'
     }
   }
+  // The server ended this session (request announces its own 401s). Like
+  // signing out, but nothing is revoked and nothing of the reader's is
+  // cleared: the address, the last visit and unsent reading actions all
+  // stay, so signing in again lands on this page.
+  const expire = useEffectEvent(() => {
+    if (!alive.current || signingOut.current || sessionRevoked.current || identity === null) return
+    sessionRevoked.current = true
+    void queryClient.cancelQueries().catch(() => undefined).then(() => {
+      queryClient.clear()
+      localStorage.removeItem('earnest.csrf'); sessionStorage.removeItem('earnest.csrf')
+      if (alive.current) onEnded('expired')
+    })
+  })
+  useEffect(() => {
+    window.addEventListener(SESSION_ENDED, expire)
+    return () => window.removeEventListener(SESSION_ENDED, expire)
+  }, [])
   async function logout() {
+    if (signingOut.current) return
+    signingOut.current = true
     try {
       // Cache clearing can need a retry after the server has revoked the session.
       if (!sessionRevoked.current) {
@@ -697,8 +781,10 @@ function Session({onLogout}: {onLogout: () => void}) {
         }
         sessionRevoked.current = true
       }
+      signingOut.current = false
       await clearOffline()
       clearFrontCache()
+      clearReadingPlaces()
       await queryClient.cancelQueries()
       queryClient.clear()
       localStorage.removeItem('earnest.csrf'); sessionStorage.removeItem('earnest.csrf')
@@ -708,15 +794,21 @@ function Session({onLogout}: {onLogout: () => void}) {
       // Remount every session-owned hook, including callbacks still awaiting I/O.
       onLogout()
     }
-    catch (error) { setError(error instanceof Error ? error.message : 'Could not sign out.') }
+    catch (error) { signingOut.current = false; setError(error instanceof Error ? error.message : 'Could not sign out.') }
   }
 
   if (checking) return <main className="login" aria-busy="true"><Brand /><p role="status" className="muted center">Checking your session…</p></main>
   if (resettingGeneration) return <main className="login"><Brand /><p role="status" className="muted center">Refreshing reading copies…</p>{error && <p role="alert">{error} <button onClick={() => refreshResources('generation')}>Retry</button></p>}</main>
-  if (!identity) return <Login onSignIn={login} />
+  if (!identity) return <Login notice={ended === 'expired' ? SESSION_ENDED_NOTICE : undefined} onSignIn={login} />
 
-  const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && (onboardingStarted || (subscriptions.isSuccess && subscriptions.data.length === 0 && preferences.isSuccess && preferences.data.rev === 0))
+  // Onboarding stays up while the account has no subscriptions, whether the
+  // reader arrived fresh or started and left mid-flow. Once an import lands
+  // subscriptions, a started-but-unfinished onboarding must not trap the
+  // reader on step 1 again.
+  const firstRun = (route.name === 'river' || route.name === 'front') && openID === undefined && !onboarded && subscriptions.isSuccess && subscriptions.data.length === 0 && (onboardingStarted || (preferences.isSuccess && preferences.data.rev === 0))
   const reading = openID !== undefined
+  const overlayReader = paneWidths.readerWidth < READER_COMFORTABLE_WIDTH
+  const panesClass = `panes${reading ? ' reading' : ''}${overlayReader ? ' overlay-reader' : ''}`
   // Offline, failed requests are expected; the offline notice says so once
   // instead of a banner per failed request.
   const syncTone = sync.error && online ? 'problem' as const : !online || /waiting|Restoring|Opening/.test(sync.status) ? 'waiting' as const : 'quiet' as const
@@ -726,11 +818,11 @@ function Session({onLogout}: {onLogout: () => void}) {
     else await moveFolder(item.id, parentID)
     await Promise.all(['subscriptions', 'folders', 'unread-counts', 'river'].map(resource => queryClient.invalidateQueries({queryKey: [resource]})))
   }
-  const sidebar = <Sidebar route={route} pins={sidebarPins.pins} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} />
+  const sidebar = <Sidebar route={route} pins={sidebarPins.pins} subscriptions={subs} folders={folders.data ?? []} labels={labels.data ?? []} savedSearches={savedSearches.data ?? []} counts={settings.reading_mode === 'unread_counts' ? unreadCounts.data : undefined} askEnabled={pipeline.data?.ask === 'enabled'} sync={{text: syncText, tone: syncTone}} onNavigate={() => drawer.current?.close()} onPalette={() => {drawer.current?.close(); palette.current?.openPalette()}} onHelp={() => {drawer.current?.close(); palette.current?.openHelp()}} onSignOut={() => {void logout()}} prefetch={prefetch} onMenu={showListMenu} onMove={moveSidebarItem} resizeHandle={narrow ? undefined : <ResizeHandle label="Navigation width" controls="navigation-pane" {...paneWidths.navigation} />} />
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} userID={userID} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} entryID={openEntry.id} userID={userID} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'front' || (route.name === 'river' && !resolved.missing) ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }
@@ -738,18 +830,18 @@ function Session({onLogout}: {onLogout: () => void}) {
   function screen(): ReactNode {
     if (firstRun) return <div className="page" ref={page}><div className="page-inner onboarding" onChangeCapture={() => setOnboardingStarted(true)} onClickCapture={() => setOnboardingStarted(true)}><Suspense fallback={<PageSkeleton />}><OnboardingScreen onComplete={() => {setOnboarded(true);refreshResources();void queryClient.invalidateQueries({queryKey:['position']});go('/front', {replace: true})}} /></Suspense></div></div>
     switch (route.name) {
-    case 'river': return <div className={`panes${reading ? ' reading' : ''}`}>
-      <div id="article-list" className="list-pane" inert={compact && reading}>
+    case 'river': return <div className={panesClass}>
+      <div id="article-list" className="list-pane" inert={overlayReader && reading}>
         {resolved.missing
           ? <section className="river"><div className="empty-state"><h2 tabIndex={-1}>This {viewRef.kind} is gone</h2><p>It may have been deleted or unsubscribed on another device.</p><p><Link to="/front">Go to Front page</Link></p></div></section>
-          : <River since={since} sessionStart={sessionStart} key={`${viewKey(view)}:${listVisit.number}`} onNewestLoaded={seq => setNewestLoaded({key: viewKey(view), seq})} view={view} subscriptions={subs} actions={actions} selected={current} onSelect={setSelected} onOpen={openFromList} onMenu={showArticleMenu} reading={reading} shortcuts={shortcuts} counts={settings.reading_mode === 'unread_counts'} unreadOnly={unreadOnly} onUnreadOnlyChange={setUnreadOnlyOverride} summary={summary} />}
+          : <River since={since} sessionStart={sessionStart} key={`${viewKey(view)}:${listVisit.number}`} onNewestLoaded={seq => setNewestLoaded({key: viewKey(view), seq})} view={view} subscriptions={subs} actions={actions} selected={current} onSelect={setSelected} onOpen={openFromList} onMenu={showArticleMenu} onKeptPick={openKeptPick} reading={reading} shortcuts={shortcuts} counts={settings.reading_mode === 'unread_counts'} unreadOnly={unreadOnly} onUnreadOnlyChange={setUnreadOnlyOverride} summary={summary} />}
       </div>
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}
       <div className="reader-pane">{readerPane()}</div>
     </div>
-    case 'front': return <div className={`panes${reading ? ' reading' : ''}`}>
-      <div id="article-list" className="list-pane" inert={compact && reading}>
-        <FrontPage key={`${userID}:${route.period}`} period={route.period} userID={userID} actions={actions} selected={current} onSelect={setSelected} onOpen={openFront} since={since} sessionStart={sessionStart} />
+    case 'front': return <div className={panesClass}>
+      <div id="article-list" className="list-pane" inert={overlayReader && reading}>
+        <FrontPage key={`${userID}:${route.period}`} period={route.period} userID={userID} actions={actions} selected={current} onSelect={setSelected} onOpen={openFront} since={since} sessionStart={sessionStart} font={settings.font} shortcuts={shortcuts} reading={reading} />
       </div>
       {!compact && <ResizeHandle label="Article list width" controls="article-list" {...paneWidths.list} />}
       <div className="reader-pane">{readerPane()}</div>
@@ -762,7 +854,7 @@ function Session({onLogout}: {onLogout: () => void}) {
           : <div className="empty-state"><h2>This saved search no longer exists</h2><p><Link to="/search">Start a new search</Link></p></div>
         : <Search key={route.saved ?? 'search'} saved={saved} route={route.saved === undefined ? route.search : undefined} onRoute={(next, replace) => {go(searchHref(next), {replace})}} onDeleted={() => {notify('Saved search deleted.');go('/search', {replace: true})}} onOpen={openElsewhere} subscriptions={subs} folders={folders.data ?? []}/>}</div></div>
     }
-    case 'ask': return <div className="page" ref={page}><div className="page-inner">{pipeline.data?.ask === 'enabled' ? <Ask onOpen={openElsewhere}/> : pipeline.isPending ? <PageSkeleton /> : pipeline.isError ? <div className="problem" role="alert"><h2>Ask my feeds did not load</h2><p>{pipeline.error.message} Check your connection and try again.</p><button type="button" className="primary" onClick={() => {void pipeline.refetch()}}>Try again</button></div> : <div className="empty-state"><h2>Ask my feeds is off</h2><p>Questions need the ask task, which an operator enables in the server configuration.</p><p><Link to="/search">Search your feeds instead</Link></p></div>}</div></div>
+    case 'ask': return <div className="page" ref={page}><div className="page-inner">{pipeline.data?.ask === 'enabled' ? <Ask onOpen={openElsewhere}/> : pipeline.isPending ? <PageSkeleton /> : pipeline.isError ? <div className="problem" role="alert"><h2>Ask my feeds did not load</h2><p>{pipeline.error.message} Check your connection and try again.</p><button type="button" className="primary" onClick={() => {void pipeline.refetch()}}>Try again</button></div> : <div className="empty-state"><h2>Ask my feeds is off</h2><p>Questions need the ask task, which you enable in the server configuration.</p><p><Link to="/search">Search your feeds instead</Link></p></div>}</div></div>
     case 'rules': return <div className="page" ref={page}><div className="page-inner"><Suspense fallback={<PageSkeleton />}><RulesScreen feeds={subs} folders={folders.data ?? []} labels={labels.data ?? []} editing={route.rule} onEdit={id => {go(`/rules/${id}`)}} onClose={() => { if (openedFrom() === '/rules') history.back(); else go('/rules', {replace: true}) }} /></Suspense></div></div>
     case 'activity': return <div className="page" ref={page}><div className="page-inner"><ActivityScreen filters={route.filters} onFilters={filters => {go(activityHref(filters), {replace: true})}} /></div></div>
     case 'notifications': return <div className="page" ref={page}><div className="page-inner"><Notifications selectedID={route.id} onSelect={id => {go(`/notifications/${id}`, {replace: route.id !== undefined})}} onOpen={openElsewhere} onOpenSettings={() => {go('/settings#push')}} /></div></div>
@@ -786,7 +878,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     </header>}
     {narrow
       ? <dialog ref={drawer} className="drawer" aria-label="Navigation" onClose={() => setDrawerOpen(false)} onToggle={event => setDrawerOpen(event.currentTarget.open)} onClick={event => {if (event.target === drawer.current) drawer.current.close()}}>{sidebar}</dialog>
-      : <div id="navigation-pane" className="navigation-pane">{sidebar}<ResizeHandle label="Navigation width" controls="navigation-pane" {...paneWidths.navigation} /></div>}
+      : <div id="navigation-pane" className="navigation-pane">{sidebar}</div>}
     <div className="workspace">
       <div className="banners">
         {error && <p role="alert" className="banner problem">{error} <button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></p>}
@@ -803,6 +895,7 @@ function Session({onLogout}: {onLogout: () => void}) {
     <ToastRegion toast={toast} onDismiss={dismissToast} />
     <ContextMenu request={menu} onClose={closeMenu} onError={message => notify(message)} />
     {folderDialog && <FolderDialog state={folderDialog} onClose={() => setFolderDialog(null)} onSaved={note => {refreshResources(); notify(note)}} />}
+    {confirmDialog && <ConfirmDialog options={confirmDialog.options} onClose={confirmed => {confirmDialog.resolve(confirmed); setConfirmDialog(null)}} />}
   </div>
 }
 

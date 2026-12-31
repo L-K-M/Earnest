@@ -44,12 +44,18 @@ newlines, tabs and Unicode text. A feed cannot issue terminal commands through
 its title or stored text. JSON and raw OPML exports keep their original data;
 render them with a suitable viewer rather than treating them as safe terminal text.
 
-Mutations print their result; state batches list every `op_id`. Every mutation
-generates a UUIDv7 `op_id` client-side and retries are safe: the
-server deduplicates per principal, so a repeated command after a lost response
-replays the original outcome instead of applying it twice. The one exception is
-OPML import, whose endpoint has no `op_id`; re-importing the same tree reuses
-folders and subscriptions instead.
+Mutations print their result; state batches list every `op_id`. Most mutations
+generate a UUIDv7 `op_id` client-side. The server deduplicates requests
+that reuse the same operation ID for the same principal. Running a command
+again creates a new ID. Check the result before repeating a command after
+a lost response. The exceptions to operation-ID handling are
+OPML import, kept import, and saved-search mutations. OPML import has no
+`op_id`; re-importing the same tree reuses folders and subscriptions. Kept
+import is idempotent by article identity, so importing the same file again
+reports the stored articles as matched or unchanged instead of storing
+duplicates. Saved-search create, rename and remove currently have no `op_id`;
+a repeated add can return `409 Conflict` and a repeated remove can return
+`404 Not Found`, so those responses are not replays.
 
 Server failures print as `earnest: <status> <title>: <detail>` and exit non-zero
 (`1`). A `429` adds the budget from the problem body, for example
@@ -102,6 +108,21 @@ snippet. `--json` echoes the server's `SearchPage`.
 (default `today`, which reads the `river` position): it reads
 `/v1/positions/{view}`, then lists entries above that `seq`. Reading never
 marks anything seen.
+
+## Positions
+
+```sh
+earnest position                  # your position in the default view (today)
+earnest position --view briefing  # another view: later|kept|done|all|briefing
+earnest position 1234             # advance the position to seq 1234
+```
+
+Without a `seq`, `position` reads `GET /v1/positions/{view}`. With one, it
+writes `PUT /v1/positions/{view}` under a fresh `op_id`. Read the position
+to check whether an update succeeded before running it again. Advancing your own position is what makes
+the next `briefing` show only newer entries; it never marks anything seen. An
+agent token moves only its own position (`position:own`); moving yours is what
+`triage` is for.
 
 ## Saved searches
 
@@ -169,7 +190,7 @@ body.
 ```sh
 earnest triage done 1234 1235    # agent writes human state, gets a handle
 earnest revert <handle>
-earnest activity [--limit 100] [--grouped]
+earnest activity [--limit 100] [--grouped] [--newest] [--before-id n]
 ```
 
 `triage` is the agent-only path that changes your state through the service's
@@ -180,7 +201,9 @@ plus the 128-bit revert handle and its expiry. `revert` posts
 the affected registers are unchanged; it needs the same principal that created
 the handle. `activity` lists the immutable provenance log (who acted, on what,
 and whether a revert or cancel is still available); `--grouped` reads the
-API's per-principal groups.
+API's per-principal groups. Rows come oldest-first; `--newest` reads them
+newest-first (`order=desc`) and `--before-id` pages further back, which is the
+end where reverts are still available.
 
 ## Changes
 
@@ -205,14 +228,14 @@ earnest whoami
 earnest briefing --json > new.json
 earnest annotate $(jq -r '.entries[].id' new.json | head -5 | tr '\n' ' ') \
   --kind note --text "three new items, none urgent"
-earnest notify --note "Morning digest ready" --category digest
+earnest notify --note "Morning digest ready" --entry 1234 --category digest
 ```
 
 Rules an agent must respect:
 
 - Read stored content only. `read` and `entries list` never fetch a URL.
-- Keep your own position with `state` (your principal); use `triage` only for
-  deliberate human-state changes, and record the revert handle.
+- Keep your own position with `position`; use `triage` only for deliberate
+  human-state changes, and record the revert handle.
 - `notify` spends your token's daily budget. `429` means stop; held is not lost.
 - Never print or forward `EARNEST_TOKEN`. `whoami --json` masks it.
 - Generate an `op_id` per attempt and reuse it on retry; a fresh `op_id`
@@ -241,13 +264,14 @@ Rules an agent must respect:
 | `saved-searches rename` | `PATCH /v1/saved-searches/{id}` |
 | `saved-searches remove` | `DELETE /v1/saved-searches/{id}` |
 | `briefing` | `GET /v1/positions/{view}`, `GET /v1/entries` |
+| `position` | `GET /v1/positions/{view}`, `PUT /v1/positions/{view}` |
 | `done/later/keep/unread` | `GET /v1/bootstrap`, `GET /v1/me`, `POST /v1/state:batch` |
 | `annotate` | `PUT /v1/entries/{id}/annotations/{kind}` |
 | `brief` | `POST /v1/briefs` |
 | `notify` | `GET /v1/bootstrap`, `POST /v1/notifications` |
 | `triage` | `GET /v1/bootstrap`, `POST /v1/triage` |
 | `revert` | `POST /v1/triage:revert` |
-| `activity` | `GET /v1/activity` |
+| `activity` | `GET /v1/activity` (`order`, `before_id`) |
 | `changes` | `GET /v1/changes`, `GET /v1/bootstrap` when no cursor |
 
 Errors over HTTP are `application/problem+json` (RFC 9457); the CLI prints the

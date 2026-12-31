@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest'
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import {Settings,defaultSettings,settingsInput,withoutFeedOverride} from './Settings'
 import {request} from './request'
 vi.mock('./request',()=>({request:vi.fn()}))
 afterEach(()=>{cleanup();vi.clearAllMocks()})
+it('describes reading mode as river list behaviour rather than a river that ends',()=>{
+  render(<Settings settings={defaultSettings} onSaved={vi.fn()} />)
+  const select = screen.getByLabelText('River lists')
+  expect(within(select).getByRole('option',{name:'Resume where you left off'})).toBeTruthy()
+  expect(within(select).getByRole('option',{name:'Keep unread counts'})).toBeTruthy()
+  expect(screen.getByText(/These settings change river lists such as All articles/)).toBeTruthy()
+})
 it('saves settings without sending the read-only revision back to strict API validation',async()=>{
   const onSaved=vi.fn()
   vi.mocked(request).mockResolvedValue({...defaultSettings,rev:12,single_key_shortcuts:false})

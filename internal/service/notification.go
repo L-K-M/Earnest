@@ -107,7 +107,7 @@ func (s *Service) SendNotification(ctx context.Context, a Actor, r SendNotificat
 		}
 		// This must precede op-id lookup: a restore can forget acceptance entirely.
 		if r.Generation != current.Generation {
-			return ErrGone
+			return staleNotificationGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "SendNotification", r.OpID)
 		if err != nil {
@@ -417,6 +417,21 @@ func (s *Service) MuteAgent(ctx context.Context, a Actor, principal int64, mode 
 		}
 		return store.FinishOp(ctx, tx, a.PrincipalID, opID, map[string]any{"principal": principal, "muted": muted})
 	})
+}
+
+// NotificationReleaseStatus distinguishes a restore from a quiet-hours hold.
+type NotificationReleaseStatus struct {
+	Generation string `json:"generation"`
+	Released   bool   `json:"released"`
+}
+
+func (s *Service) NotificationReleaseStatus(ctx context.Context, a Actor) (NotificationReleaseStatus, error) {
+	var status NotificationReleaseStatus
+	if err := s.notificationHuman(ctx, a); err != nil {
+		return status, err
+	}
+	err := s.store.Pool().QueryRow(ctx, "SELECT generation::text, notifications_released FROM system WHERE singleton").Scan(&status.Generation, &status.Released)
+	return status, err
 }
 
 // ReleaseNotifications opens the current generation only. Old pending rows remain withheld.

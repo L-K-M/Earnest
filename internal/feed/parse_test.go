@@ -365,6 +365,27 @@ func TestParseJSONFeed(t *testing.T) {
 	}
 }
 
+// Some publishers send a bare "1" version even though the JSON Feed
+// specification defines the version as a URL; accept it, but still reject a
+// version 2 document rather than guessing at its shape.
+func TestParseJSONFeedBareVersion1(t *testing.T) {
+	t.Parallel()
+
+	ok := `{"version": "1", "title": "V1", "items": [{"id": "a", "content_text": "hi"}]}`
+	f, err := Parse([]byte(ok), ParseOptions{BaseURL: "https://example.com/feed.json"})
+	if err != nil {
+		t.Fatalf("bare version 1 rejected: %v", err)
+	}
+	if f.Title != "V1" || len(f.Items) != 1 || f.Items[0].GUID != "a" {
+		t.Fatalf("feed = %+v", f)
+	}
+
+	bad := `{"version": "2", "title": "V2", "items": [{"id": "b"}]}`
+	if _, err := Parse([]byte(bad), ParseOptions{}); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("version 2 error = %v, want ErrUnsupportedFormat", err)
+	}
+}
+
 func TestParseRelativeURLsResolveAgainstFeedLink(t *testing.T) {
 	t.Parallel()
 
@@ -567,6 +588,116 @@ func TestParseRejectsDangerousAndBrokenDocuments(t *testing.T) {
 				t.Fatalf("error = %v, want %v", err, tt.want)
 			}
 		})
+	}
+}
+
+// A literal "<!DOCTYPE" or "<!ENTITY" inside a CDATA section, comment or
+// escaped text is character data, not a DTD declaration, so it must not
+// reject the document. Publishers wrap whole HTML pages in CDATA, doctype
+// included.
+func TestParseCDATAWithDoctypeIsNotADTD(t *testing.T) {
+	t.Parallel()
+
+	doc := `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel><title>t</title><link>https://example.com/</link>
+    <item>
+      <title>Full page in CDATA</title>
+      <link>https://example.com/a</link>
+      <guid isPermaLink="true">https://example.com/a</guid>
+      <description><![CDATA[<!DOCTYPE html><html><body><p>Doctype in CDATA</p></body></html>]]></description>
+      <content:encoded><![CDATA[<!DOCTYPE html><html><body><p>Body survives</p><a href="/x">link</a></body></html>]]></content:encoded>
+    </item>
+    <item>
+      <title>Escaped</title>
+      <link>https://example.com/b</link>
+      <description>Use &lt;!DOCTYPE and &lt;!ENTITY in prose.</description>
+    </item>
+  </channel>
+</rss>`
+	f, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://example.com/feed.xml"})
+	if err != nil {
+		t.Fatalf("Parse error = %v, want nil (CDATA text is not a DTD)", err)
+	}
+	if len(f.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(f.Items))
+	}
+	if got := htmlText(f.Items[0].ContentHTML); !strings.Contains(got, "Body survives") {
+		t.Errorf("item 0 content text = %q, want it to contain %q", got, "Body survives")
+	}
+}
+
+// An Atom entry that carries its body only in media:description (YouTube and
+// other media feeds have no <content>/<summary>) must still open with text.
+func TestParseAtomMediaDescriptionBody(t *testing.T) {
+	t.Parallel()
+
+	doc := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+<title>Ch</title><link rel="alternate" href="https://ch.example.com/"/><id>urn:ch</id><updated>2026-01-15T10:00:00Z</updated>
+<entry><title>Video</title><link rel="alternate" href="https://ch.example.com/v1"/><id>urn:v1</id>
+<published>2026-01-15T10:00:00Z</published><updated>2026-01-15T10:00:00Z</updated>
+<media:group><media:description>Description text with a &lt;a href="/x"&gt;link&lt;/a&gt;.</media:description></media:group>
+</entry></feed>`
+	f, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://ch.example.com/feed.atom"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(f.Items) != 1 {
+		t.Fatalf("items = %d", len(f.Items))
+	}
+	it := f.Items[0]
+	if it.ContentHTML != "" {
+		t.Fatalf("content = %q, want empty", it.ContentHTML)
+	}
+	if !strings.Contains(it.SummaryHTML, "Description text") {
+		t.Fatalf("summary = %q, want it to contain the media:description text", it.SummaryHTML)
+	}
+	if !strings.Contains(it.SummaryHTML, `href="https://ch.example.com/x"`) {
+		t.Fatalf("summary = %q, want the relative link resolved", it.SummaryHTML)
+	}
+}
+
+// Media RSS describes media:description as plain text by default. Plain text
+// keeps its line breaks and paragraphs, and markup-looking characters stay
+// text; an explicit type="html" still resolves markup.
+func TestParseAtomMediaDescriptionPlainText(t *testing.T) {
+	t.Parallel()
+
+	doc := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+<title>Ch</title><link rel="alternate" href="https://ch.example.com/"/><id>urn:ch</id><updated>2026-01-15T10:00:00Z</updated>
+<entry><title>Plain</title><link rel="alternate" href="https://ch.example.com/v1"/><id>urn:v1</id>
+<media:description>Line one
+Line two
+https://example.com/watch?v=abc&amp;t=1
+3 &lt; 5 &amp; 7
+Line five</media:description></entry>
+<entry><title>Paragraphs</title><link rel="alternate" href="https://ch.example.com/v2"/><id>urn:v2</id>
+<media:description type="plain">First line
+
+Second line
+Third line</media:description></entry>
+<entry><title>HTML</title><link rel="alternate" href="https://ch.example.com/v3"/><id>urn:v3</id>
+<media:description type="html">HTML &lt;a href="/x"&gt;link&lt;/a&gt;</media:description></entry>
+</feed>`
+	f, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://ch.example.com/feed.atom"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(f.Items) != 3 {
+		t.Fatalf("items = %d, want 3", len(f.Items))
+	}
+	wantPlain := `<p>Line one<br>Line two<br>https://example.com/watch?v=abc&amp;t=1<br>3 &lt; 5 &amp; 7<br>Line five</p>`
+	if got := f.Items[0].SummaryHTML; got != wantPlain {
+		t.Fatalf("plain summary = %q, want %q", got, wantPlain)
+	}
+	wantParagraphs := `<p>First line</p><p>Second line<br>Third line</p>`
+	if got := f.Items[1].SummaryHTML; got != wantParagraphs {
+		t.Fatalf("paragraph summary = %q, want %q", got, wantParagraphs)
+	}
+	if got := f.Items[2].SummaryHTML; !strings.Contains(got, `href="https://ch.example.com/x"`) {
+		t.Fatalf("html summary = %q, want the relative link resolved", got)
 	}
 }
 

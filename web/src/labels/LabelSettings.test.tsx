@@ -77,15 +77,20 @@ it('renames a label inline with the exact body and a nonempty op id', async () =
 it('deletes only after an explicit confirmation explaining that memberships go but articles stay', async () => {
   mount()
   await screen.findByText('Reading')
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  // Clicking Delete opens a styled dialog, not window.confirm.
   fireEvent.click(screen.getByRole('button', {name: 'Delete Reading'}))
-  expect(confirm).toHaveBeenCalledTimes(1)
-  const prompt = String(confirm.mock.calls[0][0])
-  expect(prompt).toMatch(/memberships? (are|is) removed/i)
-  expect(prompt).toMatch(/articles are kept/i)
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog.textContent).toMatch(/memberships? (are|is) removed/i)
+  expect(dialog.textContent).toMatch(/articles are kept/i)
   expect(deletes()).toHaveLength(0)
-  confirm.mockReturnValue(true)
+  // Cancel closes without deleting.
+  fireEvent.click(screen.getByRole('button', {name: 'Cancel'}))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(deletes()).toHaveLength(0)
+  // Confirming deletes with an op id.
   fireEvent.click(screen.getByRole('button', {name: 'Delete Reading'}))
+  await screen.findByRole('dialog')
+  fireEvent.click(screen.getByRole('button', {name: 'Delete'}))
   await waitFor(() => expect(deletes()).toHaveLength(1))
   const opID = new URL(deletes()[0][0], 'http://localhost').searchParams.get('op_id')
   expect(opID).toBeTruthy()

@@ -26,7 +26,8 @@ const (
 
 // callJSON sends payload as a JSON POST through outbound and decodes a
 // successful JSON response into out. Failures become *Error, which carries
-// the HTTP status and whether retrying could help.
+// the HTTP status and whether retrying could help. A complete answer that is
+// not the expected JSON is ErrInvalidOutput.
 func callJSON(ctx context.Context, client *outbound.Client, provider, endpoint string, headers http.Header, payload, out any, timeout time.Duration, extraPorts []uint16) error {
 	var body io.Reader
 	if payload != nil {
@@ -70,7 +71,7 @@ func callJSON(ctx context.Context, client *outbound.Client, provider, endpoint s
 	}
 	if out != nil {
 		if err := json.Unmarshal(responseBody, out); err != nil {
-			return fmt.Errorf("llm: provider %s decode response: %w", provider, err)
+			return fmt.Errorf("%w: provider %s decode response: %w", ErrInvalidOutput, provider, err)
 		}
 	}
 	slog.DebugContext(ctx, "llm provider request", "provider", provider, "status", result.Response.StatusCode)

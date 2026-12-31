@@ -3,6 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import type {components} from '../api.generated'
 import {request} from '../request'
 import {useBlocker} from '../router'
+import {ConfirmDialog, type ConfirmOptions} from '../ConfirmDialog'
 
 type Label = components['schemas']['Label']
 const newOp = () => crypto.randomUUID()
@@ -24,6 +25,7 @@ export function LabelSettings() {
   const [field, setField] = useState<'new' | 'rename' | null>(null)
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   const labels = (list.data ?? []).filter(label => !label.deleted)
   useBlocker(busy || name !== '' || (editing !== null && draft !== labels.find(label => label.id === editing)?.name), 'Leave without saving your label changes?')
 
@@ -84,12 +86,14 @@ export function LabelSettings() {
         : <><span className="label-name">{label.name}</span>
           <div className="button-row">
             <button disabled={busy} aria-label={`Rename ${label.name}`} onClick={() => { setEditing(label.id); setDraft(label.name); setError(''); setField(null) }}>Rename</button>
-            <button disabled={busy} aria-label={`Delete ${label.name}`} onClick={() => {
-              if (window.confirm(`Delete label “${label.name}”? Articles are kept; only this label’s memberships are removed.`)) {
-                void act(() => request<Label>(`/v1/labels/${label.id}?op_id=${encodeURIComponent(newOp())}`, {method: 'DELETE'}), 'Label deleted.')
-              }
-            }}>Delete</button>
+            <button disabled={busy} aria-label={`Delete ${label.name}`} onClick={() => setConfirm({
+              title: 'Delete label',
+              message: <p>Delete label “{label.name}”? Articles are kept; only this label’s memberships are removed.</p>,
+              confirmLabel: 'Delete',
+              onConfirm: () => act(() => request<Label>(`/v1/labels/${label.id}?op_id=${encodeURIComponent(newOp())}`, {method: 'DELETE'}), 'Label deleted.'),
+            })}>Delete</button>
           </div></>}
     </li>)}</ul>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }

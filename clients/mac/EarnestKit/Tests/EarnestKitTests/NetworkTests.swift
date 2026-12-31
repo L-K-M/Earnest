@@ -29,6 +29,13 @@ private final class CountingSyncStore: SyncStore, @unchecked Sendable {
     }
 }
 
+private final class SnapshotBoxStore: SyncStore, @unchecked Sendable {
+    var snapshot: SyncSnapshot
+    init(_ snapshot: SyncSnapshot) { self.snapshot = snapshot }
+    func load() throws -> SyncSnapshot { snapshot }
+    func save(_ snapshot: SyncSnapshot) throws { self.snapshot = snapshot }
+}
+
 /// Each test owns one queue; serialization prevents URLProtocol's global registry crossing tests.
 final class ScriptedHTTP: URLProtocol {
     struct Reply: Sendable {
@@ -203,6 +210,68 @@ extension NetworkTests {
         await #expect(throws: SyncError.self) { try await SyncCoordinator(engine: engine, api: api).synchronize() }
         #expect(ScriptedHTTP.pendingCount == 1)
         #expect(try engine.snapshot().cursor == Cursor(generation: "g1", rev: 1))
+    }
+
+    @Test @MainActor func corruptSnapshotBootstrapsAndSendsQueuedActionOnce() async throws {
+        let good1 = #"{"id":1,"subscription_id":1,"feed_id":2,"seq":1,"title":"Good one","url":"https://publisher.test/1","author":"","published_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-11-04T08:00:00Z","rev":1,"deleted":false,"_has_body":true}"#
+        let good2 = #"{"id":2,"subscription_id":1,"feed_id":2,"seq":2,"title":"Good two","url":"https://publisher.test/2","author":"","published_at":"0001-01-01T00:00:00Z","first_seen_at":"2026-11-04T09:00:00Z","rev":1,"deleted":false,"_has_body":true}"#
+        let corruptEntry = #"{"id":"not-a-number","title":"broken"}"#
+        let state1 = #"{"principal":7,"entry_id":1,"state_rev":1,"seen":{"value":"seen","rev":1,"occurred_at":"2026-11-04T08:00:00Z","actor":7,"source":"sync"},"shelf":{"value":"none","rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""},"kept":{"value":false,"rev":0,"occurred_at":"0001-01-01T00:00:00Z","actor":0,"source":""}}"#
+        let state2 = #"{"principal":7,"entry_id":2,"state_rev":1,"seen":{"value":"unseen","rev":0,"occurred_at":"2026-11-04T09:00:00Z","actor":0,"source":""},"shelf":{"value":"none","rev":0,"occurred_at":"2026-11-04T09:00:00Z","actor":0,"source":""},"kept":{"value":true,"rev":1,"occurred_at":"2026-11-04T09:00:00Z","actor":7,"source":"deliberate"}}"#
+        let corruptState = #"{"principal":"not-a-number"}"#
+        let corrupted = Data(#"{"cursor":{"generation":"g1","rev":2},"bootstrapComplete":true,"entries":[\#(good1),\#(corruptEntry)],"states":[\#(corruptState),\#(state1)]}"#.utf8)
+        let decoded = try JSONDecoder().decode(SyncSnapshot.self, from: corrupted)
+        let engine = SyncEngine(store: SnapshotBoxStore(decoded))
+        try engine.queue(Write(opID: "offline", principal: 7, entryID: 2, register: .kept, value: .flag(true),
+                               base: Cursor(generation: "g1", rev: 0), occurredAt: Date()))
+
+        // Before the sync the readable row, state and queued action remain available.
+        #expect(try engine.snapshot().entries.map(\.id) == [1])
+        #expect(try engine.state(principal: 7, entryID: 1).seen.value == .text("seen"))
+        #expect(try engine.snapshot().outbox.map(\.opID) == ["offline"])
+        #expect(try !engine.snapshot().bootstrapComplete)
+
+        let finalChanges = #"{"changes":[],"next":{"generation":"g1","rev":2},"next_cursor":"g1:2"}"#
+        var replies: [ScriptedHTTP.Reply] = [
+            .init(path: "/v1/bootstrap", body: #"{"generation":"g1","rev":2}"#),
+        ]
+        for kind in ["subscriptions", "folders", "labels", "label_memberships", "entries", "state", "positions"] {
+            let items: String
+            switch kind {
+            case "entries": items = "[\(good1),\(good2)]"
+            case "state": items = "[\(state1),\(state2)]"
+            default: items = "[]"
+            }
+            replies.append(.init(path: "/v1/bootstrap/\(kind)",
+                                 body: "{\"items\":\(items),\"next_id\":0,\"next_principal\":0,\"next_view\":\"\",\"has_more\":false}"))
+        }
+        replies += [
+            .init(path: "/v1/annotations", body: "[]"),
+            .init(path: "/v1/mutes", body: "[]"),
+            .init(path: "/v1/settings", body: readerSettingsJSON),
+            .init(path: "/v1/changes", body: finalChanges),
+            .init(method: "POST", path: "/v1/state:batch",
+                  body: "[{\"op_id\":\"offline\",\"status\":\"applied\",\"state\":\(state2),\"replay\":false}]",
+                  checkBody: { data in
+                      let items = try JSONDecoder().decode([APIValue].self, from: #require(data))
+                      #expect(items.count == 1)
+                      guard case .object(let fields) = items.first else { Issue.record("Missing write"); return }
+                      #expect(fields["op_id"] == .string("offline"))
+                      #expect(fields["entry_id"] == .integer(2))
+                  }),
+            .init(path: "/v1/changes", body: finalChanges),
+        ]
+        let session = ScriptedHTTP.install(replies)
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: TestTokens(), session: session)
+        let report = try await SyncCoordinator(engine: engine, api: api).synchronize()
+
+        #expect(report.droppedOperationIDs.isEmpty)
+        #expect(try engine.snapshot().bootstrapComplete)
+        #expect(try engine.snapshot().entries.map(\.id) == [1, 2], "The bootstrap restores the corruptly dropped entry")
+        #expect(try engine.state(principal: 7, entryID: 1).seen.value == .text("seen"))
+        #expect(try engine.snapshot().outbox.isEmpty, "The queued action was sent and acknowledged exactly once")
+        ScriptedHTTP.assertFinished()
     }
 
     @Test @MainActor func generationRecoveryReplaysOutboxOnce() async throws {
@@ -498,3 +567,148 @@ extension NetworkTests {
 }
 
 private let readerSettingsJSON = #"{"reading_mode":"river","today_decay_days":2,"single_key_shortcuts":true,"theme":"system","measure":68,"font":"serif","feed_overrides":{},"rev":0}"#
+
+/// Records the injected reconnect sleeps without waiting, and a movable
+/// clock, both behind a lock because the closures are @Sendable.
+private final class ReconnectProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var durations: [Duration] = []
+    private var current: Date
+    var onRecord: ((Int) -> Void)?
+
+    init(now: Date) { current = now }
+
+    func sleep(_ duration: Duration) {
+        lock.withLock {
+            durations.append(duration)
+            onRecord?(durations.count)
+        }
+    }
+
+    func now() -> Date {
+        lock.withLock {
+            current += 60
+            return current
+        }
+    }
+
+    func frozenNow() -> Date {
+        lock.withLock { current }
+    }
+
+    var recorded: [Double] { lock.withLock { durations.map(\.totalSeconds) } }
+}
+
+private final class TaskBox: @unchecked Sendable {
+    var task: Task<Void, any Error>?
+}
+
+extension NetworkTests {
+    private func scriptedEventAPI(_ replies: [ScriptedHTTP.Reply]) throws -> (EarnestAPI, URLSession) {
+        let session = ScriptedHTTP.install(replies)
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: TestTokens(), session: session)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ScriptedHTTP.self]
+        api.eventStreamConfiguration = configuration
+        return (api, session)
+    }
+
+    @Test @MainActor func runEventsBacksOffWhenEveryStreamFailsAtOnce() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI((0..<6).map { _ in
+            ScriptedHTTP.Reply(path: "/v1/events", status: 500, body: "{}")
+        })
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 6 { box.task?.cancel() } }
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 2, 4, 8, 8, 8], "Each instant failure waits longer, bounded by the cap")
+        ScriptedHTTP.assertFinished()
+    }
+
+    @Test @MainActor func runEventsBacksOffWhenAStreamDeliversHintThenClosesImmediately() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let emptyChanges = #"{"changes":[],"next":{"generation":"g1","rev":1},"next_cursor":"g1:1"}"#
+        var replies: [ScriptedHTTP.Reply] = []
+        for _ in 0..<10 {
+            replies.append(.init(path: "/v1/events", body: "event: changes\ndata: {\"generation\":\"g1\",\"rev\":1}\n\n",
+                                 contentType: "text/event-stream"))
+            replies.append(.init(path: "/v1/mutes", body: "[]"))
+            replies.append(.init(path: "/v1/settings", body: readerSettingsJSON))
+            replies.append(.init(path: "/v1/changes", body: emptyChanges))
+            replies.append(.init(path: "/v1/changes", body: emptyChanges))
+        }
+        let (api, session) = try scriptedEventAPI(replies)
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 10 { box.task?.cancel() } }
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 2, 4, 8, 8, 8, 8, 8, 8, 8],
+                "An initial hint does not make an instantly closing stream healthy")
+        ScriptedHTTP.assertFinished()
+    }
+
+    @Test @MainActor func runEventsResetsBackoffAfterAHealthyStream() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI((0..<3).map { _ in
+            ScriptedHTTP.Reply(path: "/v1/events", body: "", contentType: "text/event-stream")
+        })
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let box = TaskBox()
+        probe.onRecord = { count in if count == 3 { box.task?.cancel() } }
+        // The clock advances past the healthy-stream threshold on every call,
+        // so each instantly-closing stream still counts as healthy.
+        let task = Task {
+            try await coordinator.runEvents(
+                backoff: ReconnectBackoff(base: .seconds(1), factor: 2, cap: .seconds(8), jitter: { _ in 0 }),
+                sleep: probe.sleep(_:), now: probe.now)
+        }
+        box.task = task
+        _ = try? await task.value
+        #expect(probe.recorded == [1, 1, 1], "A healthy stream resets the backoff to the base delay")
+        ScriptedHTTP.assertFinished()
+    }
+
+    @Test @MainActor func runEventsStopsWithoutReconnectingOnAuthenticationError() async throws {
+        let engine = SyncEngine(store: MemorySyncStore())
+        try engine.bootstrap(Cursor(generation: "g1", rev: 1))
+        try engine.finishBootstrap()
+        let (api, session) = try scriptedEventAPI([
+            ScriptedHTTP.Reply(path: "/v1/events", status: 401, body: "{}"),
+            ScriptedHTTP.Reply(path: "/v1/events", status: 200, body: "", contentType: "text/event-stream"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let coordinator = SyncCoordinator(engine: engine, api: api)
+        let probe = ReconnectProbe(now: Date(timeIntervalSince1970: 1_000))
+        let task = Task {
+            try await coordinator.runEvents(sleep: probe.sleep(_:), now: probe.frozenNow)
+        }
+        await #expect(throws: (any Error).self) { try await task.value }
+        #expect(probe.recorded.isEmpty, "An authentication error never sleeps or reconnects")
+        #expect(ScriptedHTTP.pendingCount == 1, "The 200 reply is never requested after the 401")
+    }
+}

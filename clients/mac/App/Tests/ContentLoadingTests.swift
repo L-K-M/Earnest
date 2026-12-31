@@ -1004,6 +1004,8 @@ final class ContentHTTP: URLProtocol {
         var failure: URLError.Code?
         var beforeResponse: (@Sendable () -> Void)?
         var query: String?
+        var checkBody: ((Data) -> Void)?
+        var checkQuery: ((String?) -> Void)?
 
         static func signed(mode: String) -> Self {
             .init(path: "/v1/entries/42/content-url", body: #"{"url":"https://content.test:8081/article/42?signature=abc","expires_at":"2099-01-01T00:00:00Z"}"#, mode: mode)
@@ -1034,6 +1036,10 @@ final class ContentHTTP: URLProtocol {
         XCTAssertEqual(request.httpMethod, reply.method)
         if let mode = reply.mode { XCTAssertEqual(request.url?.query, "mode=\(mode)") }
         if let query = reply.query { XCTAssertEqual(request.url?.query, query) }
+        if let checkBody = reply.checkBody, let body = Self.body(of: request) {
+            checkBody(body)
+        }
+        if let checkQuery = reply.checkQuery { checkQuery(request.url?.query) }
         if let failure = reply.failure {
             client?.urlProtocol(self, didFailWithError: URLError(failure))
             return
@@ -1047,6 +1053,21 @@ final class ContentHTTP: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+
+    private static func body(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
 }
 
 /// Holds the hint response until ordinary sync completes, so error routing is deterministic.

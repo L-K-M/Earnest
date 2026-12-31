@@ -11,9 +11,9 @@
 //
 // The rules are deliberately strict: script-capable, raw-text and foreign
 // elements are dropped with their content; unknown elements are unwrapped;
-// event handlers, style, class and id are always removed; and URL attributes
-// are resolved against a base and restricted to http, https and (for links)
-// mailto.
+// event handlers, style and class are always removed, ids and same-document
+// fragment links are bounded anchor names; and URL attributes are resolved
+// against a base and restricted to http, https and (for links) mailto.
 package sanitize
 
 import (
@@ -28,7 +28,7 @@ import (
 
 // Version identifies the sanitised HTML subset produced by this package.
 // Bump it whenever the allowlist, attribute rules or URL policy change.
-const Version uint8 = 1
+const Version uint8 = 2
 
 // maxPasses caps the parse-sanitise-reparse loop. Sanitised output is
 // normally a fixed point after one pass; the cap exists so a payload that
@@ -157,6 +157,11 @@ func sanitizeAttrs(n *html.Node, base *url.URL) []html.Attribute {
 			attrs = append(attrs, html.Attribute{Key: "lang", Val: lang})
 		}
 	}
+	if v, ok := attributeValue(n, "id"); ok {
+		if id, ok := cleanAnchorName(v); ok {
+			attrs = append(attrs, html.Attribute{Key: "id", Val: id})
+		}
+	}
 
 	for _, name := range elementAttrs[n.Data] {
 		v, ok := attributeValue(n, name)
@@ -170,12 +175,21 @@ func sanitizeAttrs(n *html.Node, base *url.URL) []html.Attribute {
 
 	switch n.Data {
 	case "a":
-		// The renderers sandbox content, but a link must not be able to
-		// reach the parent document or leak the referrer.
-		attrs = append(attrs,
-			html.Attribute{Key: "target", Val: "_blank"},
-			html.Attribute{Key: "rel", Val: "noopener noreferrer"},
-		)
+		// Same-document fragment links stay in the reader; every other link
+		// must not be able to reach the parent document or leak the
+		// referrer.
+		fragment := false
+		for _, attr := range attrs {
+			if attr.Key == "href" && strings.HasPrefix(attr.Val, "#") {
+				fragment = true
+			}
+		}
+		if !fragment {
+			attrs = append(attrs,
+				html.Attribute{Key: "target", Val: "_blank"},
+				html.Attribute{Key: "rel", Val: "noopener noreferrer"},
+			)
+		}
 	case "img":
 		attrs = append(attrs,
 			html.Attribute{Key: "loading", Val: "lazy"},
@@ -190,6 +204,13 @@ func sanitizeAttrs(n *html.Node, base *url.URL) []html.Attribute {
 func cleanAttr(base *url.URL, name, val string) (string, bool) {
 	switch name {
 	case "href":
+		if trimmed := normalizeURL(val); strings.HasPrefix(trimmed, "#") {
+			name, ok := cleanAnchorName(strings.TrimPrefix(trimmed, "#"))
+			if !ok {
+				return "", false
+			}
+			return "#" + name, true
+		}
 		return resolveURL(base, val, urlKindLink)
 	case "src":
 		return resolveURL(base, val, urlKindImage)

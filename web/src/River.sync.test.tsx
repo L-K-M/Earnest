@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, expect, it, vi} from 'vitest'
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {River} from './River'
 import {useReaderSync} from './syncBridge'
@@ -43,6 +43,16 @@ afterEach(() => {cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals()})
 // A write that reaches the outbox leaves the register's revision unchanged,
 // so only a test on the real overlay sees the race.
 it('keeps an unread from outside the list over the open that is waiting to be saved', async () => {
+  let tick: (() => void) | undefined
+  const realSetInterval = window.setInterval.bind(window)
+  const interval = vi.spyOn(window, 'setInterval').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    if (timeout === 600 && typeof handler === 'function') {
+      tick = () => (handler as (...args: unknown[]) => void)(...args)
+      return 1
+    }
+    return realSetInterval(handler, timeout, ...args)
+  }) as unknown as typeof window.setInterval)
+  try {
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {locks: {}}))
   vi.stubGlobal('indexedDB', {})
   vi.mocked(request).mockImplementation(async path => path.startsWith('/v1/positions') ? {seq: 0} : {entries: [article]})
@@ -70,10 +80,15 @@ it('keeps an unread from outside the list over the open that is waiting to be sa
   fireEvent.click(await screen.findByText('Article 1'))
   fireEvent.click(screen.getByText('Reader toolbar unread'))
   await waitFor(() => expect(screen.getByText(/waiting to sync/)).toBeTruthy())
-  await new Promise(resolve => window.setTimeout(resolve, 1300))
+  await act(async () => { tick?.(); await Promise.resolve() })
+  await act(async () => { tick?.(); await Promise.resolve() })
   expect(seen()).toBe('unseen')
 
   // Opening it again is a new intent.
   fireEvent.click(screen.getByText('Article 1'))
+  await act(async () => { tick?.(); await Promise.resolve() })
   await waitFor(() => expect(seen()).toBe('seen'), {timeout: 1500})
+  } finally {
+    interval.mockRestore()
+  }
 })

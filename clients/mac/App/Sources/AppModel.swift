@@ -12,6 +12,75 @@ struct ReaderPreferencesScope: Equatable {
     let generation: String
 }
 
+/// The kind of condition a connection note describes.
+enum ConnectionStatus: Equatable, Sendable {
+    /// No note; the account is caught up or idle.
+    case ok
+    /// A connection failure; cached content is being shown.
+    case offline
+    /// The live event stream was interrupted and is reconnecting.
+    case retrying
+    /// Anything else that is not a full outage (queued actions expired,
+    /// still syncing, a failed counts fetch).
+    case degraded
+}
+
+/// The per-identity "while you were out" window, mirroring the web client:
+/// first visit falls back to a day, a future or unreadable timestamp falls
+/// back too, and heartbeats never move a recent value backwards.
+struct LastVisitStore {
+    static let fallback: TimeInterval = 24 * 60 * 60
+    static let heartbeat: TimeInterval = 60
+    /// A Mac app stays open for days, unlike a browser tab, so 30 minutes
+    /// without app activity ends a visit. This is the owner-tunable choice.
+    static let visitEndsAfter: TimeInterval = 30 * 60
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    private func key(_ identity: String) -> String { "earnest.lastVisit.\(identity)" }
+
+    func stored(identity: String) -> Date? {
+        defaults.object(forKey: key(identity)) as? Date
+    }
+
+    func since(identity: String, now: Date = Date()) -> Date {
+        Self.since(stored: stored(identity: identity), now: now)
+    }
+
+    static func since(stored: Date?, now: Date) -> Date {
+        guard let stored, stored <= now else { return now.addingTimeInterval(-fallback) }
+        return stored
+    }
+
+    /// The window a visit should use on activation. A recent stored visit
+    /// keeps the current window; an absence longer than `visitEndsAfter`
+    /// starts at the time the app was last active; missing or future stored
+    /// values fall back to the last day.
+    static func visitWindow(stored: Date?, now: Date, current: Date?) -> Date {
+        guard let stored, stored <= now else { return now.addingTimeInterval(-fallback) }
+        if now.timeIntervalSince(stored) > visitEndsAfter { return stored }
+        return current ?? stored
+    }
+
+    func record(identity: String, now: Date = Date()) {
+        guard let next = Self.recorded(stored: stored(identity: identity), now: now) else { return }
+        defaults.set(next, forKey: key(identity))
+    }
+
+    static func recorded(stored: Date?, now: Date) -> Date? {
+        guard let stored else { return now }
+        if stored >= now {
+            return stored.timeIntervalSince(now) <= heartbeat ? nil : now
+        }
+        return now
+    }
+
+    func remove(identity: String) {
+        defaults.removeObject(forKey: key(identity))
+    }
+}
+
 /// One per app: server login, identity, connection and the shared sync
 /// engine. What one window shows lives in WindowModel; AppModel keeps weak
 /// references to the open windows so shared changes refresh every window's
@@ -22,6 +91,11 @@ struct ReaderPreferencesScope: Equatable {
         // The lookup always matches the list, whoever changes it.
         didSet { feedMap = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last }) }
     }
+    /// Last cadence the server confirmed for each feed, for undo and for
+    /// rolling back an optimistic edit that was cancelled before it was sent.
+    private var confirmedCadences: [Int64: String] = [:]
+    /// The most recent edit stays visible until its per-feed writer finishes.
+    private var desiredCadences: [Int64: String] = [:]
     /// The account's folders, from the synced folder objects, so renames and
     /// moves arrive with sync and the sidebar works offline.
     @Published private(set) var folders: [FolderInfo] = []
@@ -31,15 +105,32 @@ struct ReaderPreferencesScope: Equatable {
     @Published var activityGroups: [ActivityGroup] = []
     @Published var briefs: [BriefItem] = []
     @Published var agentChanges: [ActivityItem] = []
+    /// The read-since boundary fixed for this visit at session start, or
+    /// moved when a long background absence starts a new visit.
+    private(set) var visitSince: Date?
     @Published var principalNames: [Int64: String] = [:]
     @Published var error: String?
     @Published var connectionNote: String?
+    /// What the connection note means, so surfaces label it honestly:
+    /// `.offline` is a connection failure, `.retrying` an interrupted live
+    /// stream, `.degraded` anything else short of a full outage.
+    @Published private(set) var connectionStatus: ConnectionStatus = .ok
+
+    /// Set the note together with its meaning; nil clears both.
+    func setConnectionNote(_ note: String?, _ status: ConnectionStatus = .degraded) {
+        connectionNote = note
+        connectionStatus = note == nil ? .ok : status
+    }
     @Published var code: DeviceAuthorization?
     @Published var loggingIn = false
     @Published var loggedIn = false
     @Published var connected = false
     @Published var syncing = false
     @Published var pendingOps = 0
+    /// Whether Feeds' and Activity's first loads have settled, so a cold
+    /// launch shows progress instead of a definitive empty state.
+    @Published private(set) var feedsLoaded = false
+    @Published private(set) var activityLoaded = false
     /// The shared account reader settings, restored from the durable snapshot
     /// on cold launch and refreshed after every sync. Windows keep their own
     /// drafts; this value is the account truth.
@@ -47,9 +138,9 @@ struct ReaderPreferencesScope: Equatable {
     /// Last successfully synced unread totals. nil means never synced or the
     /// last fetch failed; it is never treated as zero.
     @Published private(set) var unreadCounts: APIUnreadCounts?
-    @Published private(set) var unreadCountsError: String?
+    @Published var unreadCountsError: String?
     /// When the last synchronization finished, for the sidebar status line.
-    @Published private(set) var lastSyncedAt: Date?
+    @Published var lastSyncedAt: Date?
     /// Incremented to ask the frontmost window to open the Settings window.
     @Published var openSettingsRequest = 0
     /// Sign Out was chosen; the active window asks for confirmation.
@@ -69,6 +160,10 @@ struct ReaderPreferencesScope: Equatable {
     private var serverURL: URL?
     private let identities: IdentityStore
     private let cacheDirectory: URL?
+    private let lastVisit: LastVisitStore
+    #if canImport(AppKit)
+    private var activationObserver: NSObjectProtocol?
+    #endif
     private var identity: AccountIdentity?
     private(set) var cache: Cache?
     private(set) var engine: SyncEngine?
@@ -141,15 +236,53 @@ struct ReaderPreferencesScope: Equatable {
         return windowRefs.compactMap(\.value)
     }
 
+    #if canImport(AppKit)
+    private var wakeObserver: NSObjectProtocol?
+    #endif
+
     init(api: EarnestAPI? = nil, engine: SyncEngine? = nil, principalID: Int64 = 0,
-         serverURL: URL? = nil, tokens: (any TokenStore)? = nil, identities: IdentityStore = IdentityStore(), cacheDirectory: URL? = nil) {
+         serverURL: URL? = nil, tokens: (any TokenStore)? = nil, identities: IdentityStore = IdentityStore(),
+         cacheDirectory: URL? = nil, defaults: UserDefaults = .standard) {
         self.serverURL = serverURL
         self.tokens = tokens
         self.identities = identities
         self.cacheDirectory = cacheDirectory
+        self.lastVisit = LastVisitStore(defaults: defaults)
         self.api = api
         self.engine = engine
         self.principalID = principalID
+        #if canImport(AppKit)
+        // A laptop may sleep through the poll and the event stream; catch up
+        // as soon as it wakes instead of waiting for the next timer.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.wakeFromSleep() }
+        }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.appDidBecomeActive() }
+        }
+        #endif
+    }
+
+    deinit {
+        #if canImport(AppKit)
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
+        #endif
+    }
+
+    /// Called when the Mac wakes from sleep, so queued work and new articles
+    /// do not wait for the next poll.
+    func wakeFromSleep() {
+        guard loggedIn else { return }
+        scheduleSync()
     }
 
     // MARK: - Windows
@@ -187,19 +320,24 @@ struct ReaderPreferencesScope: Equatable {
         coordinator = nil
         principalID = 0
         feeds = []
+        confirmedCadences = [:]
+        desiredCadences = [:]
         feedMap = [:]
         folders = []
         activityGroups = []
         activityActionPending = false
         briefs = []
         agentChanges = []
+        visitSince = nil
         principalNames = [:]
         code = nil
         loggingIn = false
         loggedIn = false
         syncing = false
         pendingOps = 0
-        connectionNote = nil
+        feedsLoaded = false
+        activityLoaded = false
+        setConnectionNote(nil)
         sessionActions = SessionCounts()
         readerSettings = APIReaderSettings()
         readerSettingsGeneration = nil
@@ -251,6 +389,7 @@ struct ReaderPreferencesScope: Equatable {
     }
 
     func signOut() {
+        if let identity { lastVisit.remove(identity: identity.cacheKey) }
         if let serverURL { identities.remove(server: serverURL) }
         // The front page is private reading data; an explicit sign-out drops
         // it even though the shared cache survives for an offline relaunch.
@@ -269,6 +408,7 @@ struct ReaderPreferencesScope: Equatable {
                 do {
                     if try await self.establishSession() {
                         guard self.session == s, !Task.isCancelled else { return }
+                        self.beginVisit()
                         self.startEvents()
                         self.scheduleSync()
                         return
@@ -280,7 +420,7 @@ struct ReaderPreferencesScope: Equatable {
                     // Transient failures keep retrying as a note; permanent
                     // ones surface and stop the loop.
                     if ErrorPresentation.isTransient(error) {
-                        self.connectionNote = ErrorPresentation.message(error)
+                        self.setConnectionNote(ErrorPresentation.message(error), .offline)
                     } else {
                         self.report(error)
                         return
@@ -334,6 +474,7 @@ struct ReaderPreferencesScope: Equatable {
                 // a fatal error: clear it and let the next sync rebuild it.
                 for window in windows { window.restoreCachedEntries([]) }
                 feeds = []
+                confirmedCadences = [:]
                 feedMap = [:]
                 principalNames = [:]
                 briefs = []
@@ -345,7 +486,7 @@ struct ReaderPreferencesScope: Equatable {
         // unchanged session leaves them alone.
         for settings in llmSettingsModels { settings.refreshScope() }
         if case .offline = resolution {
-            connectionNote = "Offline. Showing what was last synced."
+            setConnectionNote("Offline. Showing what was last synced.", .offline)
             return false
         }
         return true
@@ -366,12 +507,14 @@ struct ReaderPreferencesScope: Equatable {
 
     /// A newly opened window reads the current engine, not a list captured
     /// before the latest sync or the section another window happens to show.
+    /// One row that no longer decodes is skipped, like the resource rows, so
+    /// it cannot clear the whole offline cache; the next sync restores it.
     func currentEntries() throws -> [APIEntry] {
         guard let engine else { return [] }
         let snapshot = try engine.snapshot()
         let cached = snapshot.entries.filter { !$0.deleted && $0.hasMetadata }.sorted { $0.seq < $1.seq }
         let states = try engine.states(principal: principalID, entryIDs: cached.map(\.id))
-        return try cached.map { try cachedEntry($0, principal: principalID, engine: engine, state: states[$0.id]) }
+        return cached.compactMap { try? cachedEntry($0, principal: principalID, engine: engine, state: states[$0.id]) }
     }
 
     func restoreCachedPresentation() throws {
@@ -390,12 +533,14 @@ struct ReaderPreferencesScope: Equatable {
                 return FeedInfo(.object(fields))
             }
         }
+        confirmCadences()
         principalNames = Dictionary(try cache.resource("principal_names", generation: generation).compactMap { value in
             guard let id = value["id"]?.int64Value, let name = value["name"]?.stringValue else { return nil }
             return (id, name)
         }, uniquingKeysWith: { _, last in last })
         feedMap = Dictionary(feeds.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         briefs = try cache.resource("briefs", generation: generation).compactMap(BriefItem.init)
+        feedsLoaded = true
         for window in windows { window.restoreCachedEntries(entries) }
         try restoreReaderPreferences()
         rebuildPresentation()
@@ -404,8 +549,13 @@ struct ReaderPreferencesScope: Equatable {
     private func startEvents() {
         let s = session
         runTask("events") { [weak self] in
+            // A stream that closes or fails at once backs off exponentially,
+            // so a closing proxy cannot cause a perpetual request loop; a
+            // healthy stream resets the backoff.
+            var backoff = ReconnectBackoff(base: .seconds(2), cap: .seconds(60))
             while !Task.isCancelled {
                 guard let self, let api = self.api, self.session == s else { return }
+                let started = Date()
                 do {
                     let cursor = try self.engine?.snapshot().cursor
                     let text = cursor.map { "\($0.generation):\($0.rev)" }
@@ -423,10 +573,13 @@ struct ReaderPreferencesScope: Equatable {
                     }
                 }
                 guard !Task.isCancelled, self.session == s else { return }
+                if backoff.wasHealthy(started: started, now: Date()) {
+                    backoff.reset()
+                }
                 // A graceful server close also interrupts live hints; reconnect
                 // with the same backoff as a transient transport failure.
-                self.connectionNote = "Live updates interrupted; retrying."
-                try? await Task.sleep(for: .seconds(10))
+                self.setConnectionNote("Live updates interrupted; retrying.", .retrying)
+                try? await Task.sleep(for: backoff.next())
             }
         }
         // Poll as well as following hints so a quiet or interrupted stream
@@ -438,6 +591,54 @@ struct ReaderPreferencesScope: Equatable {
                 self.scheduleSync()
             }
         }
+        // A long-lived active session refreshes its visit window so a crash
+        // cannot leave the next visit with an old timestamp.
+        runTask("visit") { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(LastVisitStore.heartbeat))
+                guard !Task.isCancelled, let self, self.session == s, self.loggedIn else { return }
+                if self.isApplicationActive { self.recordVisit() }
+            }
+        }
+    }
+
+    private var isApplicationActive: Bool {
+        #if canImport(AppKit)
+        NSApplication.shared.isActive
+        #else
+        true
+        #endif
+    }
+
+    private func lastVisitSince(now: Date = Date()) -> Date {
+        guard let identity else { return now.addingTimeInterval(-LastVisitStore.fallback) }
+        return lastVisit.since(identity: identity.cacheKey, now: now)
+    }
+
+    /// Start a visit from the stored last visit before the first heartbeat.
+    func beginVisit(now: Date = Date()) {
+        visitSince = lastVisitSince(now: now)
+        recordVisit(now: now)
+    }
+
+    /// Record a heartbeat; the window (`visitSince`) stays fixed for the whole
+    /// visit.
+    func recordVisit(now: Date = Date()) {
+        guard let identity else { return }
+        lastVisit.record(identity: identity.cacheKey, now: now)
+    }
+
+    /// Returning after an absence longer than `visitEndsAfter` starts a new
+    /// visit at the saved leaving time and asks for the changes once.
+    func appDidBecomeActive(now: Date = Date()) {
+        guard loggedIn, let identity else { return }
+        let stored = lastVisit.stored(identity: identity.cacheKey)
+        let next = LastVisitStore.visitWindow(stored: stored, now: now, current: visitSince)
+        let startedNewVisit = next != visitSince
+        visitSince = next
+        lastVisit.record(identity: identity.cacheKey, now: now)
+        guard startedNewVisit else { return }
+        Task { [weak self] in await self?.refreshAgentChanges() }
     }
 
     /// Counts an article's Mark as Unread actions, in any window, so a load
@@ -479,9 +680,9 @@ struct ReaderPreferencesScope: Equatable {
                 }
                 try self.restoreReaderPreferences()
                 if !report.droppedOperationIDs.isEmpty {
-                    self.connectionNote = "\(report.droppedOperationIDs.count) queued action(s) expired or no longer apply."
+                    self.setConnectionNote("\(report.droppedOperationIDs.count) queued action(s) expired or no longer apply.", .degraded)
                 } else {
-                    self.connectionNote = nil
+                    self.setConnectionNote(nil)
                 }
                 self.lastSyncedAt = Date()
                 self.rebuildPresentation()
@@ -502,10 +703,30 @@ struct ReaderPreferencesScope: Equatable {
         if ErrorPresentation.isUnauthorized(error) { signOut() }
         let message = ErrorPresentation.message(error)
         if ErrorPresentation.isConnection(error) {
-            connectionNote = message
+            setConnectionNote(message, .offline)
             return
         }
         self.error = message
+    }
+
+    /// The sidebar foot's line: what sync is doing, what is waiting, and
+    /// when the account last caught up. A counts failure leads, so stale
+    /// badges cannot hide behind "Updated just now".
+    func syncStatusLine(now: Date) -> String {
+        if let transfer { return transfer }
+        if syncing { return "Syncing…" }
+        var parts: [String] = []
+        if let error = unreadCountsError { parts.append(error) }
+        if let note = connectionNote { parts.append(note) }
+        if pendingOps > 0 {
+            parts.append("\(pendingOps) change\(pendingOps == 1 ? "" : "s") waiting to sync.")
+        }
+        if parts.isEmpty, let synced = lastSyncedAt {
+            parts.append(now.timeIntervalSince(synced) < 60
+                         ? "Updated just now"
+                         : "Updated \(synced.formatted(.relative(presentation: .named)))")
+        }
+        return parts.joined(separator: " ")
     }
 
     // MARK: - Device login
@@ -642,9 +863,15 @@ struct ReaderPreferencesScope: Equatable {
             }
             let subs = values.compactMap(FeedInfo.init).filter { !$0.deleted }
             feeds = subs
-            feedMap = Dictionary(subs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            confirmCadences()
+            feedsLoaded = true
         } catch is CancellationError {
-        } catch { if session == expectedSession { report(error) } }
+        } catch {
+            if session == expectedSession {
+                report(error)
+                feedsLoaded = true
+            }
+        }
     }
 
     func refreshBriefs() async {
@@ -669,7 +896,8 @@ struct ReaderPreferencesScope: Equatable {
         guard let api else { return }
         let expectedSession = session
         do {
-            let items = try await api.agentChanges().map(ActivityItem.init)
+            let since = visitSince ?? Date().addingTimeInterval(-LastVisitStore.fallback)
+            let items = try await api.agentChanges(since: since).map(ActivityItem.init)
             guard loggedIn, session == expectedSession, !Task.isCancelled else { return }
             agentChanges = items
             notePrincipalNames(items)
@@ -712,8 +940,14 @@ struct ReaderPreferencesScope: Equatable {
                 }
             }
             activityGroups = groups
+            activityLoaded = true
         } catch is CancellationError {
-        } catch { if session == expectedSession { report(error) } }
+        } catch {
+            if session == expectedSession {
+                report(error)
+                activityLoaded = true
+            }
+        }
     }
 
     private func notePrincipalNames(_ items: [ActivityItem]) {
@@ -865,26 +1099,85 @@ struct ReaderPreferencesScope: Equatable {
         }
     }
 
-    func setCadence(_ subscriptionID: Int64, _ cadence: String) {
-        guard let api, let index = feeds.firstIndex(where: { $0.id == subscriptionID }) else { return }
+    /// Record the server-confirmed cadences; called whenever feeds come from
+    /// the server or the durable snapshot.
+    private func confirmCadences() {
+        var confirmed: [Int64: String] = [:]
+        var visible = feeds
+        for index in visible.indices {
+            let id = visible[index].id
+            if let desired = desiredCadences[id] {
+                // A snapshot may predate an in-flight or just completed PATCH.
+                confirmed[id] = confirmedCadences[id] ?? visible[index].cadence
+                visible[index].cadence = desired
+            } else {
+                confirmed[id] = visible[index].cadence
+            }
+        }
+        confirmedCadences = confirmed
+        if !desiredCadences.isEmpty { feeds = visible }
+    }
+
+    private func cancelCadence(_ id: Int64) {
+        tasks.removeValue(forKey: "cadence-\(id)")?.cancel()
+        guard desiredCadences.removeValue(forKey: id) != nil,
+              let confirmed = confirmedCadences[id],
+              let index = feeds.firstIndex(where: { $0.id == id }) else { return }
+        feeds[index].cadence = confirmed
+        rebuildPresentation()
+    }
+
+    /// Change a feed's cadence. Returns the last confirmed cadence so an
+    /// undo action can return to a value the server once had, not an
+    /// optimistic value that may never have been sent.
+    @discardableResult
+    func setCadence(_ subscriptionID: Int64, _ cadence: String) -> String? {
+        guard let api, let index = feeds.firstIndex(where: { $0.id == subscriptionID }) else { return nil }
+        let previous = feeds[index].cadence
+        let confirmed = confirmedCadences[subscriptionID] ?? previous
+        guard previous != cadence else { return confirmed }
+        confirmedCadences[subscriptionID] = confirmed
+        desiredCadences[subscriptionID] = cadence
         feeds[index].cadence = cadence
         rebuildPresentation()
+        let key = "cadence-\(subscriptionID)"
+        guard tasks[key] == nil else { return confirmed }
         let expectedSession = session
-        runTask("feeds") { [weak self] in
-            do {
-                _ = try await api.setCadence(subscriptionID: subscriptionID, cadence: cadence)
-            } catch is CancellationError {
-                return
-            } catch { if self?.session == expectedSession { self?.report(error) } }
-            guard let self, self.session == expectedSession, self.loggedIn, !Task.isCancelled else { return }
-            await self.refreshFeeds()
-            self.rebuildPresentation()
-            self.scheduleSync()
+        tasks[key] = Task { [weak self] in
+            guard let self else { return }
+            // Never overlap writes to the same subscription. Edits queued
+            // before a send coalesce to the last value.
+            while self.session == expectedSession, self.loggedIn, !Task.isCancelled,
+                  let next = self.desiredCadences[subscriptionID] {
+                do {
+                    _ = try await api.setCadence(subscriptionID: subscriptionID, cadence: next)
+                } catch {
+                    guard self.session == expectedSession, !Task.isCancelled else { return }
+                    if self.desiredCadences[subscriptionID] != next { continue }
+                    self.cancelCadence(subscriptionID)
+                    if !(error is CancellationError) { self.report(error) }
+                    return
+                }
+                guard self.session == expectedSession, !Task.isCancelled else { return }
+                self.confirmedCadences[subscriptionID] = next
+                await self.refreshFeeds()
+                guard self.session == expectedSession, !Task.isCancelled else { return }
+                self.rebuildPresentation()
+                self.scheduleSync()
+                if self.desiredCadences[subscriptionID] == next {
+                    self.desiredCadences[subscriptionID] = nil
+                    self.tasks[key] = nil
+                    return
+                }
+            }
         }
+        return confirmed
     }
 
     func unsubscribe(_ subscriptionID: Int64) {
         guard let api else { return }
+        // A cadence edit still in flight for this feed must not outlive it.
+        cancelCadence(subscriptionID)
         let expectedSession = session
         runTask("feeds") { [weak self] in
             do {
@@ -913,7 +1206,7 @@ struct ReaderPreferencesScope: Equatable {
                 return
             }
             guard let self, self.loggedIn, self.session == expectedSession else { return }
-            self.connectionNote = nil
+            self.setConnectionNote(nil)
             await self.refreshFeeds()
             self.rebuildPresentation()
         }

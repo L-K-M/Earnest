@@ -11,7 +11,7 @@ describe('reader rules', () => {
     expect(originalURL({url: 'https://example.test/story'})).toBe('https://example.test/story')
   })
 
-  it.each(['input', 'textarea', 'select', 'div[contenteditable]', 'div[role=textbox]'])('protects typing in %s', selector => {
+  it.each(['input', 'textarea', 'select', 'audio', 'video', 'div[contenteditable]', 'div[role=textbox]'])('protects typing in %s', selector => {
     const element = document.createElement(selector.split('[')[0])
     if (selector.includes('contenteditable')) element.setAttribute('contenteditable', 'true')
     if (selector.includes('role=')) element.setAttribute('role', 'textbox')

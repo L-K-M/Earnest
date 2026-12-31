@@ -28,12 +28,313 @@ import EarnestKit
         return model
     }
 
+    private func feedJSON(cadence: String) -> String {
+        #"{"id":1,"feed_id":2,"title":"Feed","url":"https://feed.test/rss","site_url":"https://feed.test","cadence":"\#(cadence)","extract":"","rev":1,"private":false,"deleted":false,"folder_id":0,"muted":false,"initial_fetch_pending":false,"initial_through_seq":0,"health":{"next_fetch_at":"2026-11-05T00:00:00Z","consecutive_failures":0,"http_status":200,"posts_per_day":0,"firehose":false}}"#
+    }
+
+    private func subscriptionPatch(cadence: String, onBody: @escaping (String?) -> Void) -> ContentHTTP.Reply {
+        .init(path: "/v1/subscriptions/1", body: feedJSON(cadence: cadence), method: "PATCH", checkBody: { data in
+            let object = try? JSONDecoder().decode(APIValue.self, from: data)
+            onBody(object?["cadence"]?.stringValue)
+        })
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func testRapidCadenceEditsSendOnlyTheLatestEditAndReportConfirmedValues() async throws {
+        let lock = NSLock()
+        var sent: [String] = []
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            subscriptionPatch(cadence: "week") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "week"))]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        XCTAssertEqual(model.feeds.first?.cadence, "today")
+
+        XCTAssertEqual(model.setCadence(1, "now"), "today")
+        XCTAssertEqual(model.setCadence(1, "week"), "today",
+                       "The second edit still sees the confirmed value, not the unsent one")
+        try await waitUntil { model.feeds.first?.cadence == "week" && lock.withLock { !sent.isEmpty } }
+        XCTAssertEqual(lock.withLock { sent }, ["week"], "Only the latest rapid edit reaches the server")
+        XCTAssertNil(model.error)
+        ContentHTTP.assertFinished()
+    }
+
+    func testFailedRapidEditsRestoreTheConfirmedCadence() async throws {
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "PATCH"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        model.setCadence(1, "now")
+        model.setCadence(1, "week")
+        try await waitUntil { model.error != nil }
+        XCTAssertEqual(model.feeds.first?.cadence, "today")
+        ContentHTTP.assertFinished()
+    }
+
+    func testPendingEditFailsAfterAnEarlierEditWasConfirmed() async throws {
+        let started = DispatchSemaphore(value: 0)
+        let firstResponse = DispatchSemaphore(value: 0)
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            .init(path: "/v1/subscriptions/1", body: feedJSON(cadence: "now"), method: "PATCH",
+                  beforeResponse: { started.signal(); _ = firstResponse.wait(timeout: .now() + 5) }),
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "now"))]"),
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "PATCH"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        model.setCadence(1, "now")
+        try await waitUntil { started.wait(timeout: .now()) == .success }
+        model.setCadence(1, "week")
+        XCTAssertEqual(model.feeds.first?.cadence, "week")
+        firstResponse.signal()
+        try await waitUntil { model.error != nil }
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.feeds.first?.cadence, "now")
+        ContentHTTP.assertFinished()
+    }
+
+    func testCancellingACadenceEditBeforeSendingRestoresTheOldValue() async throws {
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "DELETE"),
+            .init(path: "/v1/subscriptions", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        model.feeds = [FeedInfo(.object([
+            "id": .integer(1), "title": .string("Feed"), "url": .string("https://feed.test/rss"),
+            "cadence": .string("today"),
+        ]))!]
+
+        model.setCadence(1, "now")
+        model.unsubscribe(1)
+        try await waitUntil { model.error != nil }
+        XCTAssertEqual(model.feeds.first?.cadence, "today",
+                       "A cadence write cancelled before sending is rolled back")
+        ContentHTTP.assertFinished()
+    }
+
+    func testUndoOfARapidCadenceEditReturnsToTheConfirmedValue() async throws {
+        let lock = NSLock()
+        var sent: [String] = []
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            subscriptionPatch(cadence: "week") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "week"))]"),
+            subscriptionPatch(cadence: "today") { cadence in lock.withLock { sent.append(cadence ?? "") } },
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        let window = WindowModel(app: model, section: .feeds)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        window.undoManager = undo
+
+        undo.beginUndoGrouping()
+        window.setCadence(try XCTUnwrap(model.feeds.first), "now")
+        undo.endUndoGrouping()
+        undo.beginUndoGrouping()
+        window.setCadence(try XCTUnwrap(model.feeds.first), "week")
+        undo.endUndoGrouping()
+        try await waitUntil { model.feeds.first?.cadence == "week" && lock.withLock { sent.count == 1 } }
+
+        undo.undo()
+        try await waitUntil { model.feeds.first?.cadence == "today" && lock.withLock { sent.count == 2 } }
+        XCTAssertEqual(lock.withLock { sent }, ["week", "today"],
+                       "Undo skips the unsent optimistic value and returns to the confirmed one")
+    }
+
+    private func parseISO(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let plain = ISO8601DateFormatter()
+        if let date = plain.date(from: text) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text)
+    }
+
+    func testLastVisitFallsBackAndRecordsMonotonically() {
+        let suite = "Earnest.MacBehaviorTests.LastVisit.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LastVisitStore(defaults: defaults)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fallback = now.addingTimeInterval(-LastVisitStore.fallback)
+
+        XCTAssertEqual(store.since(identity: "first", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        defaults.set("not a date", forKey: "earnest.lastVisit.corrupt")
+        XCTAssertEqual(store.since(identity: "corrupt", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        defaults.set(now.addingTimeInterval(3600), forKey: "earnest.lastVisit.future")
+        XCTAssertEqual(store.since(identity: "future", now: now).timeIntervalSince1970,
+                       fallback.timeIntervalSince1970, accuracy: 0.001)
+        let past = now.addingTimeInterval(-7200)
+        defaults.set(past, forKey: "earnest.lastVisit.past")
+        XCTAssertEqual(store.since(identity: "past", now: now).timeIntervalSince1970,
+                       past.timeIntervalSince1970, accuracy: 0.001)
+
+        store.record(identity: "mono", now: now)
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.timeIntervalSince1970, accuracy: 0.001)
+        store.record(identity: "mono", now: now.addingTimeInterval(60))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(60).timeIntervalSince1970, accuracy: 0.001)
+        store.record(identity: "mono", now: now.addingTimeInterval(30))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(60).timeIntervalSince1970, accuracy: 0.001,
+                       "A heartbeat shortly behind a stored time does not move it backwards")
+        store.record(identity: "mono", now: now.addingTimeInterval(120))
+        XCTAssertEqual(store.stored(identity: "mono")?.timeIntervalSince1970 ?? 0,
+                       now.addingTimeInterval(120).timeIntervalSince1970, accuracy: 0.001)
+    }
+
+    func testVisitWindowKeepsBriefAbsenceAndStartsNewAfterThirtyMinutes() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let current = now.addingTimeInterval(-3 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: now.addingTimeInterval(-5 * 60), now: now, current: current),
+                       current, "Five minutes away keeps the current window")
+        let left = now.addingTimeInterval(-2 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: left, now: now, current: current),
+                       left, "Two hours away starts a new visit at the time of leaving")
+        let fallback = now.addingTimeInterval(-24 * 60 * 60)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: nil, now: now, current: current), fallback)
+        XCTAssertEqual(LastVisitStore.visitWindow(stored: now.addingTimeInterval(600), now: now, current: current),
+                       fallback, "A future stored value falls back to 24 hours")
+    }
+
+    func testRefreshAgentChangesKeepsTheSessionWindowAcrossFetchesAndHeartbeats() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let suite = "Earnest.MacBehaviorTests.LastVisitModel.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try AccountIdentity(server: URL(string: "https://api.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let engine = SyncEngine(store: cache)
+        try engine.bootstrap(Cursor(generation: "g", rev: 1))
+        try engine.finishBootstrap()
+        let oldVisit = Date().addingTimeInterval(-3 * 60 * 60)
+        let visitStore = LastVisitStore(defaults: defaults)
+        visitStore.record(identity: identity.cacheKey, now: oldVisit)
+
+        let lock = NSLock()
+        var queries: [String?] = []
+        let session = ContentHTTP.install([
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/activity/agent-changes", body: "[]", checkQuery: { query in
+                lock.withLock { queries.append(query) }
+            }),
+            .init(path: "/v1/activity/agent-changes", body: "[]", checkQuery: { query in
+                lock.withLock { queries.append(query) }
+            }),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = AppModel(api: api, serverURL: identity.server, tokens: ContentTokens(),
+                             identities: IdentityStore(defaults: defaults), cacheDirectory: directory, defaults: defaults)
+        defer { model.signOut() }
+        model.loggedIn = true
+        let online = try await model.establishSession()
+        XCTAssertTrue(online)
+        model.beginVisit(now: Date())
+        XCTAssertEqual(model.visitSince?.timeIntervalSince1970 ?? 0, oldVisit.timeIntervalSince1970, accuracy: 1)
+        let storedAfterStart = try XCTUnwrap(visitStore.stored(identity: identity.cacheKey))
+        XCTAssertGreaterThan(storedAfterStart.timeIntervalSince(oldVisit), 3000,
+                             "Starting a visit records the new heartbeat")
+
+        await model.refreshAgentChanges()
+        model.recordVisit(now: Date().addingTimeInterval(60))
+        await model.refreshAgentChanges()
+
+        XCTAssertNil(model.error)
+        XCTAssertEqual(queries.count, 2)
+        for query in queries {
+            let since = URLComponents(string: "?" + (query ?? ""))?.queryItems?.first { $0.name == "since" }?.value
+            let parsed = try XCTUnwrap(parseISO(since))
+            XCTAssertEqual(parsed.timeIntervalSince1970, oldVisit.timeIntervalSince1970, accuracy: 1,
+                           "Both fetches keep the window fixed at session start, even after a heartbeat")
+        }
+        ContentHTTP.assertFinished()
+    }
+
     /// Opening an article marks it seen without pulling it out of the list.
     private func markSeen(_ id: Int64, in model: AppModel) throws {
         try model.engine?.queue(Write(opID: "seen-\(id)", principal: 7, entryID: id, register: .seen,
                                       value: .text("seen"), base: Cursor(generation: "g", rev: 0),
                                       occurredAt: Date(), kind: .passive))
         model.rebuildPresentation()
+    }
+
+    func testClosingTheLastWindowKeepsTheAppRunning() {
+        let delegate = AppDelegate()
+        XCTAssertFalse(delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+    }
+
+    func testWakeFromSleepSchedulesASync() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let suite = "Earnest.MacBehaviorTests.Wake.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try AccountIdentity(server: URL(string: "https://api.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let engine = SyncEngine(store: cache)
+        try engine.bootstrap(Cursor(generation: "g", rev: 1))
+        try engine.finishBootstrap()
+        let session = ContentHTTP.install([
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/me", body: #"{"user_id":1,"principal_id":7,"kind":"human","scopes":[]}"#),
+            .init(path: "/v1/mutes", body: "[]"),
+            .init(path: "/v1/settings", body: #"{"reading_mode":"river","today_decay_days":2,"single_key_shortcuts":true,"theme":"system","measure":68,"font":"serif","feed_overrides":{},"rev":0}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g","rev":1},"next_cursor":"g:1"}"#),
+            .init(path: "/v1/changes", body: #"{"changes":[],"next":{"generation":"g","rev":1},"next_cursor":"g:1"}"#),
+            .init(path: "/v1/tokens", body: "[]"),
+        ])
+        let api = try EarnestAPI(baseURL: identity.server, tokenStore: ContentTokens(), session: session)
+        let model = AppModel(api: api, serverURL: identity.server, tokens: ContentTokens(),
+                             identities: IdentityStore(defaults: defaults), cacheDirectory: directory)
+        defer { model.signOut(); session.invalidateAndCancel() }
+        model.loggedIn = true
+        let online = try await model.establishSession()
+        XCTAssertTrue(online)
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        let deadline = Date().addingTimeInterval(5)
+        while model.lastSyncedAt == nil && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(model.lastSyncedAt, "a wake notification starts a sync")
+        ContentHTTP.assertFinished()
     }
 
     func testOpeningAnArticleMarksItSeenAndKeepsItInAllArticles() throws {

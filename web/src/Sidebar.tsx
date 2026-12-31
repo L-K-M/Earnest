@@ -62,9 +62,11 @@ type Props = {
   // Opens the actions for Today, a folder or a feed (a right click, a long
   // press, Shift+F10 or the Menu key).
   onMenu?: (event: ReactMouseEvent<HTMLElement>, view: View) => void
+  // The pane divider belongs inside the navigation landmark, not beside it.
+  resizeHandle?: ReactNode
 }
 
-export function Sidebar({route, pins = [], subscriptions, folders, labels, savedSearches, counts, askEnabled, sync, onNavigate, onPalette, onHelp, onSignOut, prefetch, onMenu, onMove}: Props) {
+export function Sidebar({route, pins = [], subscriptions, folders, labels, savedSearches, counts, askEnabled, sync, onNavigate, onPalette, onHelp, onSignOut, prefetch, onMenu, onMove, resizeHandle}: Props) {
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const dragging = useRef<SidebarItem | null>(null)
   const moving = useRef(false)
@@ -119,7 +121,7 @@ export function Sidebar({route, pins = [], subscriptions, folders, labels, saved
           setCollapsed(previous => { const next = new Set(previous); next.delete(parentID); return next })
           setMoveMessage('Moved.')
         }).catch((error: unknown) => {
-          setMoveMessage(`Could not move: ${error instanceof Error ? error.message : 'Please try again.'}`)
+          setMoveMessage(`Could not move: ${error instanceof Error ? error.message : 'Try again.'}`)
         }).finally(() => { moving.current = false; setPending(false) })
       },
     }
@@ -237,5 +239,6 @@ export function Sidebar({route, pins = [], subscriptions, folders, labels, saved
       </ul>
       <p className={`sync-indicator ${sync.tone}`} title={sync.text}><Icon name={sync.tone === 'problem' ? 'warning' : sync.tone === 'waiting' ? 'sync' : 'check'} size={14} /><span>{sync.text}</span></p>
     </div>
+    {resizeHandle}
   </nav>
 }

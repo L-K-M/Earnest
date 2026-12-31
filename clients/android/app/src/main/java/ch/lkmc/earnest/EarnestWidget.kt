@@ -40,74 +40,84 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import ch.lkmc.earnest.core.CachedEntry
+import ch.lkmc.earnest.core.SyncEngine
 import ch.lkmc.earnest.core.SyncSnapshot
+import ch.lkmc.earnest.core.SyncStore
 import ch.lkmc.earnest.db.AppDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * The home-screen widget: the newest headlines and nothing else. It shows no
- * unread count, by design.
+ * The home-screen widget: the newest unread headlines and nothing else. It
+ * shows no unread count, by design.
  */
 class EarnestWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val entries = withContext(Dispatchers.IO) { WidgetData.headlines(context) }
+        val headlines = withContext(Dispatchers.IO) { WidgetData.headlines(context) }
         provideContent {
-            Headlines(entries)
+            WidgetContent(headlines)
         }
     }
+}
 
-    @Composable
-    private fun Headlines(entries: List<CachedEntry>) {
-        val context = LocalContext.current
-        val paper = dayNight { it.surface }
-        val ink = dayNight { it.onSurface }
-        val quiet = dayNight { it.onSurfaceVariant }
-        Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .appWidgetBackground()
-                .background(paper)
-                .cornerRadius(WidgetCorner)
-                .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
-                .padding(horizontal = ReaderSpace.md, vertical = ReaderSpace.sm),
-        ) {
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Image(ImageProvider(R.drawable.brand_icon), contentDescription = null, modifier = GlanceModifier.size(WidgetMark))
-                Spacer(GlanceModifier.width(ReaderSpace.xs))
+/** The widget's content, separate so a test can render any state directly. */
+@Composable
+internal fun WidgetContent(result: WidgetData.Headlines) {
+    val context = LocalContext.current
+    val paper = dayNight { it.surface }
+    val ink = dayNight { it.onSurface }
+    val quiet = dayNight { it.onSurfaceVariant }
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .appWidgetBackground()
+            .background(paper)
+            .cornerRadius(WidgetCorner)
+            .clickable(actionStartActivity(Intent(context, MainActivity::class.java)))
+            .padding(horizontal = ReaderSpace.md, vertical = ReaderSpace.sm),
+    ) {
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Image(ImageProvider(R.drawable.brand_icon), contentDescription = null, modifier = GlanceModifier.size(WidgetMark))
+            Spacer(GlanceModifier.width(ReaderSpace.xs))
+            Text(
+                "Latest",
+                style = TextStyle(color = ink, fontSize = WidgetTitle, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif),
+                maxLines = 1,
+            )
+        }
+        if (!result.signedIn) {
+            Text(
+                "Sign in to Earnest to see headlines.",
+                style = TextStyle(color = quiet, fontSize = WidgetHeadline),
+                modifier = GlanceModifier.padding(top = ReaderSpace.sm),
+            )
+        } else if (result.entries.isEmpty()) {
+            Text(
+                "No unread headlines. Open Earnest to sync.",
+                style = TextStyle(color = quiet, fontSize = WidgetHeadline),
+                modifier = GlanceModifier.padding(top = ReaderSpace.sm),
+            )
+        }
+        // A list scrolls, so a short widget never cuts a headline in half for good.
+        LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
+            items(result.entries, itemId = { it.id }) { entry ->
                 Text(
-                    "Front page",
-                    style = TextStyle(color = ink, fontSize = WidgetTitle, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Serif),
-                    maxLines = 1,
-                )
-            }
-            if (entries.isEmpty()) {
-                Text(
-                    "No headlines yet. Open Earnest to sync.",
-                    style = TextStyle(color = quiet, fontSize = WidgetHeadline),
-                    modifier = GlanceModifier.padding(top = ReaderSpace.sm),
-                )
-            }
-            // A list scrolls, so a short widget never cuts a headline in half for good.
-            LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
-                items(entries, itemId = { it.id }) { entry ->
-                    Text(
-                        entry.title,
-                        style = TextStyle(color = ink, fontSize = WidgetHeadline, fontFamily = FontFamily.Serif),
-                        maxLines = HEADLINE_LINES,
-                        modifier = GlanceModifier
-                            .fillMaxWidth()
-                            .padding(top = ReaderSpace.sm)
-                            .clickable(
-                                actionStartActivity(
-                                    Intent(context, MainActivity::class.java).apply {
-                                        data = "earnest://entry/${entry.id}".toUri()
-                                    },
-                                ),
+                    entry.title,
+                    style = TextStyle(color = ink, fontSize = WidgetHeadline, fontFamily = FontFamily.Serif),
+                    maxLines = HEADLINE_LINES,
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .padding(top = ReaderSpace.sm)
+                        .clickable(
+                            actionStartActivity(
+                                Intent(context, MainActivity::class.java).apply {
+                                    data = "earnest://entry/${entry.id}".toUri()
+                                },
                             ),
-                    )
-                }
+                        ),
+                )
             }
         }
     }
@@ -127,32 +137,57 @@ class EarnestWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 internal object WidgetData {
+    /** What the widget shows: whether an account is signed in, and its headlines. */
+    internal data class Headlines(val signedIn: Boolean, val entries: List<CachedEntry>)
+
     /** Reads the cached snapshot once; the widget has no network access. */
-    fun headlines(context: Context): List<CachedEntry> {
-        val session = Secrets(context).current() ?: return emptyList()
-        val cached = cachedHeadlines(AppDatabase.get(context, session.identity.cacheKey))
-        if (Secrets(context).current() != session) return emptyList()
-        return cached
+    fun headlines(context: Context): Headlines {
+        val session = Secrets(context).current() ?: return Headlines(signedIn = false, entries = emptyList())
+        val result = headlines(session, AppDatabase.get(context, session.identity.cacheKey))
+        // The account may have changed while the snapshot was read.
+        if (Secrets(context).current() != session) return Headlines(signedIn = false, entries = emptyList())
+        return result
+    }
+
+    /** The signed-in account's headlines; kept separate so tests need no Keystore. */
+    internal fun headlines(session: AuthenticatedSession, db: AppDatabase): Headlines =
+        Headlines(signedIn = true, entries = cachedHeadlines(db, session.identity.principalId))
+
+    /**
+     * The newest unread headlines in an account's cache, or none when it cannot
+     * be read. Reads through the store, which owns the row layout.
+     */
+    internal fun cachedHeadlines(db: AppDatabase, principalId: Long): List<CachedEntry> {
+        val snapshot = runCatching { RoomSyncStore(db).load() }.getOrNull() ?: return emptyList()
+        return headlines(snapshot, principalId)
     }
 
     /**
-     * The newest headlines in an account's cache, or none when it cannot be
-     * read. Reads through the store, which owns the row layout.
+     * The newest live headlines that are still unread and not Done, newest
+     * first; deleted entries never appear. Effective states include the
+     * pending outbox, so an action not yet synced still hides its article.
      */
-    internal fun cachedHeadlines(db: AppDatabase): List<CachedEntry> {
-        val snapshot = runCatching { RoomSyncStore(db).load() }.getOrNull() ?: return emptyList()
-        return headlines(snapshot)
-    }
-
-    /** The newest live headlines, newest first; deleted entries never appear. */
-    internal fun headlines(snapshot: SyncSnapshot): List<CachedEntry> =
-        snapshot.entries
+    internal fun headlines(snapshot: SyncSnapshot, principalId: Long): List<CachedEntry> {
+        val states = SyncEngine(SnapshotStore(snapshot)).states(principalId)
+        return snapshot.entries
             .filterNot { it.deleted }
+            .filter { entry ->
+                val state = states[entry.id]
+                state == null || (state.seen.value == JsonPrimitive(SyncEngine.VALUE_UNSEEN) &&
+                    state.shelf.value != JsonPrimitive(SyncEngine.VALUE_DONE))
+            }
             .sortedBy { it.seq }
             .takeLast(HEADLINES)
             .reversed()
+    }
 
     private const val HEADLINES = 5
+}
+
+/** A store over one in-memory snapshot, so the engine can project effective states. */
+private class SnapshotStore(private val snapshot: SyncSnapshot) : SyncStore {
+    override fun load(): SyncSnapshot = snapshot
+    override fun save(snapshot: SyncSnapshot) {}
 }
 
 /**

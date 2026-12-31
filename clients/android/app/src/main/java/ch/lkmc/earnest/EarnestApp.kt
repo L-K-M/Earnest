@@ -102,6 +102,14 @@ import kotlinx.coroutines.launch
  */
 private const val FOREGROUND_REFRESH_MS = 3L * 60 * 1000
 
+/**
+ * A read mark an open still owes, keyed to its article and the session that
+ * opened it. It is consumed only when the reader confirms the article is
+ * actually showing, so a callback left over from a previous session or
+ * selection cannot spend it.
+ */
+private data class PendingRead(val entryId: Long, val session: String?) : java.io.Serializable
+
 internal enum class View(
     val label: String,
     val icon: ImageVector,
@@ -249,30 +257,58 @@ internal fun MainScaffold(
     // must neither return to its article nor mark it read again; tapping
     // the same link once more is a new delivery and opens it.
     var openedDelivery by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
-    // The article you opened that the reader still has to mark read. Saved,
-    // so a rotation during its load still marks it once and a rotation
-    // afterwards marks nothing.
-    var readOnLoad by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The article you opened that the reader still owes a read mark. Armed at
+    // the open, consumed when the reader reports the article showing, so a
+    // signed URL alone, a failed load and a rotation mark nothing. Saved, so a
+    // rotation during the load still marks it once.
+    var readOnLoad by rememberSaveable { mutableStateOf<PendingRead?>(null) }
+    // The expanded in-feed article whose open still owes a read mark, consumed
+    // when its body is showing. Saved like readOnLoad for the same reasons.
+    var pendingInlineRead by rememberSaveable { mutableStateOf<PendingRead?>(null) }
+    // The article and session whose display the reader last confirmed, which
+    // lets re-tapping a shown article mark it read without a reload. Not
+    // saved: the reloaded reader re-reports its display after a rotation.
+    var readerDisplayed by remember { mutableStateOf<PendingRead?>(null) }
     // The list the open article came from, which sideways swipes move through.
     var articleSequence by rememberArticleSequence(state.accountKey)
 
     /**
-     * Opens [entryId] in the reader, which marks it read once it has loaded
-     * the entry; an article that cannot load stays unread. The mark belongs
-     * to this open, not to every load: a rotation or process restore reloads
-     * the open article, and that must not read an article you marked unread.
+     * Opens [entryId] in the reader, which marks it read once the reader
+     * reports it showing; an article that cannot load or show stays unread.
+     * The mark belongs to this open, not to every load: a rotation or process
+     * restore reloads the open article, and that must not read an article you
+     * marked unread.
      * [agentPick] opens it with click-to-load images. [within] is the list it
      * was opened from; a link, notification or agent notice has none.
      */
     fun openArticle(entryId: Long, agentPick: Boolean = false, within: ArticleSequence = ArticleSequence.NONE) {
         articleSequence = within
         if (agentPick) agentSelected = agentSelected + entryId
-        // An article the reader already shows is not loaded again.
-        if (entryId == selected && readerEntry != null) model.markSeen(entryId) else readOnLoad = entryId
+        // An article the reader already shows is not loaded again; it is marked
+        // read only when its display was confirmed, and an open that has yet to
+        // show waits for that display instead of marking at the open.
+        if (entryId == selected && readerEntry != null && reader.entryId == entryId &&
+            readerDisplayed == PendingRead(entryId, state.accountKey)
+        ) {
+            model.markSeen(entryId)
+        } else {
+            readerDisplayed = null
+            readOnLoad = PendingRead(entryId, state.accountKey)
+        }
         if (selected != null && destination?.pane == ListDetailPaneScaffoldRole.Detail) {
             replacement = entryId
         } else {
             scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, entryId) }
+        }
+    }
+
+    fun articleDisplayed(entryId: Long) {
+        if (selected != entryId || state.accountKey == null) return
+        val confirmed = PendingRead(entryId, state.accountKey)
+        readerDisplayed = confirmed
+        if (readOnLoad == confirmed) {
+            readOnLoad = null
+            model.markSeen(entryId)
         }
     }
 
@@ -307,6 +343,10 @@ internal fun MainScaffold(
     // account to look up its article.
     LaunchedEffect(intentDelivery, state.accountKey) {
         if (intentDelivery == openedDelivery) return@LaunchedEffect
+        // On cold launch the adaptive scaffold must attach its transition
+        // before navigation. Otherwise it can record a detail destination
+        // while still showing the list.
+        androidx.compose.runtime.withFrameNanos { }
         val entryId = when {
             initialEntry != null -> initialEntry
             notificationId != null -> {
@@ -322,15 +362,19 @@ internal fun MainScaffold(
         searchDetail = true
         openArticle(entryId, agentPick = true)
     }
-    // Runs again after a rotation or process restore; only the load that
-    // follows an open marks the article read.
+    // Runs again after a rotation or process restore; the load fetches what
+    // the reader shows, and only the reader reporting it showing marks it read.
     LaunchedEffect(selected, state.accountKey, readerRetry) {
+        // A cold-start link can open before the account is restored. Bind
+        // it once to the first session that can load the selected article.
+        val pending = readOnLoad
+        if (pending != null && pending.session == null && pending.entryId == selected && state.accountKey != null) {
+            readOnLoad = pending.copy(session = state.accountKey)
+        }
         reader.load(selected, state.accountKey) { id ->
             if (model.loadEntry(id) == null) throw java.io.IOException("This entry is no longer available.")
-            if (readOnLoad == id) {
-                readOnLoad = null
-                model.markSeen(id)
-            }
+            // A signed URL or a cached result alone marks nothing: the pending
+            // mark waits for the reader to confirm the article is showing.
             model.openEntry(id, agentSelected = id in agentSelected)
         }
     }
@@ -401,7 +445,8 @@ internal fun MainScaffold(
 
     /** Marks [entryId] unread, which also withdraws the mark its open still owes. */
     fun markUnread(entryId: Long) {
-        if (readOnLoad == entryId) readOnLoad = null
+        if (readOnLoad?.entryId == entryId) readOnLoad = null
+        if (pendingInlineRead?.entryId == entryId) pendingInlineRead = null
         model.markUnread(entryId, undoable)
     }
 
@@ -679,8 +724,18 @@ internal fun MainScaffold(
                                     // Wide screens keep the existing side-by-side reader.
                                     layoutOverride = ArticleLayout.HEADLINES.takeIf { directive.maxHorizontalPartitions > 1 },
                                     typography = { entry -> state.readerSettings.typographyFor(entry.feedId) },
-                                    onExpand = { id -> model.markSeen(id) },
-                                    onLoadContent = { id -> model.openEntry(id, agentSelected = id in agentSelected) },
+                                    onExpand = { id -> pendingInlineRead = PendingRead(id, state.accountKey) },
+                                    onLoadContent = { id ->
+                                        // The expanded article's pending mark waits for its
+                                        // reader to confirm the body is showing.
+                                        model.openEntry(id, agentSelected = id in agentSelected)
+                                    },
+                                    onDisplayed = { id ->
+                                        if (state.accountKey != null && pendingInlineRead == PendingRead(id, state.accountKey)) {
+                                            pendingInlineRead = null
+                                            model.markSeen(id)
+                                        }
+                                    },
                                 ) }
                             }
                             }
@@ -739,6 +794,7 @@ internal fun MainScaffold(
                                                 findOpen = findOpen,
                                                 onFindOpen = { findOpen = it },
                                                 onMarkUnread = { markUnread(entry.id) },
+                                                onDisplayed = { articleDisplayed(entry.id) },
                                                 onRetry = { readerRetry++ },
                                                 onNotify = { scope.launch { snackbar.showSnackbar(it) } },
                                                 onBack = if (readerFills) ({ scope.launch { navigator.navigateBack() } }) else null,

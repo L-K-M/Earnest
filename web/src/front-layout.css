@@ -15,6 +15,13 @@
 .front-story.lead .front-image {aspect-ratio: 16 / 10}
 .front-story.lead .front-headline {font-size: clamp(1.7rem, 3.3cqi, 2.7rem); line-height: 1.12; letter-spacing: -.015em}
 .front-headline {overflow-wrap: anywhere}
+/* A one-line headline link is only as tall as its line-height (~20px),
+   under the 24px WCAG 2.2 target minimum; on touch screens match the
+   app's 44px controls. inline-block lets min-block-size apply. */
+.front-headline a {display: inline-block; min-block-size: 1.5rem}
+@media (pointer: coarse) {
+  .front-headline a {min-block-size: var(--control)}
+}
 .front-claim, .front-excerpt {max-width: 65ch}
 @container newspaper (min-width: 40rem) {
  .front-stories {grid-template-columns: repeat(2, minmax(0, 1fr))}
@@ -22,6 +29,12 @@
 }
 @container newspaper (min-width: 62rem) {
  .front-stories {grid-template-columns: repeat(3, minmax(0, 1fr))}
- .front-story.lead {grid-column: span 2; grid-row: span 2}
+ .front-story.lead {grid-column: span 2; align-self: start}
+ /* The two-row span follows the picture element, not the story's data: a
+    picture that fails to load or is removed takes the element with it
+    (FrontImage renders null), so the lead drops back to one row and no hole
+    opens. Hiding the element with CSS instead would keep the span and
+    reopen the hole, so any future pictures setting must remove it. */
+ .front-story.lead:has(.front-image) {grid-row: span 2; align-self: stretch}
  .front-story.lead:only-child {grid-column: 1 / -1}
 }

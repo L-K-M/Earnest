@@ -4,7 +4,7 @@
 // identity and per-entry tombstones in range acknowledgements.
 
 import { describe, expect, it } from "vitest";
-import { SyncClient } from "./client.js";
+import { SyncClient, type ClientSnapshot, type OutboxEntry } from "./client.js";
 import {
   type Change,
   type Entry,
@@ -298,6 +298,38 @@ describe("state overlay", () => {
     c.mergeEntry({ ...entry(1n), deleted: true });
     c.queue(write("w1"));
     expect(c.state(1n, 1n).seen.value).toBe("unseen");
+  });
+  it("applies ranges and writes in pending order, whichever came later wins", () => {
+    const ranged = (opId: string): OutboxEntry => ({ item: { kind: "range", range: { write: write(opId), scope: { kind: "all", ids: [] }, throughSeq: 5n } }, inflight: false });
+    const unseen = (opId: string): OutboxEntry => ({ item: { kind: "write", write: write(opId, { value: "unseen" }) }, inflight: false });
+    const snapshot = (pending: OutboxEntry[]): ClientSnapshot => ({ v: 1, cursor: REV(0n), entries: [entry(1n)], states: [], goneEntries: [], objects: [], positions: [], pending, version: 1 });
+    // A range queued after an unread write is the newer intent and wins.
+    expect(SyncClient.fromSnapshot(snapshot([unseen("w1"), ranged("r1")])).state(1n, 1n).seen.value).toBe("seen");
+    // An unread write queued after a range wins over it.
+    expect(SyncClient.fromSnapshot(snapshot([ranged("r1"), unseen("w1")])).state(1n, 1n).seen.value).toBe("unseen");
+    // Two writes for one register stack in order; the later one wins.
+    const seen = (opId: string): OutboxEntry => ({ item: { kind: "write", write: write(opId) }, inflight: false });
+    expect(SyncClient.fromSnapshot(snapshot([seen("w1"), unseen("w2")])).state(1n, 1n).seen.value).toBe("unseen");
+    expect(SyncClient.fromSnapshot(snapshot([unseen("w1"), seen("w2")])).state(1n, 1n).seen.value).toBe("seen");
+  });
+  it("reads state without scanning the whole outbox", () => {
+    const k = 20000;
+    const pending: OutboxEntry[] = [];
+    const entries: Entry[] = [];
+    for (let i = 1; i <= k; i++) {
+      pending.push({ item: { kind: "write", write: write(`w${i}`, { entryId: BigInt(i) }) }, inflight: false });
+      entries.push(entry(BigInt(i)));
+    }
+    const c = SyncClient.fromSnapshot({ v: 1, cursor: REV(0n), entries, states: [], goneEntries: [], objects: [], positions: [], pending, version: 1 });
+    for (let i = 0; i < 100; i++) c.state(1n, BigInt((i % k) + 1));
+    const reads = 5000;
+    const start = performance.now();
+    for (let i = 0; i < reads; i++) c.state(1n, BigInt((i % k) + 1));
+    const elapsed = performance.now() - start;
+    // A full outbox scan per read costs about a second here; an indexed read
+    // costs microseconds. The bound sits far below the scan and far above
+    // the index, so it separates the two on any reasonable machine.
+    expect(elapsed).toBeLessThan(400);
   });
 });
 

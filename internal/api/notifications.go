@@ -54,6 +54,9 @@ func (s *server) notificationRoutes() {
 		b := in.Body
 		return s.svc.SendNotification(ctx, actor(ctx), service.SendNotificationRequest{OpID: b.OpID, Generation: b.Generation, Note: b.Note, EntryIDs: b.EntryIDs, Category: b.Category, DedupeKey: b.DedupeKey})
 	})
+	route(s, http.MethodGet, "/v1/notifications/release-status", "notification-release-status", func(ctx context.Context, in *empty) (service.NotificationReleaseStatus, error) {
+		return s.svc.NotificationReleaseStatus(ctx, actor(ctx))
+	})
 	route(s, http.MethodGet, "/v1/notifications", "list-notifications", func(ctx context.Context, in *notificationsInput) ([]service.Notification, error) {
 		return s.svc.ListNotifications(ctx, actor(ctx), in.BeforeID, in.Limit)
 	})

@@ -17,9 +17,13 @@ type EmbedEntry struct {
 	ContentHash []byte
 }
 
-// EmbedPending returns bounded backfill work without ever joining annotations.
+// EmbedPending returns bounded backfill work without ever joining annotations,
+// excluding failed inputs until their durable retry delay has elapsed.
 func (s *Store) EmbedPending(ctx context.Context, model string, limit int) ([]EmbedEntry, error) {
-	return s.pipelinePending(ctx, `NOT EXISTS(SELECT 1 FROM embeddings x WHERE x.entry_id=e.id AND x.model=$1 AND x.content_hash=e.content_hash AND x.input_title=e.title)`, model, "", limit)
+	return s.pipelinePending(ctx, `NOT EXISTS(SELECT 1 FROM embeddings x WHERE x.entry_id=e.id AND x.model=$1 AND x.content_hash=e.content_hash AND x.input_title=e.title)
+ AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.unique_key='embed/'||e.id::text AND j.kind='embed'
+ AND j.payload->>'model'=$1 AND j.payload->>'content_hash'=encode(e.content_hash,'hex') AND j.payload->>'input_title'=e.title
+ AND j.run_at>now())`, model, "", limit)
 }
 
 // ClassifyPending returns current entries not classified with this prompt/model,
@@ -107,15 +111,28 @@ func (s *Store) SemanticQueryGet(ctx context.Context, user int64, description, m
 	return vector, true, err
 }
 
-// SemanticQueryPut saves a description vector, partitioned by user and model.
+// SemanticQueryCap bounds cached description vectors per user and model, so
+// hybrid searches and watches cannot grow the table without limit. 256 rows
+// of at most 4,096 description characters and a 1,024-wide vector stay small.
+const SemanticQueryCap = 256
+
+// SemanticQueryPut saves a description vector, partitioned by user and model,
+// refreshes its recency and evicts the oldest writes beyond the cap.
 func (s *Store) SemanticQueryPut(ctx context.Context, user int64, description, model string, vector []float32) error {
 	literal, err := formatHalfvec(vector)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO semantic_queries(user_id,description,model,embedding) VALUES($1,$2,$3,$4::halfvec) ON CONFLICT DO NOTHING`, user, description, model, literal)
-	if err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO semantic_queries(user_id,description,model,embedding,created_at) VALUES($1,$2,$3,$4::halfvec,now())
+		ON CONFLICT (user_id,description,model) DO UPDATE SET created_at=now()`, user, description, model, literal); err != nil {
 		return fmt.Errorf("save semantic query: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM semantic_queries WHERE (user_id,model,description) IN (
+		SELECT user_id,model,description FROM (
+			SELECT user_id,model,description,row_number() OVER (PARTITION BY user_id,model ORDER BY created_at DESC,description) AS recency
+			FROM semantic_queries WHERE user_id=$1 AND model=$2
+		) ranked WHERE recency>$3)`, user, model, SemanticQueryCap); err != nil {
+		return fmt.Errorf("evict semantic queries: %w", err)
 	}
 	return nil
 }

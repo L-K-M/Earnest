@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -137,5 +138,44 @@ func TestAskPassageUnicodeOffsets(t *testing.T) {
 				t.Fatalf("invalid passage: bytes=%d contains_match=%v", len(passage), strings.Contains(passage, "NeEdLe"))
 			}
 		})
+	}
+}
+
+func TestAskSkipsCandidateRemovedBeforeSourceLoad(t *testing.T) {
+	f := newCoreFixture(t, storetest.NewTemplate(t))
+	names := map[int64]string{}
+	for i := range 9 {
+		name := fmt.Sprintf("beacon item %d", i)
+		id := f.ingest(t, name)
+		names[id] = name
+	}
+	ctx := context.Background()
+	// Removal between retrieval and source loading must not turn one stale
+	// candidate into an Ask failure or a short source list.
+	lexical, err := f.db.AskLexical(ctx, f.a.UserID, "beacon", 20)
+	if err != nil || len(lexical) != 9 {
+		t.Fatalf("lexical candidates = %d, %v", len(lexical), err)
+	}
+	deleted := lexical[0].ID
+	remaining := lexical[1:9]
+	first := remaining[0]
+	p := &generatedProvider{outputs: map[string]string{"ask": groundedOutput(first.ID, coreHash("body"+names[first.ID]), "Beacon item.", names[first.ID])}}
+	p.onEmbed = func() {
+		if _, err := f.db.Pool().Exec(ctx, "UPDATE entries SET deleted_at=now() WHERE id=$1", deleted); err != nil {
+			t.Errorf("delete candidate: %v", err)
+		}
+	}
+	ctx = generatedContext(t, f, p, []llm.Task{llm.TaskEmbed, llm.TaskAsk}, 0)
+	out, err := f.s.Ask(ctx, f.a, "beacon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Sources) != askSourceLimit {
+		t.Fatalf("sources = %d, want %d", len(out.Sources), askSourceLimit)
+	}
+	for i, source := range out.Sources {
+		if source.EntryID != remaining[i].ID {
+			t.Fatalf("source %d = %d, want %d", i, source.EntryID, remaining[i].ID)
+		}
 	}
 }

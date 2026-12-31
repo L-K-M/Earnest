@@ -3,7 +3,15 @@ import Foundation
 import SwiftUI
 import EarnestKit
 
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Closing the last window keeps the app and its background sync alive,
+    /// as the documentation promises; the Dock icon or File > New Window
+    /// opens another.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
 @MainActor @main struct EarnestApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model: AppModel
     /// The account's reading preferences, edited by Settings and the feed
     /// detail; changes apply as they are made.

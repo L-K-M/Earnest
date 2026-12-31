@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+<title>Example Channel</title>
+<link rel="alternate" href="https://www.youtube.com/channel/UCexample"/>
+<id>yt:channel:UCexample</id>
+<updated>2026-01-15T10:00:00+00:00</updated>
+<entry>
+<title>Video: Big news</title>
+<link rel="alternate" href="https://www.youtube.com/watch?v=vid001"/>
+<id>yt:video:vid001</id>
+<published>2026-01-15T10:00:00+00:00</published>
+<updated>2026-01-15T10:00:00+00:00</updated>
+<author><name>Example Channel</name></author>
+<media:group>
+<media:title>Video: Big news</media:title>
+<media:description>Full description of the video, with a &lt;a href="https://example.com/watch"&gt;link&lt;/a&gt;.</media:description>
+<media:thumbnail url="https://i.ytimg.example.com/vi/vid001/hqdefault.jpg"/>
+<yt:videoId>vid001</yt:videoId>
+</media:group>
+</entry>
+</feed>

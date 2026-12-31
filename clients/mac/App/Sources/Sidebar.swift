@@ -238,11 +238,11 @@ struct SubscriptionNode: Identifiable {
         HStack(spacing: 6) {
             if model.transfer != nil || model.syncing {
                 ProgressView().controlSize(.mini)
-            } else if model.connectionNote != nil {
+            } else if model.connectionNote != nil || model.unreadCountsError != nil {
                 Image(systemName: "exclamationmark.icloud").foregroundStyle(.secondary)
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
-                Text(status(now: context.date))
+                Text(model.syncStatusLine(now: context.date))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -257,22 +257,6 @@ struct SubscriptionNode: Identifiable {
         .help(model.readerSettings.readingMode == .unreadCounts ? "Counts as last synced." : "")
     }
 
-    private func status(now: Date) -> String {
-        if let transfer = model.transfer { return transfer }
-        if model.syncing { return "Syncing…" }
-        var parts: [String] = []
-        if let note = model.connectionNote { parts.append(note) }
-        if model.pendingOps > 0 {
-            parts.append("\(model.pendingOps) change\(model.pendingOps == 1 ? "" : "s") waiting to sync.")
-        }
-        if parts.isEmpty, let synced = model.lastSyncedAt {
-            parts.append(now.timeIntervalSince(synced) < 60
-                         ? "Updated just now"
-                         : "Updated \(synced.formatted(.relative(presentation: .named)))")
-        }
-        if parts.isEmpty, let error = model.unreadCountsError { parts.append(error) }
-        return parts.joined(separator: " ")
-    }
 }
 
 /// A small sheet that asks for a name, used to save and rename searches.

@@ -12,7 +12,7 @@ import type {FrontPage} from './front'
 const sync = vi.hoisted(() => ({refresh:null as null | ((reason?: 'generation') => void), act:vi.fn(), state:vi.fn<(entry: Entry) => Entry["state"]>(), initiallyReady: true, setReady: null as null | ((ready: boolean) => void)}))
 let app: ReactElement<{client: QueryClient}>
 vi.mock('react-dom/client',() => ({createRoot:() => ({render:(node:ReactNode) => {app=node as typeof app}})}))
-vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,request:vi.fn(),setCSRF:vi.fn()}))
+vi.mock('./request',async importOriginal => ({RequestError:(await importOriginal<typeof import('./request')>()).RequestError,SESSION_ENDED:(await importOriginal<typeof import('./request')>()).SESSION_ENDED,request:vi.fn(),setCSRF:vi.fn()}))
 vi.mock('./offline/Offline',() => ({OfflineStatus:() => null,useOnline:() => true,registerOffline:vi.fn().mockResolvedValue(undefined),clearOffline:vi.fn()}))
 vi.mock('./syncBridge',() => ({useReaderSync:(_identity:unknown,refresh:NonNullable<typeof sync.refresh>) => {
   const [ready, setReady] = useState(sync.initiallyReady)
@@ -96,49 +96,82 @@ it('uses the newer server read state when opening a notification', async () => {
   await waitFor(() => expect(sync.act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({id:7}),'seen','seen','passive'))
 })
 
-it('coalesces sync-driven resource refreshes into one burst', async () => {
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
+/**
+ * Renders the app until the subscriptions have been asked for once. The Sign out
+ * button is there earlier, and on a slow machine the first load would then be
+ * counted as a refresh.
+ */
+async function renderLoaded() {
   render(app)
   await screen.findByRole('button',{name:'Sign out'})
   const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
-  act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)) })
-  expect(count()).toBe(before)
-  await act(async () => { await waitFor(() => expect(count()).toBe(before + 1), {timeout: 3000}) })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)) })
-  expect(count()).toBe(before + 1)
+  await waitFor(() => expect(count()).toBeGreaterThan(0))
+  return {before: count(), count}
+}
+
+it('coalesces sync-driven resource refreshes into one burst', async () => {
+  const {before, count} = await renderLoaded()
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    act(() => { sync.refresh!(); sync.refresh!(); sync.refresh!() })
+    await advance(1499)
+    expect(count()).toBe(before)
+    await advance(1)
+    expect(count()).toBe(before + 1)
+    await advance(3000)
+    expect(count()).toBe(before + 1)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('does not starve the refresh while sync keeps acknowledging', async () => {
-  render(app)
-  await screen.findByRole('button',{name:'Sign out'})
-  const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
-  for (let i = 0; i < 10; i++) {
-    act(() => { sync.refresh!() })
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+  const {before, count} = await renderLoaded()
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    for (let i = 0; i < 10; i++) {
+      act(() => { sync.refresh!() })
+      await advance(250)
+    }
+    expect(count()).toBe(before + 1)
+    await advance(500)
+    expect(count()).toBe(before + 2)
+    await advance(1000)
+    expect(count()).toBe(before + 2)
+  } finally {
+    vi.useRealTimers()
   }
-  expect(count()).toBeGreaterThan(before)
 })
 
 it('cancels the pending window when the generation rotates', async () => {
-  render(app)
-  await screen.findByRole('button',{name:'Sign out'})
-  const count = () => vi.mocked(request).mock.calls.filter(([path]) => path === '/v1/subscriptions').length
-  const before = count()
-  act(() => { sync.refresh!() })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
-  act(() => { sync.refresh!('generation') })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
-  expect(count()).toBeGreaterThan(before)
-  const settled = count()
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1700)) })
-  expect(count()).toBe(settled)
+  const {before, count} = await renderLoaded()
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+  try {
+    act(() => { sync.refresh!() })
+    await advance(100)
+    expect(count()).toBe(before)
+    act(() => { sync.refresh!('generation') })
+    await advance(0)
+    // How many requests the reset itself makes depends on which screens
+    // read the list. None may follow from the window it cancelled.
+    const settled = count()
+    expect(settled).toBeGreaterThan(before)
+    await advance(1400)
+    expect(count()).toBe(settled)
+    await advance(1700)
+    expect(count()).toBe(settled)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('clears a generation reset error after a successful retry',async () => {
   render(app)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await screen.findByRole('heading',{name:'No feeds, no news.'})
   vi.mocked(clearOffline).mockRejectedValueOnce(new Error('Cache temporarily unavailable'))
   act(() => sync.refresh!('generation'))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent','Cache temporarily unavailable Retry')
@@ -146,7 +179,48 @@ it('clears a generation reset error after a successful retry',async () => {
   fireEvent.click(screen.getByRole('button',{name:'Retry'}))
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(clearOffline).toHaveBeenCalledTimes(failedAttempts + 1)
-  await screen.findByRole('heading',{name:'No stories in this window'})
+  await screen.findByRole('heading',{name:'No feeds, no news.'})
+})
+
+// The front page has its data, whatever an empty page says.
+const frontLoaded = () => waitFor(() => expect(app.props.client.getQueryData(['front',1,'daily'])).toBeDefined())
+
+it('drops cached entry and content queries when the generation rotates',async () => {
+  render(app)
+  await frontLoaded()
+  const client = app.props.client
+  client.setQueryData(['entry',1,99],{id:99,title:'Stale article'})
+  client.setQueryData(['content',99,'system',34,'serif'],{url:'/content/stale'})
+  act(() => sync.refresh!('generation'))
+  await waitFor(() => expect(client.getQueryData(['entry',1,99])).toBeUndefined())
+  expect(client.getQueryData(['content',99,'system',34,'serif'])).toBeUndefined()
+})
+
+it('does not let a remounted front page adopt pre-rotation query data',async () => {
+  render(app)
+  await frontLoaded()
+  const client = app.props.client
+  const stale = {...emptyFrontPage,revision:'stale-revision'}
+  client.setQueryData(['front',1,'daily'],stale)
+  // The refetch after the rotation never lands, so any data the remounted
+  // front page shows must come from the cache, not from the network.
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/front-page?period=daily') return new Promise(() => {})
+    return fallback(path, options)
+  })
+  act(() => sync.refresh!('generation'))
+  await waitFor(() => expect(vi.mocked(clearOffline).mock.calls.length).toBeGreaterThan(0))
+  await waitFor(() => expect(client.getQueryData(['front',1,'daily'])).not.toEqual(stale))
+})
+
+it('closes a front-page reader when the generation rotates',async () => {
+  history.replaceState(null,'','/front/articles/7')
+  render(app)
+  await screen.findByText('Notification article')
+  expect(location.pathname).toBe('/front/articles/7')
+  act(() => sync.refresh!('generation'))
+  await waitFor(() => expect(location.pathname).toBe('/front'))
 })
 
 it('signs out locally when the server already ended the session',async () => {
@@ -191,7 +265,10 @@ it('does not hijack navigation made while a notification was loading',async () =
   expect(location.pathname).toBe('/later')
   await act(async () => {
     resolveNotification({entry_ids:[7]})
-    await new Promise(resolve => setTimeout(resolve, 0))
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
   })
   expect(location.pathname).toBe('/later')
 })
@@ -226,4 +303,18 @@ it('keeps the mobile top bar free of an empty heading on a river list',async () 
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('ignores key repeat for the open article shortcuts',async () => {
+  history.replaceState(null,'','/front/articles/7')
+  render(app)
+  await screen.findByText('Notification article')
+  sync.act.mockClear()
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'u',repeat:true})
+  fireEvent.keyDown(document.body,{key:'c',repeat:true})
+  expect(sync.act).not.toHaveBeenCalled()
+  expect(location.pathname).toBe('/front/articles/7')
+  fireEvent.keyDown(document.body,{key:'u'})
+  await waitFor(() => expect(sync.act).toHaveBeenCalledWith(expect.objectContaining({id:7}),'seen','unseen','explicit'))
 })

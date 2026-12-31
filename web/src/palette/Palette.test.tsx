@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {afterEach,expect,it,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor,act} from '@testing-library/react'
 import {fuzzyCommands,Palette,type Command} from './Palette'
 
-beforeEach(() => {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
-})
 afterEach(() => {cleanup();vi.resetAllMocks()})
 function commands(): Command[] {return ['Today','Feed: Rust','Label: Research','Search: Research','Mark Done','Toggle Later','Toggle Keep','Mark unread','Subscribe','Search','Settings'].map((title,i) => ({id:i === 9 ? 'search' : String(i),title,key:i === 4 ? 'e' : 'Ctrl+K, Enter',run:vi.fn()}))}
 it('fuzzy matches every resource and action without changing stable tie order',() => {
@@ -64,7 +60,7 @@ it('shows command errors and does not run disabled actions',async () => {
   fireEvent.click(screen.getByRole('button',{name:/Command palette/}))
   expect(screen.getByRole('option',{name:'Keep f'}).getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(screen.getByRole('option',{name:'Keep f'}))
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await act(async () => {})
   expect(run).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('option',{name:'Done e'}))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent','Reading state is not ready.')
@@ -77,7 +73,7 @@ it('leaves Enter and arrows to an input method while it composes',async () => {
   fireEvent.click(screen.getByRole('button',{name:/Command palette/}))
   fireEvent.change(screen.getByRole('combobox'),{target:{value:'today'}})
   fireEvent.keyDown(screen.getByRole('combobox'),{key:'Enter',isComposing:true})
-  await new Promise(resolve => setTimeout(resolve, 0))
+  await act(async () => {})
   expect(all[0].run).not.toHaveBeenCalled()
   expect(screen.getByRole('dialog',{name:'Command palette'})).toBeTruthy()
 })

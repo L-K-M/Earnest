@@ -24,6 +24,9 @@ EOF
 chmod +x "$scratch/bin/pg_dump" "$scratch/bin/find"
 export PATH="$scratch/bin:$PATH" DUMP_CALLED="$scratch/called" BACKUP_TEST_FIND="$real_find"
 
+# Exercise restore orchestration with its own fake Docker and scratch directory.
+sh "$script_dir/restore_test.sh"
+
 for keep in 0 00 01 08 -1 invalid; do
     rm -f "$DUMP_CALLED"
     if BACKUP_DIR="$scratch/invalid" BACKUP_KEEP="$keep" sh "$script_dir/backup.sh" > "$scratch/output" 2>&1; then
@@ -44,4 +47,14 @@ BACKUP_DIR="$scratch/valid" BACKUP_KEEP=2 sh "$script_dir/backup.sh" > "$scratch
 [ -f "$scratch/valid/earnest-20000102T000000Z-1.dump" ]
 count=$(find "$scratch/valid" -name 'earnest-*.dump' | wc -l)
 [ "$count" -eq 2 ]
+
+# An oversized positive integer must not wrap into a small pruning threshold.
+mkdir "$scratch/huge"
+touch "$scratch/huge/earnest-20000101T000000Z-1.dump" "$scratch/huge/earnest-20000102T000000Z-1.dump"
+BACKUP_DIR="$scratch/huge" BACKUP_KEEP=18446744073709551616 sh "$script_dir/backup.sh" > "$scratch/output"
+count=$(find "$scratch/huge" -name 'earnest-*.dump' | wc -l)
+if [ "$count" -ne 3 ]; then
+    echo "FAIL: oversized BACKUP_KEEP left $count dumps instead of 3" >&2
+    exit 1
+fi
 echo 'PASS: backup retention validation and pruning'

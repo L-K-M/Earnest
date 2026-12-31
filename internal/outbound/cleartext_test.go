@@ -20,7 +20,7 @@ func (offlineResolver) LookupNetIP(context.Context, string, string) ([]netip.Add
 
 // The offline resolver separates the two outcomes without any traffic: a DNS
 // failure means the credential gate let the request through to the dialer.
-func TestCleartextCredentialsNeedLoopbackOrExactHost(t *testing.T) {
+func TestCleartextCredentialsNeedAllowlistedOrPermittedHost(t *testing.T) {
 	c := client(t, Config{
 		Resolver:      offlineResolver{},
 		AllowHosts:    []string{"hister:8080", "Keep.Example:80", "192.168.1.10:8080", "[fd00::1]:8080", "wiki:8080"},
@@ -30,11 +30,13 @@ func TestCleartextCredentialsNeedLoopbackOrExactHost(t *testing.T) {
 		url  string
 		want Class
 	}{
-		{"http://127.0.0.1:8080/", DNS},
-		{"http://127.9.8.7:8080/", DNS},
-		{"http://[::1]:8080/", DNS},
-		{"http://localhost:8080/", DNS},
-		{"http://LOCALHOST:8080/", DNS},
+		// Loopback is not implicitly dialable: without an allowlist entry the
+		// dial check would deny it, so credentials must not be accepted either.
+		{"http://127.0.0.1:8080/", DeniedAddress},
+		{"http://127.9.8.7:8080/", DeniedAddress},
+		{"http://[::1]:8080/", DeniedAddress},
+		{"http://localhost:8080/", DeniedAddress},
+		{"http://LOCALHOST:8080/", DeniedAddress},
 		{"http://hister:8080/", DNS},
 		{"http://HISTER:8080/", DNS},
 		{"http://keep.example/", DNS},

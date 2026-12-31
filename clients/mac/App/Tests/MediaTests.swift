@@ -14,6 +14,18 @@ import GRDB
         return try JSONDecoder().decode(APIEntry.self, from: Data(json.utf8))
     }
 
+    private func pngData(width: Int, height: Int, color: NSColor) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        color.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
+    }
+
     private func makeModel(api: EarnestAPI, entries: [APIEntry]) throws -> AppModel {
         let engine = SyncEngine(store: MemorySyncStore())
         try engine.bootstrap(Cursor(generation: "g", rev: 1))
@@ -106,6 +118,56 @@ import GRDB
         XCTAssertEqual(feed?.iconURL, "/v1/subscriptions/11/icon?v=ff00")
         XCTAssertNil(FeedInfo(.object(["id": .integer(12)]))?.iconURL)
         XCTAssertNil(FeedInfo(.object(["id": .integer(13), "icon_url": .string("")]))?.iconURL)
+    }
+
+    func testLargeCachedImageIsDownsampledAndCachedWithinLimits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let identity = try AccountIdentity(server: URL(string: "https://nas.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let path = "/v1/entries/1/feature?v=big"
+        try cache.saveMedia(path: path, data: pngData(width: 1600, height: 1200, color: .systemBlue))
+        let session = ContentHTTP.install([])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let store = MediaStore(identity: "account", api: api, cache: cache)
+
+        let loaded = await store.image(for: path)
+        let image = try XCTUnwrap(loaded)
+        let rep = try XCTUnwrap(image.representations.first)
+        XCTAssertEqual(rep.pixelsWide, MediaStore.maxPixelSize)
+        XCTAssertEqual(rep.pixelsHigh, 480)
+        XCTAssertLessThan(MediaStore.decodedByteCost(of: image), 1600 * 1200 * 4)
+        XCTAssertNotNil(store.cachedImage(for: path))
+        XCTAssertEqual(store.memoryLimits.count, MediaStore.defaultMemoryCountLimit)
+        XCTAssertEqual(store.memoryLimits.bytes, MediaStore.defaultMemoryByteLimit)
+        ContentHTTP.assertFinished()
+    }
+
+    func testMemoryCacheEvictsPastItsCountLimit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let identity = try AccountIdentity(server: URL(string: "https://nas.test")!, userID: 1, principalID: 7)
+        let cache = try Cache(identity: identity, directory: directory)
+        let paths = (0..<4).map { "/v1/entries/\($0)/thumbnail?v=\($0)" }
+        for index in paths.indices {
+            let tint = NSColor(deviceRed: CGFloat(index + 1) / 6, green: 0.4, blue: 0.5, alpha: 1)
+            try cache.saveMedia(path: paths[index], data: pngData(width: 96, height: 96, color: tint))
+        }
+        let session = ContentHTTP.install([])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let store = MediaStore(identity: "account", api: api, cache: cache, memoryCountLimit: 3)
+
+        for path in paths {
+            let loaded = await store.image(for: path)
+            XCTAssertNotNil(loaded)
+        }
+        let cached = paths.filter { store.cachedImage(for: $0) != nil }
+        XCTAssertLessThanOrEqual(cached.count, 3)
+        XCTAssertGreaterThanOrEqual(cached.count, 1)
+        XCTAssertEqual(store.memoryLimits.count, 3)
+        ContentHTTP.assertFinished()
     }
 
     func testMediaCopiesPersistAreIsolatedAndAreCleared() throws {

@@ -1,9 +1,13 @@
 package llm
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/L-K-M/Earnest/internal/config"
 )
 
 // clearLLMEnv blanks every EARNEST_LLM_* variable for the duration of a test.
@@ -165,6 +169,34 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 				t.Fatal("expected an error")
 			}
 		})
+	}
+}
+
+func TestUnknownTaskVariablesWarnButDoNotFailLoad(t *testing.T) {
+	clearLLMEnv(t)
+	t.Setenv("EARNEST_LLM_TASK_SUMRY_PROVIDER", "private-value-one")
+	t.Setenv("EARNEST_LLM_TASK_EMBED_TYPO", "private-value-two")
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load rejected unknown task variables: %v", err)
+	}
+
+	var log bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+	config.WarnUnknownEnvironment(logger, os.Environ())
+	output := log.String()
+	for _, want := range []string{
+		"EARNEST_LLM_TASK_SUMRY_PROVIDER", "EARNEST_LLM_TASK_EMBED_TYPO",
+		"EMBED", "CLASSIFY", "BLURB", "SUMMARY", "EDITION", "COMPILE_RULE", "ASK",
+		"PROVIDER", "MODEL",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("warning missing %q: %s", want, output)
+		}
+	}
+	for _, secret := range []string{"private-value-one", "private-value-two"} {
+		if strings.Contains(output, secret) {
+			t.Errorf("warning leaked value %q: %s", secret, output)
+		}
 	}
 }
 

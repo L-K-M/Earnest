@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strconv"
 )
@@ -15,9 +16,11 @@ func (a *app) activity(ctx context.Context, args []string) error {
 	principal := fs.Int64("principal", 0, "only this principal")
 	since := fs.String("since", "", "RFC 3339 lower bound")
 	grouped := fs.Bool("grouped", false, "group rows by principal")
+	newest := fs.Bool("newest", false, "newest rows first (order=desc; page back with --before-id)")
+	beforeID := fs.Int64("before-id", 0, "with --newest, only rows older than this id")
 	fs.IntVar(&limit, "limit", defaultActivityLimit, "maximum rows")
-	if err := parseFlags(fs, args, map[string]bool{"action": true, "principal": true, "since": true, "limit": true}); err != nil || fs.NArg() != 0 {
-		return usagef("usage: earnest activity [--limit n] [--grouped]")
+	if err := parseFlags(fs, args, map[string]bool{"action": true, "principal": true, "since": true, "limit": true, "before-id": true}); err != nil || fs.NArg() != 0 {
+		return usagef("usage: earnest activity [--limit n] [--grouped] [--newest] [--before-id n]")
 	}
 	if limit < 1 || limit > 1000 {
 		return usagef("--limit must be between 1 and 1000")
@@ -35,6 +38,12 @@ func (a *app) activity(ctx context.Context, args []string) error {
 	}
 	if *grouped {
 		query.Set("grouped", "true")
+	}
+	if *newest {
+		query.Set("order", "desc")
+		if *beforeID > 0 {
+			query.Set("before_id", strconv.FormatInt(*beforeID, 10))
+		}
 	}
 	c, err := a.client()
 	if err != nil {
@@ -57,6 +66,10 @@ func (a *app) activity(ctx context.Context, args []string) error {
 		for _, group := range page.Groups {
 			items = append(items, group.Activities...)
 		}
+	}
+	if len(items) == 0 {
+		fmt.Fprintln(a.out, "no activity")
+		return nil
 	}
 	rows := tableRows(len(items))
 	for _, item := range items {

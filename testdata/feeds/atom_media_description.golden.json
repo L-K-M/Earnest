@@ -1,0 +1,25 @@
+{
+  "feed": {
+    "title": "Example Channel",
+    "site_url": "https://www.youtube.com/channel/UCexample",
+    "feed_url": "https://example.test/feed.xml",
+    "language": "",
+    "icon_url": ""
+  },
+  "items": [
+    {
+      "guid": "yt:video:vid001",
+      "url": "https://www.youtube.com/watch?v=vid001",
+      "title": "Video: Big news",
+      "author": "Example Channel",
+      "published": "2026-01-15T10:00:00Z",
+      "updated": "2026-01-15T10:00:00Z",
+      "summary_html": "Full description of the video, with a \u003ca href=\"https://example.com/watch\"\u003elink\u003c/a\u003e.",
+      "content_html": "",
+      "image": "https://i.ytimg.example.com/vi/vid001/hqdefault.jpg",
+      "language": "",
+      "identity": "f1ebc2d238200a588b490ff50e69c21ef1223e35a6c6068f7e7ef1e3f2e3a044",
+      "content_hash": "f7d63934a99441094cdf4003acbc5dfc07577404f83d0f741df28b875c75fac1"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {Link, useBlocker} from './router'
+import {ConfirmDialog, type ConfirmOptions} from './ConfirmDialog'
 import {
   CADENCES, EXTRACT_MODES, groupByFolder, healthPending, isFirehose, newOp, normalizeFeedURLInput, parseCredentialHeaders, postsPerDay, summarizeImport,
   createFolder, createMute, deleteFolder, deleteMute, explainHealth, exportOPML, importKept, importOPML, readFileText, summarizeKeptImport,
@@ -278,7 +279,7 @@ export function OPMLTools({busy, act}: {busy: boolean; act: Act}) {
   }
 
   const summary = report && summarizeImport(report)
-  return <section className="card" aria-labelledby="opml-heading"><h3 id="opml-heading">OPML</h3>
+  return <section id="opml" className="card" aria-labelledby="opml-heading"><h3 id="opml-heading">OPML</h3>
     <label>Import a subscription file<input type="file" accept=".opml,.xml,text/x-opml,application/xml,text/xml" disabled={working} onChange={e => { setFile(e.target.files?.[0] ?? null); setReport(null); setError('') }} /></label>
     <button disabled={busy || working || !file} onClick={() => { void upload() }}>Import</button>
     <button disabled={busy || working} onClick={() => { void download() }}>Export subscriptions</button>
@@ -327,7 +328,7 @@ export function KeptImportTools({busy, act}: {busy: boolean; act: Act}) {
 
   const summary = report && summarizeKeptImport(report)
   const skippedTotal = summary?.skipped.reduce((total, group) => total + group.count, 0) ?? 0
-  return <section aria-labelledby="kept-import-heading"><h3 id="kept-import-heading">Starred articles</h3>
+  return <section className="card" aria-labelledby="kept-import-heading"><h3 id="kept-import-heading">Starred articles</h3>
     <p>Bring starred articles from another reader into Kept. Export them as Google Reader JSON, for example from FreshRSS or Inoreader.</p>
     <label>Import starred articles<input type="file" accept=".json,application/json" disabled={working} onChange={e => choose(e.target.files?.[0] ?? null)} /></label>
     <label><input type="checkbox" checked={subscribe} disabled={working} onChange={e => setSubscribe(e.target.checked)} /> Also subscribe to feeds you don't follow</label>
@@ -354,6 +355,7 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
   const [editing, setEditing] = useState<number | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
 
   async function add(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -381,21 +383,33 @@ function FolderSection({folders, busy, act}: {folders: Folder[]; busy: boolean; 
             <button disabled={busy}>Save</button><button type="button" onClick={() => setEditing(null)}>Cancel</button>
           </form>
         : <>{folder.name} <button disabled={busy} onClick={() => { setEditing(folder.id); setDraft(folder.name) }}>Rename</button>
-          <button disabled={busy} onClick={() => { if (window.confirm(`Delete folder “${folder.name}”? Its feeds move to No folder.`)) void act(() => deleteFolder(folder.id), 'Folder deleted.') }}>Delete</button></>}
+          <button disabled={busy} onClick={() => setConfirm({
+            title: 'Delete folder',
+            message: <p>Delete folder “{folder.name}”? Its feeds move to No folder.</p>,
+            confirmLabel: 'Delete',
+            onConfirm: () => act(() => deleteFolder(folder.id), 'Folder deleted.'),
+          })}>Delete</button></>}
     </li>)}</ul>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 
 function SubscriptionSection({subs, folders, busy, act}: {subs: Subscription[]; folders: Folder[]; busy: boolean; act: Act}) {
   const [filter, setFilter] = useState('')
+  const [failingOnly, setFailingOnly] = useState(false)
   const needle = filter.trim().toLowerCase()
-  const visible = needle
-    ? subs.filter(sub => `${sub.title}\n${sub.url}\n${folders.find(folder => folder.id === sub.folder_id)?.name ?? ''}`.toLowerCase().includes(needle))
-    : subs
+  const matches = (sub: Subscription) => {
+    if (failingOnly && !explainHealth(sub.health)) return false
+    if (!needle) return true
+    return `${sub.title}\n${sub.url}\n${folders.find(folder => folder.id === sub.folder_id)?.name ?? ''}`.toLowerCase().includes(needle)
+  }
+  const visible = subs.filter(matches)
+  const failingCount = subs.filter(sub => explainHealth(sub.health)).length
   if (subs.length === 0) return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3><p>No subscriptions yet.</p></section>
   return <section className="card" aria-labelledby="subscriptions-heading"><h3 id="subscriptions-heading">Subscriptions</h3>
     <label>Filter subscriptions<input type="search" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Name or folder" /></label>
-    {needle && visible.length === 0 && <p role="status">No subscriptions match “{filter.trim()}”.</p>}
+    {failingCount > 0 && <label className="check"><input type="checkbox" checked={failingOnly} onChange={e => setFailingOnly(e.target.checked)} /> Show only failing ({failingCount})</label>}
+    {(needle || failingOnly) && visible.length === 0 && <p role="status">No subscriptions match the current filter.</p>}
     {groupByFolder(visible, folders).map(group => group.subscriptions.length === 0 ? null : <div key={group.folder?.id ?? 0}>
       {group.folder && <h4>{group.folder.name}</h4>}
       <ul>{group.subscriptions.map(sub => <SubscriptionRow key={sub.id} sub={sub} folders={folders} busy={busy} act={act} />)}</ul>
@@ -415,6 +429,7 @@ function SubscriptionRow({sub, folders, busy, act}: {sub: Subscription; folders:
   // elsewhere (such as Refresh now) moves focus away from the field.
   const [dirty, setDirty] = useState(false)
   const [seenTitle, setSeenTitle] = useState(sub.title)
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
   if (sub.title !== seenTitle) {
     setSeenTitle(sub.title)
     if (!dirty) setTitle(sub.title)
@@ -456,9 +471,15 @@ function SubscriptionRow({sub, folders, busy, act}: {sub: Subscription; folders:
         </p>}
         <Credentials sub={sub} busy={busy} patch={patch} />
         <button disabled={busy} onClick={() => { void act(() => refreshSubscription(sub.id), 'Refresh requested.') }}>Refresh now</button>
-        <button disabled={busy} onClick={() => { if (window.confirm(`Unsubscribe from “${name}”?`)) void act(() => unsubscribe(sub.id), 'Unsubscribed.') }}>Unsubscribe</button>
+        <button disabled={busy} onClick={() => setConfirm({
+          title: 'Unsubscribe',
+          message: <p>Unsubscribe from “{name}”?</p>,
+          confirmLabel: 'Unsubscribe',
+          onConfirm: () => act(() => unsubscribe(sub.id), 'Unsubscribed.'),
+        })}>Unsubscribe</button>
       </div>
     </details>
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </li>
 }
 
@@ -479,6 +500,7 @@ function Credentials({sub, busy, patch}: {sub: Subscription; busy: boolean; patc
   const [password, setPassword] = useState('')
   const [headerText, setHeaderText] = useState('')
   const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState<ConfirmOptions | null>(null)
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -508,7 +530,13 @@ function Credentials({sub, busy, patch}: {sub: Subscription; busy: boolean; patc
       <button disabled={busy}>{sub.private ? 'Replace credentials' : 'Set credentials'}</button>
       {error && <p role="alert">{error}</p>}
     </form>
-    {sub.private && <button disabled={busy} onClick={() => { if (window.confirm('Clear the stored credentials? The feed becomes public.')) void patch({credentials_set: true}, 'Credentials cleared.') }}>Clear credentials</button>}
+    {sub.private && <button disabled={busy} onClick={() => setConfirm({
+      title: 'Clear credentials',
+      message: <p>Clear the stored credentials? The feed becomes public.</p>,
+      confirmLabel: 'Clear credentials',
+      onConfirm: () => patch({credentials_set: true}, 'Credentials cleared.'),
+    })}>Clear credentials</button>}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </details>
 }
 

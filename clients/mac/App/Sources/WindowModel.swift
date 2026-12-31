@@ -72,7 +72,19 @@ enum ListScope: Hashable {
     private var frontPageRequest = 0
     @Published var entries: [APIEntry] = []
     @Published var rows: [EntryRow] = []
+    /// Whether this window's first list load has settled (a fetch or a cache
+    /// restore), so a cold launch shows progress instead of a definitive
+    /// empty state.
+    @Published private(set) var listLoaded = false
     @Published var editionGroups: [EditionGroup] = []
+    /// The cursor for the next older page, when more entries remain on the
+    /// server; the list loads only the pages the reader has asked for.
+    @Published private(set) var nextPageCursor: String?
+    @Published private(set) var loadingMoreEntries = false
+    private var loadedPageCount = 0
+    static let entriesPageSize = 200
+
+    var hasMoreEntries: Bool { nextPageCursor != nil }
     @Published var selected: Int64? {
         didSet {
             guard oldValue != selected else { return }
@@ -193,6 +205,9 @@ enum ListScope: Hashable {
         }
         self.entries = keepingVisitedArticles(restored)
         cachedPresentation = true
+        nextPageCursor = nil
+        loadedPageCount = 0
+        listLoaded = true
     }
 
     /// Whether selecting an article would show it in this list: it is listed,
@@ -271,6 +286,7 @@ enum ListScope: Hashable {
 
     /// The shared session ended: drop everything this window fetched or opened.
     func endSession() {
+        listLoaded = false
         tasks.values.forEach { $0.cancel() }
         tasks.removeAll()
         openedArticleID = nil
@@ -317,12 +333,17 @@ enum ListScope: Hashable {
         admittedUnread.removeAll()
         frontPageAvailable = nil
         frontPageRefreshError = nil
+        tasks["moreEntries"]?.cancel()
+        nextPageCursor = nil
+        loadedPageCount = 0
+        loadingMoreEntries = false
     }
 
     func resetListAfterRestore() {
         beginListVisit()
         entries = []
         selected = nil
+        listLoaded = false
     }
 
     /// Keep the current visit until its requested load succeeds. A load that
@@ -420,7 +441,7 @@ enum ListScope: Hashable {
             } else {
                 frontPageRefreshError = ErrorPresentation.message(error)
             }
-            if ErrorPresentation.isConnection(error) { app.connectionNote = ErrorPresentation.message(error) }
+            if ErrorPresentation.isConnection(error) { app.setConnectionNote(ErrorPresentation.message(error), .offline) }
         }
     }
 
@@ -470,6 +491,9 @@ enum ListScope: Hashable {
         let expectedSession = app.session
         let expectedVisit = listVisit
         let reload = pendingListReload
+        let pagesToFetch = max(loadedPageCount, 1)
+        tasks["moreEntries"]?.cancel()
+        loadingMoreEntries = false
         var subscriptionID: Int64?
         var folderID: Int64?
         switch expectedScope {
@@ -480,17 +504,21 @@ enum ListScope: Hashable {
         do {
             var all: [APIEntry] = []
             var cursor: String?
+            var pages = 0
             var seenCursors = Set<String>()
             let unreadOnly = app.readerSettings.showOnlyUnread && section.supportsUnreadFilter
-            repeat {
+            while pages < pagesToFetch {
                 let page = try await api.entries(view: view, cursor: cursor, direction: section.entryViewDirection,
-                                                 unreadOnly: unreadOnly, subscriptionID: subscriptionID, folderID: folderID)
+                                                 unreadOnly: unreadOnly, subscriptionID: subscriptionID, folderID: folderID,
+                                                 limit: Self.entriesPageSize)
                 guard app.session == expectedSession, (try? engine.snapshot().cursor?.generation) == generation,
                       !Task.isCancelled else { return }
                 all.append(contentsOf: page.entries ?? [])
+                pages += 1
                 cursor = page.nextCursor
                 if let cursor, !seenCursors.insert(cursor).inserted { throw APIError.invalidResponse }
-            } while cursor != nil && !Task.isCancelled
+                if cursor == nil { break }
+            }
             guard self.section == expected, listVisit == expectedVisit, app.loggedIn, app.session == expectedSession, !Task.isCancelled,
                   (section == .allArticles ? listScope : nil) == expectedScope else { return }
             try engine.mergeEntries(all, generation: generation)
@@ -499,14 +527,71 @@ enum ListScope: Hashable {
                 pendingListReload = nil
             }
             cachedPresentation = false
+            loadedPageCount = pages
+            nextPageCursor = cursor
             entries = keepingVisitedArticles(all)
+            listLoaded = true
         } catch is CancellationError {
         } catch {
             guard app.session == expectedSession, (try? engine.snapshot().cursor?.generation) == generation else { return }
+            nextPageCursor = nil
+            loadedPageCount = 0
+            listLoaded = true
             if ErrorPresentation.isConnection(error) {
                 do { try app.restoreCachedPresentation() }
                 catch { app.report(error) }
             }
+            app.report(error)
+        }
+    }
+
+    /// Fetch the next page at the end of the list on explicit request.
+    func requestMoreEntries() {
+        guard nextPageCursor != nil, !loadingMoreEntries else { return }
+        runTask("moreEntries") { [weak self] in
+            await self?.loadMoreEntries()
+        }
+    }
+
+    func loadMoreEntries() async {
+        guard let api = app.api, let engine = app.engine, let view = section.entryView,
+              let cursor = nextPageCursor, !loadingMoreEntries
+        else { return }
+        let expected = section
+        let expectedScope = section == .allArticles ? listScope : nil
+        let expectedSession = app.session
+        let expectedVisit = listVisit
+        guard let generation = try? engine.snapshot().cursor?.generation else { return }
+        var subscriptionID: Int64?
+        var folderID: Int64?
+        switch expectedScope {
+        case .feed(let id): subscriptionID = id
+        case .folder(let id): folderID = id
+        case nil: break
+        }
+        let unreadOnly = app.readerSettings.showOnlyUnread && section.supportsUnreadFilter
+        loadingMoreEntries = true
+        defer { if listVisit == expectedVisit { loadingMoreEntries = false } }
+        do {
+            let page = try await api.entries(view: view, cursor: cursor, direction: section.entryViewDirection,
+                                             unreadOnly: unreadOnly, subscriptionID: subscriptionID, folderID: folderID,
+                                             limit: Self.entriesPageSize)
+            guard app.session == expectedSession, app.loggedIn, !Task.isCancelled,
+                  (try? engine.snapshot().cursor?.generation) == generation,
+                  self.section == expected, listVisit == expectedVisit,
+                  (section == .allArticles ? listScope : nil) == expectedScope else { return }
+            if let next = page.nextCursor, next == cursor { throw APIError.invalidResponse }
+            let fresh = page.entries ?? []
+            try engine.mergeEntries(fresh, generation: generation)
+            var seen = Set(entries.map(\.id))
+            let additions = fresh.filter { seen.insert($0.id).inserted }
+            entries = keepingVisitedArticles(entries + additions)
+            nextPageCursor = page.nextCursor
+            loadedPageCount += 1
+        } catch is CancellationError {
+        } catch {
+            guard app.session == expectedSession, (try? engine.snapshot().cursor?.generation) == generation,
+                  self.section == expected, listVisit == expectedVisit else { return }
             app.report(error)
         }
     }
@@ -626,7 +711,8 @@ enum ListScope: Hashable {
                     case .done: belongs = state.shelf.value == .text("done")
                     case .frontPage, .feeds, .activity, .search: belongs = false
                     }
-                    return belongs ? try cachedEntry(entry, principal: app.principalID, engine: engine, state: state) : nil
+                    // One undecodable row is skipped rather than failing every addition.
+                    return belongs ? try? cachedEntry(entry, principal: app.principalID, engine: engine, state: state) : nil
                 }
                 if !additions.isEmpty {
                     entries = entries + additions
@@ -737,7 +823,7 @@ enum ListScope: Hashable {
         guard let entry = entries.first(where: { $0.id == target && !isGone($0) }), let engine = app.engine,
               app.principalID > 0 else { return }
         guard let generation = try? engine.snapshot().cursor?.generation else {
-            app.connectionNote = "Still syncing; try again in a moment."
+            app.setConnectionNote("Still syncing; try again in a moment.", .degraded)
             return
         }
         let state = effectiveState(of: entry)
@@ -1080,9 +1166,10 @@ enum ListScope: Hashable {
 
     /// Change a feed's cadence with an undoable step.
     func setCadence(_ feed: FeedInfo, _ cadence: String) {
-        let previous = feed.cadence
-        guard previous != cadence else { return }
-        app.setCadence(feed.id, cadence)
+        guard feed.cadence != cadence else { return }
+        // Undo returns to the server-confirmed value, not a previous
+        // optimistic edit that may never have been sent.
+        let previous = app.setCadence(feed.id, cadence) ?? feed.cadence
         guard let undoManager else { return }
         let session = app.session
         undoManager.registerUndo(withTarget: self) { window in
@@ -1208,7 +1295,7 @@ enum ListScope: Hashable {
                             // Never opened before: say so, and retry after the next successful sync.
                             guard self.selected == id else { throw error }
                             self.articleUnavailable = true
-                            app.connectionNote = ErrorPresentation.message(error)
+                            app.setConnectionNote(ErrorPresentation.message(error), .degraded)
                             return
                         }
                         article = saved
@@ -1225,7 +1312,7 @@ enum ListScope: Hashable {
                 self.imageOrigin = origin
                 self.offlineCopy = offline
                 if let contentError, ErrorPresentation.isConnection(contentError) {
-                    app.connectionNote = ErrorPresentation.message(contentError)
+                    app.setConnectionNote(ErrorPresentation.message(contentError), .offline)
                 }
                 if app.unreadMarks[id, default: 0] == self.unreadMarksAtOpen {
                     self.markSeen(entryID: id, entry: self.entries.first(where: { $0.id == id }))

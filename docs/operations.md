@@ -52,6 +52,11 @@ Configure your MCP client with the HTTPS app URL plus `/mcp` and the token as a 
 
 ## Backups and restore
 
+Compose sets `PGDATA` to the existing `/var/lib/postgresql/data` mount. If you
+used a different data directory, verify the active volume and back it up
+before updating. Changing the path does not upgrade a PostgreSQL cluster.
+Use a dump and restore or `pg_upgrade` for a major version change.
+
 Compose's backup service dumps its Postgres database on startup and every 24 hours, retaining 14 successful custom-format dumps by default. `EARNEST_BACKUP_KEEP` and `EARNEST_BACKUP_VOLUME` change retention and location. If `EARNEST_DATABASE_URL` targets an external database, arrange separate backups and restore for it: these scripts target Compose Postgres. Copy dumps off host and protect them along with the original `EARNEST_SECRET_KEY` and any VAPID keys.
 
 Test recovery periodically on a separate disposable stack and database, never by overwriting production. Stop all other applications and notification workers using the target database, copy in the original secret and a dump, then from that stack's checkout run:
@@ -61,7 +66,7 @@ scripts/restore.sh /path/to/earnest-backup.dump
 docker compose up -d earnest
 ```
 
-The script stops Earnest, restores with `pg_restore` and rotates the generation before the app can restart. If restore or rotation fails, leave the app stopped and investigate. Verify users and entries, and that clients bootstrap again under the new generation. In the web app's Notifications screen, select **Release current notifications** after checking the restore. Delivery is withheld until that action; pending notifications restored from the old generation remain withheld permanently. Reissue any wanted message as a new operation. See [sync](sync.md#restore-and-notification-delivery). This procedure must be tested in your own environment before relying on the backups.
+The script stops Earnest and the backup service, restores with `pg_restore`, and rotates the generation against Compose's Postgres even when the app uses an external `EARNEST_DATABASE_URL`. After a successful rotation it restarts only the backup service. If restore or rotation fails, leave Earnest stopped and the backup service stopped, and investigate. Verify users and entries, and that clients bootstrap again under the new generation. In the web app's Notifications screen, select **Release current notifications** after checking the restore. Delivery is withheld until that action; pending notifications restored from the old generation remain withheld permanently. Reissue any wanted message as a new operation. See [sync](sync.md#restore-and-notification-delivery). This procedure must be tested in your own environment before relying on the backups.
 
 ## Updates, metrics and logs
 
@@ -75,7 +80,7 @@ Earnest sends API keys, tokens, feed passwords, webhook signatures and other cre
 
 The same rule covers a feed URL whose query gives a value to a parameter named `token`, `access_token`, `auth_token`, `api_token`, `feed_token`, `rss_token`, `private_token`, `wltoken`, `key`, `api_key`, `auth_key`, `feed_key`, `rss_key`, `auth`, `secret`, `password`, `passwd`, `passkey` or `torrent_pass`. Case, `-` and `_` don't matter. It is checked on every redirect too, so an HTTPS feed that redirects such a URL to HTTP fails. Earnest can't recognise secrets in URL paths or under other names: use HTTPS for those feeds. Article, image and icon URLs are not checked, because their tokens are the publisher's.
 
-An entry that is missing or removed does not stop Earnest from starting. An LLM provider with a key on that URL is disabled along with the features routed to it, and logs `LLM provider disabled`. As with any disabled task, rules that need it do not match articles arriving meanwhile, and those articles are not replayed. Saving a token, feed password or webhook there is refused, and so is subscribing to a feed URL with such a secret. One saved earlier fails when it is used: a feed shows why in its health, and a webhook is disabled after five failed deliveries, which discards its pending ones. Use HTTPS, or add the entry and restart, then enable the webhook again.
+An endpoint that is missing or removed does not stop Earnest from starting. An LLM provider with a key on that URL is disabled along with the features routed to it, and logs `LLM provider disabled`. As with any disabled task, rules that need it do not match articles arriving meanwhile, and those articles are not replayed. Saving a token, feed password or webhook there is refused, and so is subscribing to a feed URL with such a secret. One saved earlier fails when it is used: a feed shows why in its health, and a webhook is disabled after five failed deliveries, which discards its pending ones. Use HTTPS, or add the endpoint and restart, then enable the webhook again.
 
 The media worker also fetches through the outbound client. For each subscribed feed it reads the site's home page and icon about once a month, or weekly while the site offers none. For each new article with an image, it downloads up to three candidate images. It stores a 64-pixel icon per feed and a 192-pixel square thumbnail per article in Postgres, a few kilobytes each. Backups include them. Retention deletes an article's thumbnail with its body; a feed's icon stays with the feed. After an upgrade it also covers articles from the previous seven days.
 

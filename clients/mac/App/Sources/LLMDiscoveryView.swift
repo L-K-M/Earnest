@@ -135,6 +135,9 @@ func llmCapabilitySummary(_ model: APIDiscoveredModel) -> String {
         .onChange(of: settings.draft.providers.map(\.id)) { _, ids in
             if !ids.contains(target.providerID) { dismiss() }
         }
+        .onDisappear {
+            settings.cancelProviderTasks(providerID: target.providerID)
+        }
     }
 
     // MARK: - Catalogue browsing

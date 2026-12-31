@@ -128,7 +128,7 @@ function ProviderForm({provider, config}: {provider: IntegrationProvider; config
 export function SendActions({entryID, onNotify}: {entryID: number; onNotify?: (message: string) => void}) {
   const online = useOnline()
   const alive = useAlive()
-  const settings = useQuery({queryKey: ['integrations'], queryFn: ({signal}) => request<IntegrationSettings>('/v1/integrations', {signal})})
+  const settings = useQuery({queryKey: ['integrations'], staleTime: 30_000, queryFn: ({signal}) => request<IntegrationSettings>('/v1/integrations', {signal})})
   const [error, setError] = useState('')
   const [sending, setSending] = useState<IntegrationProvider | null>(null)
   const configured = settings.data ? providers.filter(provider => settings.data?.[provider]?.url) : []

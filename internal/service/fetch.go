@@ -68,6 +68,7 @@ func (s *Service) ClaimDueFeeds(ctx context.Context, now time.Time, limit int, l
 			if err := rows.Scan(&f.FeedID, &f.URL, &f.FetchURL, &f.ETag, &f.LastModified, &encrypted, &seconds, &f.LeaseUntil, &failures, &private, &extract); err != nil {
 				return fmt.Errorf("scan feed lease: %w", err)
 			}
+			f.Private = private
 			f.Extract = ExtractNone
 			if extract {
 				f.Extract = ExtractAlways
@@ -347,10 +348,13 @@ func (s *Service) RecordFetch(ctx context.Context, outcome FetchOutcome) (Ingest
 				summary.Updated++
 				continue
 			}
-			if p.datedByUpdate && pub != nil {
+			if pub != nil && (p.datedByUpdate || p.item.PublishedAt == nil) {
 				// The date first stored stays: an edit moves <updated>, not
 				// the article's publication, so it never returns to Today,
 				// and the posting cadence does not count it as a new post.
+				// A feed that stops sending any date does not null it either:
+				// the article keeps its publication time instead of falling
+				// back to first_seen_at.
 				p.item.PublishedAt = pub
 				outcome.Items[i].PublishedAt = pub
 			}

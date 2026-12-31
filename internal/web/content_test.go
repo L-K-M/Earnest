@@ -48,8 +48,12 @@ func TestAppPolicyAndFallback(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d", w.Code)
 	}
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-src https://content.example") {
-		t.Fatalf("CSP = %q", w.Header().Get("Content-Security-Policy"))
+	policy := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(policy, "frame-src https://content.example") {
+		t.Fatalf("CSP = %q", policy)
+	}
+	if !strings.Contains(policy, "media-src 'self' http: https:") {
+		t.Fatalf("CSP does not permit enclosure playback: %q", policy)
 	}
 }
 
@@ -193,7 +197,7 @@ func TestContentScriptHashMatchesScript(t *testing.T) {
 	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, want) {
 		t.Fatalf("CSP = %q, want %q", policy, want)
 	}
-	if !strings.Contains(script, `const app="https://app.example"`) || strings.Count(script, "postMessage(") != 2 || strings.Count(script, ",app)") != 2 {
+	if !strings.Contains(script, `const app="https://app.example"`) || strings.Count(script, "postMessage(") != 4 || strings.Count(script, ",app)") != 4 {
 		t.Fatalf("script must post only to the app origin: %q", script)
 	}
 	// Space on a focused summary must still open its details.
@@ -203,6 +207,10 @@ func TestContentScriptHashMatchesScript(t *testing.T) {
 	// Shift with arrows, Home, End or Page keys must still extend a selection.
 	if !strings.Contains(script, `if(e.shiftKey&&k!==" "&&scroll.has(k))return;`) {
 		t.Fatalf("script must leave selection keys alone: %q", script)
+	}
+	// Same-document footnote links scroll the pane and move focus.
+	if !strings.Contains(script, `closest('a[href^="#"]')`) || !strings.Contains(script, `scrollIntoView({block:"start"})`) {
+		t.Fatalf("script must scroll fragment links into view: %q", script)
 	}
 }
 
@@ -321,13 +329,23 @@ func TestFrameScriptBindsMessagesToTheHostNonce(t *testing.T) {
 		// Every message echoes it, and keys typed into the article's own
 		// form controls never leave the frame.
 		`input,textarea,select,[contenteditable]`,
+		`repeat:e.repeat`,
+		// Commands from the reader are accepted only from the app's own
+		// parent window and never carry or check the reply nonce.
+		`e.source!==parent||e.origin!==app`,
+		`earnest:"anchor"`,
+		`earnest:"restored"`,
+		`m.shift`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Fatalf("frameScript() = %q, want it to contain %q", js, want)
 		}
 	}
-	if got := strings.Count(js, "nonce:n"); got != 2 {
-		t.Fatalf("frameScript() echoes the nonce %d times, want 2: %q", got, js)
+	if strings.Contains(js, "m.nonce") {
+		t.Fatalf("frameScript() must not check a nonce on commands: %q", js)
+	}
+	if got := strings.Count(js, "nonce:n"); got != 4 {
+		t.Fatalf("frameScript() echoes the nonce %d times, want 4: %q", got, js)
 	}
 }
 
@@ -344,5 +362,27 @@ func TestFrameNonceAcceptsOnlyBoundedTokens(t *testing.T) {
 		if got := frameNonce(r); got != tc.want {
 			t.Fatalf("frameNonce(%q) = %q, want %q", tc.query, got, tc.want)
 		}
+	}
+}
+
+// Content pages must only ever be framed by the app origin: the CSP's
+// frame-ancestors names exactly that origin, on article pages and on the
+// public notice pages alike.
+func TestContentFrameAncestors(t *testing.T) {
+	w := newContentRecorder(t, "")
+	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors https://app.example") {
+		t.Fatalf("article CSP = %q", policy)
+	}
+	nw := httptest.NewRecorder()
+	c := &Content{appOrigin: "https://app.example"}
+	c.notice(nw, httptest.NewRequest(http.MethodGet, "/content/1", nil), http.StatusGone, "Expired", "Reopen.")
+	if policy := nw.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors https://app.example") {
+		t.Fatalf("notice CSP = %q", policy)
+	}
+	// Without an app origin the directive is omitted, never malformed.
+	ew := httptest.NewRecorder()
+	(&Content{}).notice(ew, httptest.NewRequest(http.MethodGet, "/content/1", nil), http.StatusGone, "Expired", "Reopen.")
+	if policy := ew.Header().Get("Content-Security-Policy"); strings.Contains(policy, "frame-ancestors") {
+		t.Fatalf("empty-origin notice CSP = %q", policy)
 	}
 }

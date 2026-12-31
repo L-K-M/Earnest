@@ -140,8 +140,17 @@ public struct SyncReport: Sendable {
     }
 
     /// Reconnect with the persisted cursor. Every connection's initial hint closes the offline gap.
-    public func runEvents(onSync: @escaping @MainActor (SyncReport) async -> Void = { _ in }) async throws {
+    /// A stream that closes or fails at once backs off exponentially up to
+    /// `backoff.cap`, so a closing proxy cannot cause a perpetual request
+    /// loop; a healthy stream resets the backoff. Authentication errors stay
+    /// terminal. `sleep` and `now` are injectable for tests.
+    public func runEvents(onSync: @escaping @MainActor (SyncReport) async -> Void = { _ in },
+                          backoff: ReconnectBackoff = ReconnectBackoff(),
+                          sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                          now: @Sendable () -> Date = Date.init) async throws {
+        var backoff = backoff
         while !Task.isCancelled {
+            let started = now()
             do {
                 let cursor = try engine.snapshot().cursor
                 let text = cursor.map { "\($0.generation):\($0.rev)" }
@@ -156,7 +165,10 @@ public struct SyncReport: Sendable {
                     await onSync(report)
                 } else if isAuthenticationError(error) { throw error }
             }
-            try await Task.sleep(for: .seconds(3))
+            if backoff.wasHealthy(started: started, now: now()) {
+                backoff.reset()
+            }
+            try await sleep(backoff.next())
         }
     }
 

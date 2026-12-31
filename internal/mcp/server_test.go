@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/L-K-M/Earnest/internal/outbound"
 	"github.com/L-K-M/Earnest/internal/service"
+	"github.com/L-K-M/Earnest/internal/store"
 	"github.com/L-K-M/Earnest/internal/store/storetest"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -43,6 +45,7 @@ func (d denyResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr
 }
 
 type fixture struct {
+	db         *store.Store
 	pipeline   service.Actor
 	svc        *service.Service
 	auth       *service.Auth
@@ -72,7 +75,7 @@ func newFixture(t *testing.T, template *storetest.Template) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fixture{svc: svc, auth: auth, human: human}
+	f := &fixture{db: db, svc: svc, auth: auth, human: human}
 	pipeline := service.Actor{UserID: human.UserID, Kind: service.PrincipalPipeline, Via: service.CredentialInternal, Scopes: []service.Scope{service.ScopeAnnotationsWrite}}
 	if err := db.Pool().QueryRow(ctx, "INSERT INTO principals(user_id,kind,name) VALUES($1,'pipeline','Summarizer') RETURNING id", human.UserID).Scan(&pipeline.PrincipalID); err != nil {
 		t.Fatal(err)
@@ -534,6 +537,19 @@ func TestToolErrorPrivacy(t *testing.T) {
 		if got := safeToolError(domain); !errors.Is(got, domain) {
 			t.Fatalf("lost domain error: %v", got)
 		}
+	}
+}
+
+// Tool content must carry the actionable message only: no transaction wrapper,
+// no sentinel suffix, and errors.Is must still find the domain sentinel.
+func TestToolErrorMessageIsClean(t *testing.T) {
+	err := fmt.Errorf("transaction: %w", fmt.Errorf("stale database generation: fetch the current one: %w", service.ErrGone))
+	got := safeToolError(err)
+	if !errors.Is(got, service.ErrGone) {
+		t.Fatalf("lost domain error: %v", got)
+	}
+	if got.Error() != "stale database generation: fetch the current one" {
+		t.Fatalf("tool message = %q, want the clean detail", got.Error())
 	}
 }
 

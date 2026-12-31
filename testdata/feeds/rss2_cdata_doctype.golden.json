@@ -1,0 +1,33 @@
+{
+  "feed": {
+    "title": "Example digest",
+    "site_url": "https://example.com/",
+    "feed_url": "https://example.test/feed.xml",
+    "language": "",
+    "icon_url": ""
+  },
+  "items": [
+    {
+      "guid": "https://example.com/full-page",
+      "url": "https://example.com/full-page",
+      "title": "Full HTML page in CDATA",
+      "author": "",
+      "summary_html": "\n\u003ctitle\u003eignored\u003c/title\u003e\n\u003cp\u003eThis article embeds a whole page, doctype included.\u003c/p\u003e\n",
+      "content_html": "\u003cp\u003eBody text survives.\u003c/p\u003e\u003ca href=\"https://example.com/x\"\u003elink\u003c/a\u003e",
+      "language": "",
+      "identity": "b0952101a72c680e2574734bd6cac6be1e287ba0b55a6ccb3e860c0d6c7bb1d4",
+      "content_hash": "b98edd21dfe15ae917cca51585648a885b6ca029281a438d60d2aa2ff2cee644"
+    },
+    {
+      "guid": "https://example.com/escaped",
+      "url": "https://example.com/escaped",
+      "title": "Escaped HTML body",
+      "author": "",
+      "summary_html": "\u003cp\u003eEscaped \u003cb\u003emarkup\u003c/b\u003e and a \u0026lt; b comparison.\u003c/p\u003e",
+      "content_html": "",
+      "language": "",
+      "identity": "78b84c956b05f23567e52a2923e0472e386cf3eb189640370bf2f5e26e99aa90",
+      "content_hash": "48832adb03f3c4c1dbe65c5e899bcc7bf93f0ea88aeb6d5e7fc34bfd6ab9d595"
+    }
+  ]
+}

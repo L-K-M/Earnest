@@ -1,4 +1,5 @@
 import type {components} from './api.generated'
+import type {KeptCandidate} from './keptPick'
 export type Entry = components['schemas']['Entry']
 export type EntryState = components['schemas']['State']
 export type Subscription = components['schemas']['Subscription']
@@ -10,6 +11,10 @@ export type ReaderActions = {
   state: (entry: Entry) => EntryState
   // Counts this tab's deliberate read and unread choices for the entry.
   seenChoices?: (entry: Entry) => number
+  // Kept articles as the device's local sync copy knows them, for the reread
+  // pick at the end of a list. Optional: surfaces without a sync copy (tests,
+  // embedded views) simply do not offer the pick.
+  keptCandidates?: () => KeptCandidate[]
   act: (entry: Entry, register: Register, value: Value, kind?: 'explicit' | 'passive') => Promise<void>
 }
 export function viewKey(view: View): string { return `${view.kind}${view.id === undefined ? '' : `:${view.id}`}` }
@@ -93,7 +98,7 @@ export function newestFirst(entries: Entry[]): Entry[] {
 export function shortcutsAllowed(target: EventTarget | null, enabled: boolean): boolean {
   if (!enabled || !(target instanceof Element)) return false
   // Keys pressed in an open menu belong to the menu.
-  return !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], dialog[open]')
+  return !target.closest('input, textarea, select, audio, video, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], dialog[open]')
 }
 export function isMarkUnreadShortcut(event: KeyboardEvent): boolean {
   return event.key === 'u' || (event.shiftKey && event.key === 'U')

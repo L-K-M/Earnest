@@ -4,7 +4,7 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import type { ClientSnapshot } from "./client.js";
-import { IdbSyncStore, type SnapshotDelta } from "./store.js";
+import { IdbSyncStore, StorageError, type SnapshotDelta } from "./store.js";
 import { emptyEntry, initialState, type Entry, type SyncObject } from "./types.js";
 
 let databases = 0;
@@ -134,6 +134,23 @@ describe("IdbSyncStore", () => {
     expect((await neighbour.load())?.entries.map((e) => e.id)).toEqual([4n]);
   });
 
+  it("drops the raw entry copies and keeps every other record", async () => {
+    const name = freshName();
+    const one = new IdbSyncStore(name, "one");
+    const two = new IdbSyncStore(name, "two");
+    const subscriptionCopy: [string, { title: string }] = ["subscription:1", { title: "Feed" }];
+    const full = (): ClientSnapshot => {
+      const base = snapshot([1n, 2n, 3n], 1);
+      return { ...base, rawItems: [...(base.rawItems ?? []), subscriptionCopy] };
+    };
+    await one.save(full());
+    await two.save(full());
+    await one.dropRawEntries();
+    expect(normalize(await one.load())).toEqual(normalize({ ...full(), rawItems: [subscriptionCopy] }));
+    expect(normalize(await two.load())).toEqual(normalize(full()));
+    expect(await one.loadVersion()).toBe(1);
+  });
+
   it("moves the cache while an older tab is open and keeps its rollback outbox current", async () => {
     const name = freshName();
     const device = "principal:1";
@@ -176,7 +193,9 @@ describe("IdbSyncStore", () => {
     const saved = snapshot([1n], 1);
     await store.save(saved);
     const broken = { ...entry(2n), title: (() => "not cloneable") as unknown as string };
-    await expect(store.saveDelta(delta(saved, { entries: { put: [entry(3n), broken], remove: [1n] }, version: 2 }))).rejects.toThrow();
+    const failure = await store.saveDelta(delta(saved, { entries: { put: [entry(3n), broken], remove: [1n] }, version: 2 })).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(StorageError);
+    expect((failure as StorageError).readerMessage).toBe("Browser storage could not save the change.");
     expect(normalize(await store.load())).toEqual(normalize(saved));
     expect(await store.loadVersion()).toBe(1);
   });

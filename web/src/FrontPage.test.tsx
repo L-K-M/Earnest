@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import {useState} from 'react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import type {Entry, EntryState, ReaderActions} from './reader'
 import type {FrontPage as FrontPageData, FrontStory} from './front'
+import {newStoryCount} from './front'
 import {request} from './request'
+import {longDate, longDay, updatedLabel} from './format'
 import {FrontPage} from './FrontPage'
 import {frontCacheKey} from './front-store'
 
@@ -45,11 +48,14 @@ function page(revision: string, stories: FrontStory[], name = 'Across your feeds
 }
 
 let current: FrontPageData
+let subscriptions: {id: number; deleted: boolean}[] = [{id: 8, deleted: false}]
 beforeEach(() => {
   current = page('rev-1', [story('entry:1', 'Lead story'), story('entry:2', 'Second story')])
+  subscriptions = [{id: 8, deleted: false}]
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/front-page?period=daily') return current
     if (path === '/v1/front-page?period=weekly') return {...current, period: 'weekly'}
+    if (path === '/v1/subscriptions') return subscriptions
     throw new Error(`Unexpected request: ${path}`)
   })
 })
@@ -61,8 +67,12 @@ function mount(period: 'daily' | 'weekly' = 'daily', userID = 1, actions?: Reade
   const onOpen = vi.fn()
   const onSelect = vi.fn()
   const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
-  const view = render(<QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" /></QueryClientProvider>)
-  return {client, onOpen, onSelect, write, actions: reader, container: view.container}
+  const element = () => <QueryClientProvider client={client}><FrontPage period={period} userID={userID} actions={reader} selected={null} onSelect={onSelect} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={true} reading={false} /></QueryClientProvider>
+  const view = render(element())
+  // The 30-second poll re-renders the page; rerender stands in for it. A
+  // fresh element each time: React bails out on an identical reference.
+  const rerender = () => view.rerender(element())
+  return {client, onOpen, onSelect, write, actions: reader, container: view.container, rerender}
 }
 
 describe('front page rendering', () => {
@@ -99,10 +109,74 @@ describe('front page rendering', () => {
     })
   })
 
-  it('shows the attributed excerpt when there is no cached summary', async () => {
+  it('shows the excerpt once, without repeating the byline as an attribution', async () => {
     mount()
     expect(await screen.findAllByText('An attributed excerpt.')).toHaveLength(2)
-    expect(screen.getAllByText('Excerpt from Lead Source')).toHaveLength(2)
+    expect(screen.queryByText(/Excerpt from/)).toBeNull()
+  })
+
+  it('sets a newspaper dateline and a clock-only updated line', async () => {
+    mount()
+    await screen.findByText('Lead story')
+    const dateline = document.querySelector('.front-date time')!
+    // The dateline names the day, not the clock; the full timestamp stays in
+    // the title. The updated line repeats neither the date nor the year.
+    expect(dateline.textContent).toBe(longDay('2026-11-12T10:00:00Z'))
+    expect(dateline.textContent).not.toBe(longDate('2026-11-12T10:00:00Z'))
+    expect(dateline.getAttribute('title')).toBe(longDate('2026-11-12T10:00:00Z'))
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(updatedLabel(updated.getAttribute('dateTime')!))
+    expect(updated.textContent).not.toContain('2026')
+  })
+
+  it('names the weekday for a stored page from yesterday', async () => {
+    const yesterday = new Date(Date.now() - 86_400_000)
+    localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: yesterday.toISOString()}))
+    vi.mocked(request).mockRejectedValue(new Error('Offline'))
+    online.value = false
+    mount()
+    await screen.findByText('Cached story')
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(updatedLabel(yesterday.toISOString()))
+    expect(updated.textContent).toContain(yesterday.toLocaleDateString(undefined, {weekday: 'long'}))
+    expect(updated.textContent).not.toBe(yesterday.toLocaleTimeString(undefined, {timeStyle: 'short'}))
+  })
+
+  it('names the date for a stored page from last week', async () => {
+    const lastWeek = new Date(Date.now() - 10 * 86_400_000)
+    localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: lastWeek.toISOString()}))
+    vi.mocked(request).mockRejectedValue(new Error('Offline'))
+    online.value = false
+    mount()
+    await screen.findByText('Cached story')
+    const updated = document.querySelector('.front-updated time')!
+    expect(updated.textContent).toBe(updatedLabel(lastWeek.toISOString()))
+    expect(updated.textContent).toContain(lastWeek.toLocaleDateString(undefined, {month: 'short', day: 'numeric'}))
+  })
+
+  it('names the day once midnight passes while the page is open', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 10, 12, 23, 55))
+      const stored = new Date(2026, 10, 12, 23, 30)
+      localStorage.setItem(frontCacheKey(1, 'daily'), JSON.stringify({page: page('rev-cached', [story('entry:15', 'Cached story')]), updated_at: stored.toISOString()}))
+      vi.mocked(request).mockRejectedValue(new Error('Offline'))
+      online.value = false
+      const {rerender} = mount()
+      await act(async () => {})
+      // Same day: the clock time only, no weekday.
+      let updated = document.querySelector('.front-updated time')!
+      expect(updated.textContent).toBe(updatedLabel(stored.toISOString(), new Date(2026, 10, 12, 23, 55)))
+      expect(updated.textContent).not.toContain(',')
+      // Midnight passes; the next render (the poll drives these) names the
+      // day the paper was loaded.
+      vi.setSystemTime(new Date(2026, 10, 13, 0, 5))
+      act(() => rerender())
+      updated = document.querySelector('.front-updated time')!
+      expect(updated.textContent).toContain(stored.toLocaleDateString(undefined, {weekday: 'long'}))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders a cached summary with provenance and expandable passages', async () => {
@@ -159,7 +233,7 @@ describe('front page rendering', () => {
 
   it('renders text only when the picture is absent or fails', async () => {
     current = page('rev-1', [story('entry:9', 'No picture', {image_url: undefined})])
-    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" /></QueryClientProvider>)
+    const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}><FrontPage period="daily" userID={1} actions={{act: vi.fn(), state: value => value.state}} selected={null} onSelect={vi.fn()} onOpen={vi.fn()} since="" sessionStart="" font="serif" shortcuts={true} reading={false} /></QueryClientProvider>)
     await screen.findByText('No picture')
     expect(container.querySelector('img.front-image')).toBeNull()
     cleanup()
@@ -171,6 +245,23 @@ describe('front page rendering', () => {
     expect(image?.getAttribute('src')).toBe('/v1/entries/10/image?v=hash')
     fireEvent.error(image!)
     await waitFor(() => expect(brokenContainer.querySelector('img.front-image')).toBeNull())
+  })
+
+  it('keeps section ids distinct when two names sanitize alike', async () => {
+    current = {
+      ...page('rev-1', []),
+      sections: [
+        {name: 'World News', stories: [story('entry:1', 'First story')]},
+        {name: 'World-News', stories: [story('entry:2', 'Second story')]},
+      ],
+    }
+    mount()
+    await screen.findByText('First story')
+    const sections = [...document.querySelectorAll('.front-section')]
+    expect(sections).toHaveLength(2)
+    const ids = sections.map(section => section.getAttribute('aria-labelledby'))
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids) expect(document.getElementById(id!)).not.toBeNull()
   })
 })
 
@@ -229,11 +320,60 @@ describe('front page opening and refresh', () => {
     current = page('rev-2', [story('entry:14', 'New coverage')])
     await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
     await waitFor(() => expect(screen.getByText('New coverage available')).toBeTruthy())
+    expect(screen.getByText('· 1 new story')).toBeTruthy()
     expect(screen.queryByText('New coverage')).toBeNull()
     expect(screen.getByText('Old coverage')).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', {name: 'Refresh'}).at(-1)!)
     await screen.findByText('New coverage')
     expect(screen.queryByText('Old coverage')).toBeNull()
+  })
+
+  it('counts the new stories beside the refresh offer', async () => {
+    current = page('rev-1', [story('entry:21', 'Kept story')])
+    const {client} = mount()
+    await screen.findByText('Kept story')
+    current = page('rev-2', [story('entry:21', 'Kept story'), story('entry:22', 'Fresh one'), story('entry:24', 'Fresh two')])
+    await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
+    await waitFor(() => expect(screen.getByText('· 2 new stories')).toBeTruthy())
+    expect(screen.getByText('New coverage available')).toBeTruthy()
+  })
+
+  it('keeps the plain offer when a new revision brings no new story', async () => {
+    current = page('rev-1', [story('entry:25', 'Same story')])
+    const {client} = mount()
+    await screen.findByText('Same story')
+    current = page('rev-2', [story('entry:25', 'Same story')])
+    await act(async () => {await client.refetchQueries({queryKey: ['front', 1, 'daily']})})
+    await waitFor(() => expect(screen.getByText('New coverage available')).toBeTruthy())
+    expect(screen.queryByText(/· \d+ new/)).toBeNull()
+  })
+
+  it('applies waiting coverage even mid-fetch, ends the highlight and keeps focus', async () => {
+    current = page('rev-1', [story('entry:13', 'Old coverage')])
+    const {client} = mount()
+    await screen.findByText('Old coverage')
+    // Let the mount-time masthead focus settle before the button takes it.
+    await waitFor(() => expect(document.activeElement?.classList.contains('front-title')).toBe(true))
+    current = page('rev-2', [story('entry:14', 'New coverage')])
+    await act(async () => { await client.refetchQueries({queryKey: ['front', 1, 'daily']}) })
+    await screen.findByText('New coverage available')
+    // A background fetch starts and never settles: the button must still work.
+    vi.mocked(request).mockImplementation(() => new Promise(() => {}))
+    void client.refetchQueries({queryKey: ['front', 1, 'daily']})
+    await waitFor(() => expect(document.querySelector('.front-updating')?.textContent).toBe('Updating…'))
+    const button = screen.getByRole('button', {name: 'Refresh'}) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    expect(button.className).toContain('front-refresh-waiting')
+    button.focus()
+    fireEvent.click(button)
+    await screen.findByText('New coverage')
+    expect(screen.queryByText('Old coverage')).toBeNull()
+    // The highlight ends, the status slot no longer offers coverage, the
+    // button stays enabled, and the pressed button keeps the focus.
+    expect(button.className).not.toContain('front-refresh-waiting')
+    expect(button.disabled).toBe(false)
+    expect(document.querySelector('.front-updating')?.textContent).not.toBe('New coverage available')
+    expect(document.activeElement).toBe(button)
   })
 
   // On first run the page loads before the first fetches land. An empty page
@@ -267,5 +407,207 @@ describe('front page opening and refresh', () => {
     mount('daily', 2)
     await screen.findByText('No stories in this window')
     expect(screen.queryByText('Private cached story')).toBeNull()
+  })
+})
+
+describe('newStoryCount', () => {
+  it('counts only the stories the waiting edition adds, ignoring re-ranking', () => {
+    const displayed = page('rev-1', [story('entry:1', 'A'), story('entry:2', 'B')])
+    expect(newStoryCount(displayed, page('rev-2', [story('entry:2', 'B'), story('entry:1', 'A')]))).toBe(0)
+    expect(newStoryCount(displayed, page('rev-2', [story('entry:3', 'C'), story('entry:1', 'A')]))).toBe(1)
+    expect(newStoryCount(displayed, page('rev-2', []))).toBe(0)
+    expect(newStoryCount(page('rev-1', []), page('rev-2', [story('entry:4', 'D')]))).toBe(1)
+  })
+})
+
+describe('keyboard movement', () => {
+  function mountKeyboard(shortcuts = true, reading = false) {
+    const onOpen = vi.fn()
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    function Harness() {
+      const [selected, setSelected] = useState<Entry | null>(null)
+      return <FrontPage period="daily" userID={1} actions={{act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false}} selected={selected} onSelect={setSelected} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={shortcuts} reading={reading} />
+    }
+    const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    return {onOpen, container: view.container}
+  }
+  function headlineLinks(container: HTMLElement) {
+    return [...container.querySelectorAll<HTMLElement>('.front-story')].map(article => article.querySelector<HTMLElement>('.front-headline a')!)
+  }
+  it('moves through stories with j and k, focusing each headline link', async () => {
+    const {container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    const links = headlineLinks(container)
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(links[0])
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(links[1])
+    fireEvent.keyDown(document.body, {key: 'k'})
+    expect(document.activeElement).toBe(links[0])
+  })
+  it('opens the selected story with o', async () => {
+    const {onOpen, container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(document.body, {key: 'j'})
+    fireEvent.keyDown(document.body, {key: 'o'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 2}))
+    expect(headlineLinks(container).length).toBeGreaterThan(1)
+  })
+  it('opens the next story in place while one is being read', async () => {
+    const {onOpen} = mountKeyboard(true, true)
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+  it('ignores a held key for opening but keeps it for movement', async () => {
+    const {onOpen, container} = mountKeyboard()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'o', repeat: true})
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'j', repeat: true})
+    expect(document.activeElement).toBe(headlineLinks(container)[0])
+  })
+  it('does not move when single-key shortcuts are off', async () => {
+    mountKeyboard(false)
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
+describe('keyboard story actions', () => {
+  function mountActions(shortcutsOrActions: boolean | Partial<ReaderActions> = true, reading = false) {
+    const actions: ReaderActions = typeof shortcutsOrActions === 'object'
+      ? {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false, ...shortcutsOrActions}
+      : {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false}
+    const shortcuts = typeof shortcutsOrActions === 'boolean' ? shortcutsOrActions : true
+    const onOpen = vi.fn()
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    function Harness() {
+      const [selected, setSelected] = useState<Entry | null>(null)
+      return <FrontPage period="daily" userID={1} actions={actions} selected={selected} onSelect={setSelected} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={shortcuts} reading={reading} />
+    }
+    const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    return {actions, onOpen, container: view.container, unmount: view.unmount}
+  }
+  function selectFirst(container: HTMLElement) {
+    fireEvent.keyDown(document.body, {key: 'j'})
+    const id = Number(container.querySelector<HTMLElement>('.front-story')!.dataset.entry)
+    return id
+  }
+  it('archives, snoozes, stars and marks the selected story read', async () => {
+    let later = false
+    const act = vi.fn(async (_entry: Entry, register: Parameters<ReaderActions['act']>[1], value: Parameters<ReaderActions['act']>[2]) => {
+      if (register === 'shelf' && (value === 'later' || value === 'none')) later = value === 'later'
+    })
+    const {actions, container} = mountActions({state: () => state('unseen', later ? 'later' : 'none'), act})
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+    fireEvent.keyDown(document.body, {key: 's'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'later')
+    fireEvent.keyDown(document.body, {key: 's'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'none')
+    fireEvent.keyDown(document.body, {key: 'f'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'kept', true)
+    fireEvent.keyDown(document.body, {key: 'm'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+  })
+  it('marks the selected story unread with u and Shift+U, but leaves them to the app while reading', async () => {
+    const {actions, container, unmount} = mountActions()
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'u'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+    fireEvent.keyDown(document.body, {key: 'U', shiftKey: true})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+    expect(actions.act).toHaveBeenCalledTimes(2)
+    unmount()
+    const reading = mountActions(true, true)
+    await screen.findByText('Lead story')
+    selectFirst(reading.container)
+    fireEvent.keyDown(document.body, {key: 'u'})
+    expect(reading.actions.act).not.toHaveBeenCalled()
+  })
+  it('opens the original story in a new tab with v', async () => {
+    const open = vi.fn()
+    const original = window.open
+    window.open = open
+    try {
+      const {container} = mountActions()
+      await screen.findByText('Lead story')
+      const id = selectFirst(container)
+      fireEvent.keyDown(document.body, {key: 'v'})
+      expect(open).toHaveBeenCalledWith(`https://example.test/${id}`, '_blank', 'noopener,noreferrer')
+    } finally {
+      window.open = original
+    }
+  })
+  it('opens the selection with Enter, but leaves Enter to focused controls', async () => {
+    const {onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    selectFirst(container)
+    const button = container.querySelector<HTMLElement>('.front-refresh button') ?? container.querySelector<HTMLElement>('button')!
+    button.focus()
+    fireEvent.keyDown(button, {key: 'Enter'})
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'Enter'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+  it('ignores actions with nothing selected, held keys, modifiers, composition and media keys', async () => {
+    const {actions, container} = mountActions()
+    await screen.findByText('Lead story')
+    for (const key of ['e', 's', 'f', 'm', 'u', 'v', 'Enter']) fireEvent.keyDown(document.body, {key})
+    expect(actions.act).not.toHaveBeenCalled()
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e', repeat: true})
+    fireEvent.keyDown(document.body, {key: 'e', ctrlKey: true})
+    fireEvent.keyDown(document.body, {key: 'MediaPlay'})
+    expect(actions.act).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'e'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+  })
+  it('surfaces a failed action and recovers after the next save', async () => {
+    const failing = vi.fn<ReaderActions['act']>().mockRejectedValueOnce(new Error('The server refused the change.')).mockResolvedValue(undefined)
+    const {container} = mountActions({act: failing})
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e'})
+    await screen.findByRole('alert')
+    expect(screen.getByRole('alert').textContent).toContain('The server refused the change.')
+    fireEvent.keyDown(document.body, {key: 'e'})
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(failing).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+  })
+})
+
+describe('the empty paper', () => {
+  it('offers import and subscribe instead of blaming the window when no feeds exist', async () => {
+    subscriptions = []
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No feeds, no news.')).toBeTruthy()
+    expect(screen.queryByText('No stories in this window')).toBeNull()
+    const opml = screen.getByRole('link', {name: 'Import an OPML file'})
+    const subscribe = screen.getByRole('link', {name: 'subscribe by address'})
+    expect(opml.getAttribute('href')).toBe('/feeds#opml')
+    expect(subscribe.getAttribute('href')).toBe('/feeds#subscribe')
+  })
+
+  it('treats an all-deleted subscription list as no feeds', async () => {
+    subscriptions = [{id: 8, deleted: true}]
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No feeds, no news.')).toBeTruthy()
+  })
+
+  it('keeps the window message when feeds exist but nothing matched', async () => {
+    current = page('rev-1', [])
+    mount()
+    expect(await screen.findByText('No stories in this window')).toBeTruthy()
+    expect(screen.queryByText('No feeds, no news.')).toBeNull()
   })
 })

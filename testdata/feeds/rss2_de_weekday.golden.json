@@ -1,0 +1,23 @@
+{
+  "feed": {
+    "title": "Beispiel Zeitung",
+    "site_url": "https://zeitung.example.de",
+    "feed_url": "https://example.test/feed.xml",
+    "language": "de",
+    "icon_url": ""
+  },
+  "items": [
+    {
+      "guid": "https://zeitung.example.de/artikel/1",
+      "url": "https://zeitung.example.de/artikel/1",
+      "title": "Märkte in Köln",
+      "author": "",
+      "published": "2026-01-23T05:00:00Z",
+      "summary_html": "Die Kölner Märkte melden steigende Preise.",
+      "content_html": "",
+      "language": "de",
+      "identity": "5ce8dfc4fa90b7e2cd1ffaef6849351f8d267a21aad9755297a1fd9feac6dc9a",
+      "content_hash": "d6407b275939e1743a8c0de2df8c77115cc1eff6e7ae8c5d5de31fc1d4f47f8f"
+    }
+  ]
+}

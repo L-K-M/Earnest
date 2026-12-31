@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import ch.lkmc.earnest.core.Activity
 import ch.lkmc.earnest.core.Annotation
 import ch.lkmc.earnest.core.ApiException
+import ch.lkmc.earnest.core.Content
 import ch.lkmc.earnest.core.EarnestApi
 import ch.lkmc.earnest.core.FrontPage
 import ch.lkmc.earnest.core.FrontPagePeriod
@@ -44,6 +45,7 @@ import ch.lkmc.earnest.db.BriefEntity
 import ch.lkmc.earnest.db.ContentEntity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -244,11 +246,23 @@ class AppViewModel internal constructor(
     private val sessions: SessionStore,
     private val syncSignals: Flow<String> = SyncAccess.committed,
     private val readerDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    actionDispatcher: CoroutineDispatcher? = null,
+    private val widgetRefresh: suspend (android.content.Context) -> Unit = { refreshWidgets(it) },
     private val apiFactory: (AuthenticatedSession) -> EarnestApi,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, Secrets(application), apiFactory = {
         EarnestApi(it.identity.server, it.token)
     })
+
+    /**
+     * Reading actions execute on one thread in call order (see [queue]). The
+     * executor is daemon so a ViewModel a test never clears cannot hold the
+     * JVM open; [onCleared] closes it.
+     */
+    private val actionDispatcher: CoroutineDispatcher = actionDispatcher ?:
+        java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "earnest-actions").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
 
     @Volatile private var account: SessionCache? = null
     @Volatile private var activeSession: AuthenticatedSession? = null
@@ -330,6 +344,7 @@ class AppViewModel internal constructor(
         search.reset()
         flushScheduler.cancel()
         mediaCache.close()
+        (actionDispatcher as? kotlinx.coroutines.ExecutorCoroutineDispatcher)?.close()
         super.onCleared()
     }
 
@@ -480,6 +495,10 @@ class AppViewModel internal constructor(
             llmSettingsUi = LlmSettingsUi(epoch = llmEpoch.incrementAndGet()),
         )
         _loggedIn.value = false
+        // The widget reads the session at draw time, but nothing redraws it on
+        // its own while signed out: without this the previous account's
+        // headlines stay on the home screen.
+        viewModelScope.launch { widgetRefresh(getApplication()) }
     }
 
     /** Pulls change pages, flushes the outbox and refreshes the cached briefs. */
@@ -1893,8 +1912,8 @@ class AppViewModel internal constructor(
      * in feed. Opening is the only automatic read mark: scrolling a list and
      * reloading an open article after a rotation never call this.
      */
-    fun markSeen(entryId: Long) {
-        queue(entryId, "seen", SyncEngine.KIND_PASSIVE) { state ->
+    internal fun markSeen(entryId: Long, onSaved: (ReversibleAction) -> Unit = {}) {
+        queue(entryId, "seen", SyncEngine.KIND_PASSIVE, onSaved = onSaved) { state ->
             listOf(RegisterIntent(SyncEngine.REGISTER_SEEN, JsonPrimitive(SyncEngine.VALUE_SEEN), state.seen.value))
         }
     }
@@ -1957,6 +1976,15 @@ class AppViewModel internal constructor(
      * [onSaved] reports success only after the writes are durably queued,
      * carrying the values undo must restore; [onNotSaved] reports an action
      * that never reached the durable queue.
+     *
+     * The account is captured on the calling thread, so an action never lands
+     * on the account signed in after a switch. Whether the store still holds
+     * its session is checked in the coroutine: reading the store decrypts the
+     * token, too slow for every action on the main thread. Actions run on the
+     * single-thread [actionDispatcher] in call order: a passive write queued
+     * before an explicit one must not execute after it, where the engine's
+     * per-register coalescing would replace the explicit write with the
+     * passive one.
      */
     private fun queue(
         entryId: Long,
@@ -1967,14 +1995,16 @@ class AppViewModel internal constructor(
         onNotSaved: () -> Unit = {},
         build: (ch.lkmc.earnest.core.State) -> List<RegisterIntent>,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
+        val handles = account?.let { cache -> activeSession?.let { session -> cache to session } }
+        // Without them the account is still restoring; activeAccount says so.
+        val active = handles ?: activeAccount("the action was not saved")
+        if (active == null) {
+            onNotSaved()
+            return
+        }
+        val (cache, session) = active
+        viewModelScope.launch(actionDispatcher) {
             var saved = false
-            val active = activeAccount("the action was not saved")
-            if (active == null) {
-                onNotSaved()
-                return@launch
-            }
-            val (cache, session) = active
             try {
                 cache.withEngine { syncEngine ->
                     if (!currentOrExpired(session, cache)) return@withEngine
@@ -2155,7 +2185,14 @@ class AppViewModel internal constructor(
 
     /**
      * Fetches the signed content URL and caches the readable content. Returns
-     * null when the server cannot be reached and nothing is cached.
+     * null when the server cannot be reached and nothing is cached, and signs
+     * the account out on a 401 instead of serving cached articles under a
+     * revoked token.
+     *
+     * The signed URL is requested first so display never waits for the raw
+     * content round trip; the content still warms the offline copy
+     * asynchronously. When no URL is issued, the content is fetched inline and
+     * serves as the fallback, as before.
      *
      * [agentSelected] marks an entry an agent surfaced (a notification, a deep
      * link or an agent-change notice). Its images wait for a click so that
@@ -2166,27 +2203,71 @@ class AppViewModel internal constructor(
         val (cache, session) = activeAccount("the entry was not loaded") ?: return@withContext null
         val api = apiFactory(session)
         val cached = cache.db.content().get(entryId)
-        val content = runCatching { api.content(entryId) }.getOrNull()
-        content?.let {
-            cache.db.content().save(
-                ContentEntity(
-                    entryId = entryId,
-                    html = it.html,
-                    text = it.text,
-                    sanitizerVersion = it.sanitizerVersion,
-                    source = it.source,
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            )
+        val url = try {
+            api.contentUrl(entryId, mode = if (agentSelected) "click" else null)
+        } catch (error: ApiException) {
+            if (error.isUnauthorized) {
+                if (currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                return@withContext null
+            }
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
         }
-        val url = runCatching { api.contentUrl(entryId, mode = if (agentSelected) "click" else null) }.getOrNull()
-        val fallback = content?.html ?: cached?.html
         if (!currentOrExpired(session, cache)) return@withContext null
-        when {
-            url != null -> ContentUrlResult(url.url, url.expiresAt, fallback)
-            fallback != null -> ContentUrlResult(null, null, fallback)
-            else -> null
+        if (url != null) {
+            warmContentCache(cache, session, api, entryId)
+            return@withContext ContentUrlResult(url.url, url.expiresAt, cached?.html)
         }
+        val content = try {
+            api.content(entryId)
+        } catch (error: ApiException) {
+            if (error.isUnauthorized) {
+                if (currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                return@withContext null
+            }
+            null
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        if (content != null && isCurrent(session, cache)) saveContent(cache, entryId, content)
+        if (!currentOrExpired(session, cache)) return@withContext null
+        val fallback = content?.html ?: cached?.html
+        if (fallback != null) ContentUrlResult(null, null, fallback) else null
+    }
+
+    /** Warms the offline copy without gating display on the round trip. */
+    private fun warmContentCache(cache: SessionCache, session: AuthenticatedSession, api: EarnestApi, entryId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val content = try {
+                api.content(entryId)
+            } catch (error: ApiException) {
+                if (error.isUnauthorized && currentOrExpired(session, cache)) expireSessionIfCurrent(session)
+                null
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            } ?: return@launch
+            if (isCurrent(session, cache)) saveContent(cache, entryId, content)
+        }
+    }
+
+    private suspend fun saveContent(cache: SessionCache, entryId: Long, content: Content) {
+        cache.db.content().save(
+            ContentEntity(
+                entryId = entryId,
+                html = content.html,
+                text = content.text,
+                sanitizerVersion = content.sanitizerVersion,
+                source = content.source,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     fun activity(since: String) = kotlinx.coroutines.flow.flow {
@@ -2410,6 +2491,7 @@ class AppViewModel internal constructor(
         )
         if (_loggedIn.value) _sessionNotice.value = "Your session expired. Sign in again."
         _loggedIn.value = false
+        viewModelScope.launch { widgetRefresh(getApplication()) }
     }
 
     private fun api(): EarnestApi? =

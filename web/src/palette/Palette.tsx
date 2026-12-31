@@ -26,7 +26,7 @@ export function fuzzyCommands(commands: Command[], query: string): Command[] {
 }
 
 export const shortcutGroups: readonly {title: string; keys: readonly (readonly [string, string])[]}[] = [
-  {title:'Moving around', keys:[['j / k','Next or previous article; while reading, open it'], ['↓ / ↑','Next or previous article in the list'], ['o / Enter','Open article'], ['Esc / c','Close the article'], ['g then t, e, l, k, d','Front page, This week, Later, Kept, Done'], ['g then a','All articles'], ['g then f, s','Manage feeds, Settings'], ['g then A, n, r','Activity, Notifications, Rules']]},
+  {title:'Moving around', keys:[['j / k','Next or previous article; while reading, open it'], ['Space','Scroll the article; at its end, open the next one'], ['n','Next unread article'], ['↓ / ↑','Next or previous article in the list'], ['o / Enter','Open article'], ['Esc / c','Close the article'], ['g then t, e, l, k, d','Front page, This week, Later, Kept, Done'], ['g then a','All articles'], ['g then f, s','Manage feeds, Settings'], ['g then A, n, r','Activity, Notifications, Rules']]},
   {title:'Article', keys:[['e','Done'], ['s','Toggle Later'], ['f','Toggle Keep'], ['u / m / Shift+U','Mark unread, clearing Done'], ['z','Undo the last action'], ['v','Open original']]},
   {title:'Everywhere', keys:[['/','Search'], ['Ctrl+K / ⌘K','Command palette'], ['Shift+F10','Actions for the focused article, feed or folder'], ['?','Keyboard shortcuts']]},
 ]
@@ -98,7 +98,7 @@ export function Palette({commands,shortcuts,enabled=true,helpRef,triggers=true,r
     if (!command || command.disabled || running) return
     setRunning(true);setError('')
     try {await command.run();dialog.current?.close();restoreFocus(dialog.current)}
-    catch(error) {setError(error instanceof Error ? error.message : 'Command failed.')}
+    catch(error) {setError(error instanceof Error ? error.message : 'The command did not run.')}
     finally {setRunning(false)}
   }
   function move(delta: number) {

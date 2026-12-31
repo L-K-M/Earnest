@@ -164,6 +164,52 @@ describe("ReaderSync", () => {
     await rs.stop();
   });
 
+  it("bootstraps without keeping a raw copy of every entry", async () => {
+    const e = env();
+    for (let id = 1n; id <= 5n; id++) e.model.ingest(entry(id), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "s", rev: 0n, deleted: false });
+    const rs = sync(e);
+    await rs.start();
+    await drive(rs);
+    expect(rs.status().bootstrapped).toBe(true);
+    // The decoded entries remain the cache and the subscription projection
+    // stays available...
+    expect(rs.hasEntry(1n)).toBe(true);
+    expect(rs.resource("subscription", 1n)).toBeDefined();
+    // ...but no raw per-entry copy is held in memory or persisted: nothing
+    // reads resource("entry", ...), and on a large account the copies double
+    // the heap and the IndexedDB write volume for no reader.
+    expect(rs.resource("entry", 1n)).toBeUndefined();
+    const saved = await e.store.load();
+    expect(saved?.rawItems?.map(([key]) => key).filter((key) => key.startsWith("entry:"))).toEqual([]);
+    await rs.stop();
+  });
+
+  it("drops the raw entry copies an earlier version stored", async () => {
+    const e = env();
+    for (let id = 1n; id <= 5n; id++) e.model.ingest(entry(id), T);
+    e.model.putObject({ kind: "subscription", id: 1n, principal: 0n, entryId: 0n, folderId: 9n, name: "s", rev: 0n, deleted: false });
+    const first = sync(e);
+    await first.start();
+    await drive(first);
+    await first.stop();
+    // The cache as an earlier version left it: bootstrapped, so it is never
+    // filled again, with one raw copy beside every decoded entry.
+    const saved = await e.store.load();
+    if (saved === null) throw new Error("nothing was saved");
+    const copies = saved.entries.map((item): [string, JsonValue] => [`entry:${item.id}`, { id: item.id }]);
+    await e.store.save({ ...saved, rawItems: [...(saved.rawItems ?? []), ...copies] });
+
+    const next = sync(e);
+    await next.start();
+    await drive(next);
+    expect(next.hasEntry(1n)).toBe(true);
+    expect(next.resource("subscription", 1n)).toBeDefined();
+    expect(next.resource("entry", 1n)).toBeUndefined();
+    expect((await e.store.load())?.rawItems?.map(([key]) => key)).toEqual(["subscription:1"]);
+    await next.stop();
+  });
+
   it("distinguishes synced tombstones from entries outside the cache", async () => {
     const e = env();
     e.model.ingest(entry(1n), T);
@@ -263,6 +309,84 @@ describe("ReaderSync", () => {
     expect(follower.state(1n, 1n).seen.value).toBe("seen");
     await leader.stop();
     await follower.stop();
+  });
+
+  it("coalesces a burst of cross-tab change notices into one follower reload", async () => {
+    const e = env();
+    e.model.ingest(entry(1n), T);
+    let loads = 0;
+    class Counting extends MemorySyncStore {
+      load(): Promise<ClientSnapshot | null> {
+        loads++;
+        return super.load();
+      }
+    }
+    const store = new Counting();
+    const ch1 = new FakeChannel();
+    const ch2 = new FakeChannel();
+    ch1.peers = [ch1, ch2];
+    ch2.peers = ch1.peers;
+    const leader = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel: ch1, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    const follower = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel: ch2, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    await leader.start();
+    await follower.start();
+    await drive(leader);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const baseline = loads;
+    // Each leader step persists and broadcasts; a follower that reloaded per
+    // notice would read the whole cache several times per action.
+    for (let i = 0; i < 5; i++) {
+      await leader.queue(1n, "seen", "seen");
+      await leader.stepOnce();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(loads - baseline).toBeLessThanOrEqual(2);
+    await leader.stop();
+    await follower.stop();
+  });
+
+  it("broadcasts once when a multi-page bootstrap completes, not per flush", async () => {
+    const e = env();
+    for (let id = 1n; id <= 20n; id++) e.model.ingest(entry(id), T);
+    const posted: string[] = [];
+    const channel: ChannelLike = { postMessage: (m: string) => posted.push(m), onMessage: () => undefined, close: () => undefined };
+    // Driven through stepOnce without start(), so no background poll loop
+    // races the count.
+    const rs = new ReaderSync({ request: e.request, principal: 1n, store: e.store, locks: e.locks, channel, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}`, bootstrapLimit: 1 });
+    await drive(rs, 8);
+    expect(rs.status().bootstrapped).toBe(true);
+    // 20 entry pages at limit 1 flush the buffer three times, and the empty
+    // polls afterwards change nothing. Peers only need the single completion
+    // notice: one reload each, not one per flushed batch or per empty poll.
+    expect(posted.length).toBe(1);
+    await rs.stop();
+  });
+
+  it("does not persist or broadcast when a poll finds no changes", async () => {
+    const e = env();
+    e.model.ingest(entry(1n), T);
+    const posted: string[] = [];
+    let saves = 0;
+    class Counting extends MemorySyncStore {
+      saveDelta(delta: SnapshotDelta): Promise<void> {
+        saves++;
+        return super.saveDelta(delta);
+      }
+    }
+    const store = new Counting();
+    const channel: ChannelLike = { postMessage: (m: string) => posted.push(m), onMessage: () => undefined, close: () => undefined };
+    const rs = new ReaderSync({ request: e.request, principal: 1n, store, locks: e.locks, channel, openEvents: () => null, now: () => T, newOpId: () => `op-${counter++}` });
+    await rs.start();
+    for (let i = 0; i < 200 && !rs.status().bootstrapped; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(rs.status().bootstrapped).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const postedBefore = posted.length;
+    const savesBefore = saves;
+    await rs.stepOnce();
+    expect(posted.length).toBe(postedBefore);
+    expect(saves).toBe(savesBefore);
+    await rs.stop();
   });
 
   it("ignores a flush response delivered under a superseded generation", async () => {

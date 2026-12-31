@@ -213,3 +213,21 @@ it('renders no send buttons when neither provider is configured', async () => {
   await act(async () => {release?.({karakeep: empty, hister: empty})})
   expect(screen.queryByRole('button', {name: /send to/i})).toBeNull()
 })
+
+it('reuses the cached integrations settings across article opens', async () => {
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/integrations' && !options?.method) return both
+    throw new Error(`unexpected ${path} ${options?.method ?? 'GET'}`)
+  })
+  // One QueryClient shared across article opens, as in the real app.
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+  const first = render(<QueryClientProvider client={client}><SendActions entryID={7} onNotify={vi.fn()} /></QueryClientProvider>)
+  await screen.findByRole('button', {name: 'Send to Karakeep'})
+  expect(getCalls()).toHaveLength(1)
+  // Opening another article mounts a fresh SendActions against the same
+  // client. The settings are still fresh, so no second GET is issued.
+  first.unmount()
+  render(<QueryClientProvider client={client}><SendActions entryID={8} onNotify={vi.fn()} /></QueryClientProvider>)
+  await screen.findByRole('button', {name: 'Send to Karakeep'})
+  expect(getCalls()).toHaveLength(1)
+})

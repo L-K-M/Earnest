@@ -43,7 +43,10 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    a valid session when you return. A session normally ends a day after sign-in.
    Check **Remember me on this computer** to stay signed in through browser
    restarts: the session then ends after 30 days without use, and 90 days after
-   sign-in at the latest. Leave it unchecked on shared computers.
+   sign-in at the latest. Leave it unchecked on shared computers. When a
+   session ends while Earnest is open, the page returns to sign-in and says
+   so. Signing in again reopens the same address and sends the reading
+   actions that were still waiting.
 2. On first run, import OPML or start empty, then choose an ending river or unread
    counts. The import report lists individual failures. Earnest checks feed health
    for firehoses and offers one action to put them in This week. Deferred fetches
@@ -66,6 +69,9 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    the pane scrolls it in one place. Space, Page Down and the arrow keys move
    through the whole article, and after a click inside it the frame passes
    those keys and the single-key shortcuts back to the reader. The pane takes the article's theme.
+   Space scrolls the article; pressed again at its end, it opens the next one.
+   `n` opens the next unread article (in the list it selects the next unread).
+   Attachments are loaded from the publisher only when you play or open them.
    Settings control palette, font and a 62–72 character measure; the reader's
    Typography popover saves a per-feed override keyed by feed ID. Click the
    title to open the original in a new tab. Configure **Article integrations**
@@ -90,7 +96,7 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    screens), `/` searches, `?` shows help, and Ctrl+K or Command+K opens the
    command palette. Single-key commands ignore text fields, editable regions
    and dialogs, and respect the account off switch. While they are on and
-   there is room, the reader's toolbar shows `j` and `k` (in a list, not on the
+   there is room, the reader's toolbar shows `j` and `k` (in a list or on the
    Front page) and `?` between the article's actions and the links out, on
    devices with a mouse or trackpad. Rows are links, so an
    article opens in a new tab with the usual modifier click.

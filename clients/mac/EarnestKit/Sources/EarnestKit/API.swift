@@ -49,6 +49,11 @@ public struct APIState: Codable, Sendable {
     public let stateRev: Int64
     enum CodingKeys: String, CodingKey { case principal, entryID = "entry_id", seen, shelf, kept, stateRev = "state_rev" }
 }
+public struct APIEnclosure: Codable, Sendable {
+    public let url: String
+    public let type: String?
+    public let length: Int64?
+}
 public struct APIEntry: Codable, Sendable, Identifiable {
     public let id, subscriptionID, feedID, seq: Int64
     public let firstSeenAt, title, url, author: String
@@ -57,11 +62,12 @@ public struct APIEntry: Codable, Sendable, Identifiable {
     public let rev: Int64
     public let deleted: Bool
     public let state: APIState
+    public let enclosures: [APIEnclosure]?
     /// Server path of the thumbnail stored at ingest; the app does not show it yet.
     public let thumbnailURL: String?
     enum CodingKeys: String, CodingKey {
         case id, subscriptionID = "subscription_id", feedID = "feed_id", seq, firstSeenAt = "first_seen_at"
-        case title, url, author, publishedAt = "published_at", updatedAt = "updated_at", blurb, rev, deleted, state
+        case title, url, author, publishedAt = "published_at", updatedAt = "updated_at", blurb, rev, deleted, state, enclosures
         case thumbnailURL = "thumbnail_url"
     }
 }
@@ -253,6 +259,9 @@ public final class EarnestAPI: Sendable {
     private let session: URLSession
     private let client: Client
     private let keptImportClient: Client
+    /// The event stream runs on its own session because it needs a data
+    /// delegate; tests replace this configuration to script it.
+    nonisolated(unsafe) var eventStreamConfiguration: URLSessionConfiguration = .ephemeral
 
     public init(baseURL: URL, tokenStore: any TokenStore, session: URLSession? = nil) throws {
         guard let scheme = baseURL.scheme?.lowercased(), ["https", "http"].contains(scheme),
@@ -282,13 +291,15 @@ public final class EarnestAPI: Sendable {
     /// One page of a list. `subscriptionID` or `folderID` narrows it to a
     /// feed, or to the feeds filed directly in a folder.
     public func entries(view: String? = nil, cursor: String? = nil, cadence: String? = nil, direction: String? = nil,
-                        unreadOnly: Bool? = nil, subscriptionID: Int64? = nil, folderID: Int64? = nil) async throws -> EntriesPage {
+                        unreadOnly: Bool? = nil, subscriptionID: Int64? = nil, folderID: Int64? = nil,
+                        limit: Int? = nil) async throws -> EntriesPage {
         let query = Operations.ListEntries.Input.Query(
             view: view.flatMap { .init(rawValue: $0) },
             cadence: cadence.flatMap { .init(rawValue: $0) },
             subscriptionId: subscriptionID,
             folderId: folderID,
             unreadOnly: unreadOnly,
+            limit: limit.map(Int64.init),
             direction: direction.flatMap { .init(rawValue: $0) },
             cursor: cursor)
         if view != nil && query.view == nil || cadence != nil && query.cadence == nil
@@ -580,7 +591,8 @@ public final class EarnestAPI: Sendable {
         try await generated { try adapt(try await client.todayBriefs(.init()).ok.body.json ?? []) }
     }
     public func eventHints(cursor: String? = nil) throws -> AsyncThrowingStream<APIRevision, Error> {
-        eventStream(baseURL: baseURL, token: try tokenStore.load(), cursor: cursor)
+        eventStream(baseURL: baseURL, token: try tokenStore.load(), cursor: cursor,
+                    configuration: eventStreamConfiguration)
     }
     public func annotations(afterID: Int64 = 0) async throws -> [APIValue] {
         try await generated { try adapt(try await client.listAnnotations(.init(query: .init(includeDeleted: true, afterId: afterID, limit: 1000))).ok.body.json ?? []) }

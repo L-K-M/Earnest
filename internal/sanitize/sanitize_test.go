@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -82,9 +83,24 @@ func TestSanitize(t *testing.T) {
 			want:  "text",
 		},
 		{
-			name:  "event handlers style class id stripped",
+			name:  "event handlers style class stripped and safe anchor ids kept",
 			input: `<p class="x" id="y" style="color:red" onclick="alert(1)">x</p>`,
-			want:  "<p>x</p>",
+			want:  `<p id="y">x</p>`,
+		},
+		{
+			name:  "unsafe ids dropped",
+			input: `<p id="not an id">x</p><p id="9start">y</p><p id="has<script>">z</p>`,
+			want:  `<p>x</p><p>y</p><p>z</p>`,
+		},
+		{
+			name:  "same document fragment links kept without target",
+			input: `<a href="#fn1">1</a><p id="fn1">note</p><a href="#bad id">bad</a>`,
+			want:  `<a href="#fn1">1</a><p id="fn1">note</p><a target="_blank" rel="noopener noreferrer">bad</a>`,
+		},
+		{
+			name:  "ruby annotations kept",
+			input: `<p><ruby>漢字<rt>かんじ</rt><rp>(</rp></ruby></p>`,
+			want:  `<p><ruby>漢字<rt>かんじ</rt><rp>(</rp></ruby></p>`,
 		},
 		{
 			name:  "javascript href dropped",
@@ -358,7 +374,7 @@ var urlAttributes = map[string]bool{
 
 // forbiddenAttributes are dropped by policy even on allowed elements.
 var forbiddenAttributes = map[string]bool{
-	"style": true, "class": true, "id": true, "srcdoc": true,
+	"style": true, "class": true, "srcdoc": true,
 	"formaction": true, "xlink:href": true, "action": true,
 	"poster": true, "background": true, "dynsrc": true, "lowsrc": true,
 	"ping": true, "manifest": true, "data": true, "codebase": true,
@@ -405,18 +421,30 @@ func assertSafeElement(t *testing.T, n *html.Node, out string) {
 		if forbiddenAttributes[attr.Key] {
 			t.Errorf("attribute %q survived: %s", attr.Key, out)
 		}
+		if attr.Key == "id" {
+			if _, ok := cleanAnchorName(attr.Val); !ok {
+				t.Errorf("unsafe id %q survived: %s", attr.Val, out)
+			}
+		}
 		if urlAttributes[attr.Key] {
 			checkSafeURL(t, attr.Key, attr.Val, out)
 		}
 	}
 
 	if n.Data == "a" {
-		if target, _ := attributeValue(n, "target"); target != "_blank" {
-			t.Errorf("a target = %q, want _blank: %s", target, out)
-		}
-		rel, _ := attributeValue(n, "rel")
-		if !strings.Contains(rel, "noopener") || !strings.Contains(rel, "noreferrer") {
-			t.Errorf("a rel = %q, want noopener noreferrer: %s", rel, out)
+		href, _ := attributeValue(n, "href")
+		if strings.HasPrefix(href, "#") {
+			if _, ok := attributeValue(n, "target"); ok {
+				t.Errorf("fragment link has a target: %s", out)
+			}
+		} else {
+			if target, _ := attributeValue(n, "target"); target != "_blank" {
+				t.Errorf("a target = %q, want _blank: %s", target, out)
+			}
+			rel, _ := attributeValue(n, "rel")
+			if !strings.Contains(rel, "noopener") || !strings.Contains(rel, "noreferrer") {
+				t.Errorf("a rel = %q, want noopener noreferrer: %s", rel, out)
+			}
 		}
 	}
 
@@ -457,7 +485,14 @@ func checkSafeURL(t *testing.T, key, val, out string) {
 func checkURLScheme(t *testing.T, key, val, out string) {
 	t.Helper()
 
-	u, err := url.Parse(normalizeURL(val))
+	normalized := normalizeURL(val)
+	if strings.HasPrefix(normalized, "#") {
+		if _, ok := cleanAnchorName(strings.TrimPrefix(normalized, "#")); !ok || key != "href" {
+			t.Errorf("unsafe fragment %q in %q: %s", val, key, out)
+		}
+		return
+	}
+	u, err := url.Parse(normalized)
 	if err != nil {
 		t.Errorf("attribute %q is not a parseable URL %q: %s", key, val, out)
 		return
@@ -529,6 +564,9 @@ func FuzzSanitize(f *testing.F) {
 	for _, seed := range seeds {
 		f.Add(seed)
 	}
+	for _, seed := range hostileSeeds(f) {
+		f.Add(seed)
+	}
 	if files, err := filepath.Glob(corpusDir + "/*.html"); err == nil {
 		for _, file := range files {
 			if content, err := os.ReadFile(file); err == nil {
@@ -540,16 +578,12 @@ func FuzzSanitize(f *testing.F) {
 	f.Fuzz(func(t *testing.T, input string) {
 		doc, err := Sanitize(base, input)
 		if err != nil {
-			return // fail closed is a valid outcome
+			if errors.Is(err, ErrUnstable) {
+				return // fail closed is a valid outcome
+			}
+			t.Fatalf("Sanitize(%q): %v", input, err)
 		}
 		assertSafeHTML(t, doc.HTML)
-
-		again, err := Sanitize(base, doc.HTML)
-		if err != nil {
-			t.Fatalf("re-sanitize(%q): %v", doc.HTML, err)
-		}
-		if again.HTML != doc.HTML {
-			t.Errorf("not idempotent:\n first  %q\n second %q", doc.HTML, again.HTML)
-		}
+		assertSanitizedTree(t, base, doc.HTML)
 	})
 }

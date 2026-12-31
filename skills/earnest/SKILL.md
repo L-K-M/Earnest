@@ -87,7 +87,7 @@ Generic Streamable HTTP (`.mcp.json`-style):
 | `get_briefing` | `entries:read` | - | Entries new since your position in view `briefing`, grouped by cadence; titles and IDs by default, `include_summaries` adds stored summaries, `limit` bounds the page. Returns `generation`, `through_seq`, `has_more` |
 | `list_entries` | `entries:read` | - | Filtered listing (view, feed, cadence, unread), compact fields, bounded page |
 | `read_entry` | `entries:read` | - | One entry's stored content, marked untrusted; never fetches |
-| `search` | `entries:read` | - | Currently unavailable pending service-layer entry search; use briefing and entry reads |
+| `search` | `entries:read` | - | Full-text search over stored entries and agent notes (`query`, bounded `limit`); note hits are labelled with their author. Titles and snippets are untrusted; never fetches URLs or generates embeddings |
 | `list_feeds` | `entries:read` | - | Subscriptions with cadence and health |
 | `advance_position` | `position:own` | `operation_id` | Move your own position in a view |
 | `annotate` | `annotations:write` | `operation_id` | Upsert a `note`, `label`, `score` or `brief` over one or more `entry_ids`; plain text |

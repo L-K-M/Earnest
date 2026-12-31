@@ -19,6 +19,9 @@ services:
     # lands. The pg18 tag tracks the image's Postgres 18 line.
     image: pgvector/pgvector:pg18
     environment:
+      # Keep existing volumes at their original mount. PostgreSQL 18 otherwise
+      # looks under /var/lib/postgresql/18/docker and rejects the data mount.
+      PGDATA: /var/lib/postgresql/data
       POSTGRES_USER: earnest
       # "earnest" is a zero-config dev default — set EARNEST_DB_PASSWORD in
       # .env for any real deployment. The app reads the same variable below,

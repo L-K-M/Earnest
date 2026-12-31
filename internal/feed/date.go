@@ -2,6 +2,7 @@ package feed
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,30 +58,72 @@ var dateLayouts = []string{
 	"2006/01/02",
 }
 
-// namedZones maps the abbreviations real feeds use to fixed offsets. Without
-// this, Go resolves an unknown abbreviation against the host zone, which
-// makes parsed times machine-dependent.
+// namedZones maps the zone abbreviations real feeds use to fixed offsets, so
+// a parsed time never depends on the host time zone: without this, Go resolves
+// an unknown abbreviation against the host zone (offset 0 on the UTC Docker
+// image, the host offset elsewhere), and common European/Asian feeds came out
+// wrong and machine-dependent. Ambiguous names take their most common global
+// meaning: CST is US Central, IST is India. Month and weekday names are never
+// keys, so the matcher cannot corrupt them.
 var namedZones = map[string]string{
-	"GMT": "+0000",
-	"UTC": "+0000",
-	"UT":  "+0000",
-	"EST": "-0500",
-	"EDT": "-0400",
-	"CST": "-0600",
-	"CDT": "-0500",
-	"MST": "-0700",
-	"MDT": "-0600",
-	"PST": "-0800",
-	"PDT": "-0700",
+	// Universal and Europe.
+	"UTC": "+0000", "GMT": "+0000", "UT": "+0000",
+	"WET": "+0000", "WEST": "+0100",
+	"CET": "+0100", "CEST": "+0200",
+	"EET": "+0200", "EEST": "+0300",
+	"MSK": "+0300", "MSD": "+0400",
+	"BST": "+0100",
+	"WAT": "+0100", "CAT": "+0200", "SAST": "+0200", "EAT": "+0300", "TRT": "+0300",
+	// North America.
+	"EST": "-0500", "EDT": "-0400",
+	"CST": "-0600", "CDT": "-0500",
+	"MST": "-0700", "MDT": "-0600",
+	"PST": "-0800", "PDT": "-0700",
+	"AKST": "-0900", "AKDT": "-0800",
+	"HST": "-1000", "HAST": "-1000", "HDT": "-0900",
+	"NST": "-0330", "NDT": "-0230",
+	// South America.
+	"BRT": "-0300", "BRST": "-0200",
+	"ART": "-0300", "CLT": "-0400", "CLST": "-0300",
+	// Asia-Pacific.
+	"IST": "+0530",
+	"ICT": "+0700", "WIB": "+0700",
+	"HKT": "+0800", "SGT": "+0800", "AWST": "+0800",
+	"JST": "+0900", "KST": "+0900",
+	"ACST": "+0930", "ACDT": "+1030",
+	"AEST": "+1000", "AEDT": "+1100",
+	"NZST": "+1200", "NZDT": "+1300",
 }
 
 var (
-	namedZoneRE   = regexp.MustCompile(`(?i)\b(GMT|UTC|UT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b`)
+	// namedZoneRE matches one zone abbreviation from namedZones. Keys are
+	// sorted longest first so CEST matches before CET.
+	namedZoneRE   = buildNamedZoneRE()
 	gmtOffsetRE   = regexp.MustCompile(`(?i)\b(?:GMT|UTC)\s*([+-][0-9]{2}:?[0-9]{2})\b`)
 	parenTailRE   = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 	epochSecsRE   = regexp.MustCompile(`^[0-9]{10}$`)
 	epochMillisRE = regexp.MustCompile(`^[0-9]{13}$`)
+	// weekdayCommaRE matches a leading weekday token, optionally ending in a
+	// full stop, followed by a comma, so a month name ("Jan 2, 2006") is never
+	// stripped. Only used as a fallback after every layout failed.
+	weekdayCommaRE = regexp.MustCompile(`^[\p{L}]{2,10}\.?,\s*`)
 )
+
+// buildNamedZoneRE compiles the alternation from the map keys, longest first,
+// so the matcher and the table cannot drift apart.
+func buildNamedZoneRE() *regexp.Regexp {
+	keys := make([]string, 0, len(namedZones))
+	for k := range namedZones {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	return regexp.MustCompile(`(?i)\b(` + strings.Join(keys, "|") + `)\b`)
+}
 
 // parseDate returns the parsed instant or nil when raw is empty or matches no
 // known layout. Unparseable dates are absent rather than zero, because a zero
@@ -110,6 +153,21 @@ func parseDate(raw string) *time.Time {
 		if err == nil {
 			t = t.UTC()
 			return &t
+		}
+	}
+	// A leading weekday the layouts do not recognise makes every weekday
+	// layout fail: Go only knows English weekday names, but feeds in other
+	// languages send localized ones (German "Fr,", "Mo,") and some English
+	// feeds send a wrong weekday. Go ignores weekday consistency when it
+	// recognises the name, so retry with a leading "Word," stripped; layouts
+	// without a weekday then match.
+	if stripped := weekdayCommaRE.ReplaceAllString(s, ""); stripped != s {
+		for _, layout := range dateLayouts {
+			t, err := time.Parse(layout, stripped)
+			if err == nil {
+				t = t.UTC()
+				return &t
+			}
 		}
 	}
 	return nil

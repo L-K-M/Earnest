@@ -294,7 +294,9 @@ struct Reader: NSViewRepresentable {
                         ProgressView().controlSize(.small).accessibilityLabel("Loading article")
                     }
                 }
-                .overlay(alignment: .bottom) { notes }
+                // Reserve the capsule's height so the last lines of the
+                // article are not hidden under it while it is visible.
+                .safeAreaInset(edge: .bottom, spacing: 0) { notes }
         }
         // Only show a spinner when loading is slow enough to notice.
         .task(id: window.selected) {

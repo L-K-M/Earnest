@@ -28,7 +28,7 @@ export type ListMenuServices = {
   // runs: the boundary "Mark all as read" marks through.
   newest: () => number
   markRange: MarkRange
-  confirm: (message: string) => boolean
+  confirm: (message: string) => Promise<boolean>
   notify: (message: string) => void
   go: (to: string) => void
   openTab: (href: string) => void
@@ -51,7 +51,7 @@ export function listMenu(view: View, subscriptions: Subscription[], services: Li
   const folder = view.kind === 'folder' && view.id !== undefined ? {id: view.id, title: view.title} : undefined
   return tidy([
     scope && {id: 'mark-all-read', label: 'Mark all as read', icon: 'check', disabled: services.newest() <= 0, run: async () => {
-      if (!services.confirm(`Mark every article in ${view.title} read? Articles that arrive later stay unread.`)) return
+      if (!(await services.confirm(`Mark every article in ${view.title} read? Articles that arrive later stay unread.`))) return
       await services.markRange(scope, services.newest())
       services.notify(`Marked everything in ${view.title} read.`)
     }},
@@ -105,11 +105,11 @@ export function articleMenu(state: EntryState, services: ArticleMenuServices, ha
 
 // Marks a list read from its start through one article, for clearing what
 // you have skimmed past. Only lists with a range scope offer it.
-export function markUpToHere(entry: Entry, view: View, subscriptions: Subscription[], services: {markRange: MarkRange; confirm: (message: string) => boolean; notify: (message: string) => void}): MenuAction | null {
+export function markUpToHere(entry: Entry, view: View, subscriptions: Subscription[], services: {markRange: MarkRange; confirm: (message: string) => Promise<boolean>; notify: (message: string) => void}): MenuAction | null {
   const scope = viewScope(view, subscriptions)
   if (!scope) return null
   return {id: 'mark-up-to-here', label: 'Mark read up to here', icon: 'check', run: async () => {
-    if (!services.confirm(`Mark this article and everything before it in ${view.title} read?`)) return
+    if (!(await services.confirm(`Mark this article and everything before it in ${view.title} read?`))) return
     await services.markRange(scope, entry.seq)
     services.notify(`Marked ${view.title} read up to this article.`)
   }}

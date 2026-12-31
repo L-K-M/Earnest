@@ -27,11 +27,10 @@ vi.mock('./search/Search', async importOriginal => {
   return {...actual, Search: ({onOpen}: {onOpen: (entry: Entry) => void}) => <section><h2>Search results</h2><button onClick={() => onOpen(entries[0] as Entry)}>Open search result</button></section>}
 })
 vi.mock('./ArticleReader',() => ({Reader:({entry,onClose,onOpen,settings,hints = []}: {entry: Entry; onClose: () => void; onOpen?: (entry: Entry) => void; settings: ReadingSettings; hints?: readonly KeyHint[]}) => <article><h2>{entry.title}</h2><button onClick={onClose}>Back</button>{onOpen && <button onClick={() => onOpen(entries[1] as Entry)}>Open similar</button>}<p data-testid="hints" data-settings-rev={settings.rev}>{hints.map(hint => `${hint.keys.join(' ')}: ${hint.label}`).join('; ')}</p></article>}))
+vi.mock('./Onboarding',() => ({Onboarding:({onComplete}: {onComplete: () => void}) => <section><h2>Welcome to Earnest</h2><button onClick={onComplete}>Get started</button></section>}))
 
 let queryClient: QueryClient
 beforeEach(async () => {
-  HTMLDialogElement.prototype.showModal = function() {this.setAttribute('open','')}
-  HTMLDialogElement.prototype.close = function() {this.removeAttribute('open');this.dispatchEvent(new Event('close'))}
   localStorage.setItem('earnest.csrf','token')
   vi.mocked(request).mockImplementation(async path => {
     if (path === '/v1/me') return {user_id:1,principal_id:1}
@@ -123,7 +122,7 @@ it('preserves a quick choice when background settings change', async () => {
   // Even choosing the already-active All mode is an explicit session choice.
   fireEvent.click(screen.getByRole('button', {name: 'Show all'}))
   reactAct(() => {queryClient.setQueryData(['settings'], {...defaultSettings, show_only_unread: true, rev: 2})})
-  await reactAct(async () => {await new Promise(resolve => setTimeout(resolve, 20))})
+  await reactAct(async () => { await Promise.resolve() })
   expect(screen.getByRole('button', {name: 'Show all', pressed: true})).toBeTruthy()
   expect(queryClient.getQueryData<{show_only_unread: boolean}>(['settings'])?.show_only_unread).toBe(true)
 })
@@ -233,7 +232,8 @@ it.each([
 
 it.each([
   {path:'/feeds/8/articles/4', shortcuts:true, hints:'j k: Next or previous; ?: All shortcuts'},
-  {path:'/today/articles/4', shortcuts:true, hints:'?: All shortcuts'},
+  {path:'/today/articles/4', shortcuts:true, hints:'j k: Next or previous; ?: All shortcuts'},
+  {path:'/today/articles/4', shortcuts:false, hints:''},
   // A feed that is gone shows an explanation instead of a list to move through.
   {path:'/feeds/99/articles/4', shortcuts:true, hints:'?: All shortcuts'},
   {path:'/feeds/8/articles/4', shortcuts:false, hints:''},
@@ -252,7 +252,7 @@ it.each([
     expect(act).not.toHaveBeenCalled()
     expect(location.pathname).toBe(path)
     fireEvent.keyDown(document.body,{key:'Escape'})
-    await waitFor(() => expect(location.pathname).toBe('/feeds/8'))
+    await waitFor(() => expect(location.pathname).toBe(path.startsWith('/today/') ? '/front' : '/feeds/8'))
   }
 })
 
@@ -260,7 +260,7 @@ it('follows go-to shortcuts without letting the second key act on the list', asy
   await start('/today')
   await screen.findByRole('heading',{name:'Front page list'},{timeout:5000})
   // Single-key shortcuts wait for the account's setting to load.
-  await reactAct(async () => {await new Promise(resolve => setTimeout(resolve, 50))})
+  await screen.findByText(/to move/)
   fireEvent.keyDown(document.body,{key:'g'})
   fireEvent.keyDown(document.body,{key:'e'})
   await waitFor(() => expect(location.pathname).toBe('/front'))
@@ -302,4 +302,77 @@ it('persists sidebar drops and refreshes folder and feed placement without navig
   expect(location.pathname).toBe('/front')
   expect(folderID).toBe(2)
   expect(parentID).toBe(1)
+})
+
+// C10: the four firstRun cases, each verified against the running app.
+
+// (a) Fresh account, no subscriptions, rev=0: onboarding shows.
+it('shows onboarding for a fresh account with no subscriptions and rev 0', async () => {
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/subscriptions') return []
+    if (path === '/v1/settings') return {...defaultSettings, rev: 0}
+    return fallback(path, options)
+  })
+  await start('/')
+  await screen.findByRole('heading', {name: 'Welcome to Earnest'}, {timeout: 5000})
+})
+
+// (b) Onboarding started mid-flow, still no subscriptions: stays up even
+// when settings rev moves past 0.
+it('keeps onboarding up when started mid-flow with still no subscriptions', async () => {
+  const fallback = vi.mocked(request).getMockImplementation()!
+  let rev = 0
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/subscriptions') return []
+    if (path === '/v1/settings') return {...defaultSettings, rev}
+    return fallback(path, options)
+  })
+  await start('/')
+  await screen.findByRole('heading', {name: 'Welcome to Earnest'}, {timeout: 5000})
+  // Clicking inside onboarding marks it as started.
+  fireEvent.click(screen.getByRole('heading', {name: 'Welcome to Earnest'}))
+  // Settings rev moves past 0 (e.g. the reader changed a preference in
+  // another tab). onboardingStarted must keep onboarding visible.
+  rev = 5
+  reactAct(() => { void queryClient.invalidateQueries({queryKey: ['settings']}) })
+  await reactAct(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+  expect(screen.getByRole('heading', {name: 'Welcome to Earnest'})).toBeTruthy()
+})
+
+// (c) The C10 fix: subscriptions exist (OPML import landed) but onboarding
+// was started and never finished. Onboarding must NOT reappear.
+it('does not show onboarding again once subscriptions exist, even after starting it', async () => {
+  const fallback = vi.mocked(request).getMockImplementation()!
+  let subs: unknown[] = []
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/subscriptions') return subs
+    if (path === '/v1/settings') return {...defaultSettings, rev: 0}
+    return fallback(path, options)
+  })
+  await start('/')
+  await screen.findByRole('heading', {name: 'Welcome to Earnest'}, {timeout: 5000})
+  fireEvent.click(screen.getByRole('heading', {name: 'Welcome to Earnest'}))
+  // Simulate an OPML import landing subscriptions.
+  subs = [{id: 8, feed_id: 42, title: 'Rust', url: 'https://feed.test', deleted: false, folder_id: 0, health: {consecutive_failures: 0}}]
+  reactAct(() => { void queryClient.invalidateQueries({queryKey: ['subscriptions']}) })
+  await waitFor(() => expect(screen.queryByRole('heading', {name: 'Welcome to Earnest'})).toBeNull(), {timeout: 5000})
+  await screen.findByRole('heading', {name: 'Front page list'}, {timeout: 5000})
+})
+
+// (d) Onboarding completed: never shown again.
+it('does not show onboarding after it was completed', async () => {
+  const fallback = vi.mocked(request).getMockImplementation()!
+  vi.mocked(request).mockImplementation(async (path, options) => {
+    if (path === '/v1/subscriptions') return []
+    if (path === '/v1/settings') return {...defaultSettings, rev: 0}
+    return fallback(path, options)
+  })
+  await start('/')
+  await screen.findByRole('heading', {name: 'Welcome to Earnest'}, {timeout: 5000})
+  fireEvent.click(screen.getByRole('button', {name: 'Get started'}))
+  await waitFor(() => expect(screen.queryByRole('heading', {name: 'Welcome to Earnest'})).toBeNull())
+  // onComplete navigates to /front; onboarding must stay hidden there too.
+  await waitFor(() => expect(location.pathname).toBe('/front'))
+  expect(screen.queryByRole('heading', {name: 'Welcome to Earnest'})).toBeNull()
 })

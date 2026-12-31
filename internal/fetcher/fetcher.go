@@ -2,6 +2,7 @@
 package fetcher
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -199,6 +201,156 @@ func persistedErrorClass(class outbound.Class) string {
 	return "parse"
 }
 
+// fetchErrorSentence renders a failed fetch as one sentence a non-programmer
+// can act on. The machine-readable error_class is stored separately; this text
+// is what the feed health page and the API show as error_message, and what the
+// native clients display, so it says what happened and what to do rather than
+// quoting a Go error. It never contains credentials or the feed URL's query.
+func fetchErrorSentence(class string, httpStatus int) string {
+	switch class {
+	case "dns":
+		return "The feed's address cannot be found (DNS lookup failed). Check the feed URL for typos."
+	case "network":
+		return "The site cannot be reached. Check the address, or the site is down right now."
+	case "tls":
+		return "The site's security certificate could not be verified, so Earnest will not connect. The certificate may have expired or be for another site."
+	case "timeout":
+		return "The site takes too long to answer. Earnest keeps retrying on its own."
+	case "policy":
+		return "Earnest refused the address for safety: it points at a private network, or it would send a password or token over plain HTTP."
+	case "size":
+		return "The feed response is too large to process."
+	case "gone":
+		return fmt.Sprintf("The feed address answers HTTP %d: the feed has moved or been removed for good. Find its new address and update the subscription.", httpStatus)
+	case "rate_limit":
+		return "The site is limiting how often Earnest may fetch. Earnest waits as asked and retries on its own."
+	case "challenge":
+		return "The site blocked the request (HTTP 403), usually a bot check. The feed may need credentials, or the site may not allow fetchers."
+	case "http":
+		if httpStatus == http.StatusUnauthorized {
+			return "The feed needs a sign-in (HTTP 401). Add or check the feed's credentials to sign in."
+		}
+		if httpStatus >= 500 {
+			return fmt.Sprintf("The site's server failed (HTTP %d). Earnest keeps retrying.", httpStatus)
+		}
+		if httpStatus > 0 {
+			return fmt.Sprintf("The site answered HTTP %d for the feed address. Check that the URL points at the feed, not a page.", httpStatus)
+		}
+		return "The feed redirects in a loop, so the fetch was stopped."
+	case "parse":
+		return "The address answered, but not with a readable feed. It may point at a web page instead of the feed; look for a \"feed\" or \"RSS\" link on the site."
+	default:
+		return "The feed could not be fetched."
+	}
+}
+
+var (
+	logURLRE       = regexp.MustCompile(`(?i)\b(?:https?|ftp)://[^\s"'<>]+`)
+	logDialRE      = regexp.MustCompile(`(?i)\b(dial (?:tcp|udp)[46]?)\s+\S+`)
+	logLookupRE    = regexp.MustCompile(`(?i)\blookup\s+\S+`)
+	logIPv4RE      = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b`)
+	logBracketV6RE = regexp.MustCompile(`\[[0-9a-fA-F:]+\]`)
+	logHostRE      = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\b`)
+	logLocalhostRE = regexp.MustCompile(`(?i)\blocalhost(?::[0-9]+)?\b`)
+)
+
+func logFeedFetchFailure(item service.FeedToFetch, target string, result *outbound.Result, out service.FetchOutcome, err error) {
+	urls := []string{item.URL, target}
+	if result != nil && result.FinalURL != nil {
+		urls = append(urls, result.FinalURL.String())
+	}
+	cause := err.Error()
+	if fetchLogSensitive(item, urls) {
+		cause = redactFetchCause(cause, item, urls)
+	}
+	slog.Warn("feed fetch failed", "feed_id", out.FeedID, "class", out.ErrorClass, "status", out.HTTPStatus, "error", cause)
+}
+
+func fetchLogSensitive(item service.FeedToFetch, urls []string) bool {
+	if item.Private || item.Credentials != nil {
+		return true
+	}
+	for _, raw := range urls {
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			return true
+		}
+		if u.User != nil || outbound.HasQuerySecret(u) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactFetchCause(cause string, item service.FeedToFetch, urls []string) string {
+	secrets := make([]string, 0, 8)
+	addSecret := func(s string) {
+		if len(s) >= 2 {
+			secrets = append(secrets, s)
+		}
+	}
+	if c := item.Credentials; c != nil {
+		addSecret(c.Username)
+		addSecret(c.Password)
+		for _, value := range c.Headers {
+			addSecret(value)
+			for _, part := range strings.Fields(value) {
+				addSecret(part)
+			}
+		}
+	}
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if u.User != nil {
+			addSecret(u.User.Username())
+			if password, ok := u.User.Password(); ok {
+				addSecret(password)
+			}
+		}
+		for _, pair := range strings.FieldsFunc(u.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+			_, value, _ := strings.Cut(pair, "=")
+			if value == "" {
+				continue
+			}
+			addSecret(value)
+			if decoded, err := url.QueryUnescape(value); err == nil {
+				addSecret(decoded)
+			}
+		}
+	}
+	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
+	for _, secret := range secrets {
+		cause = strings.ReplaceAll(cause, secret, "[secret]")
+	}
+	cause = logURLRE.ReplaceAllString(cause, "[url]")
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		for _, token := range []string{u.Host, u.Hostname(), u.EscapedPath(), u.Path} {
+			if token == "" || token == "/" {
+				continue
+			}
+			re := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(token))
+			cause = re.ReplaceAllString(cause, "[address]")
+		}
+	}
+	cause = logDialRE.ReplaceAllString(cause, "$1 [address]")
+	cause = logLookupRE.ReplaceAllString(cause, "lookup [address]")
+	cause = logIPv4RE.ReplaceAllString(cause, "[address]")
+	cause = logBracketV6RE.ReplaceAllString(cause, "[address]")
+	cause = logHostRE.ReplaceAllString(cause, "[address]")
+	cause = logLocalhostRE.ReplaceAllString(cause, "[address]")
+	return cause
+}
+
 func credentials(c *service.FeedCredentials) outbound.Credentials {
 	var result outbound.Credentials
 	if c != nil {
@@ -282,12 +434,13 @@ func (f *Fetcher) Fetch(ctx context.Context, item service.FeedToFetch) error {
 			}
 		}
 		out.ErrorClass = persistedErrorClass(class)
-		out.ErrorMessage = err.Error()
+		out.ErrorMessage = fetchErrorSentence(out.ErrorClass, out.HTTPStatus)
 		out.Items = nil
 		var oe *outbound.Error
 		if errors.As(err, &oe) && (out.HTTPStatus == 429 || out.HTTPStatus == 503) {
 			out.RetryAfter = oe.RetryAfter
 		}
+		logFeedFetchFailure(item, target, result, out, err)
 	}
 	if result != nil {
 		out.CacheMaxAge, _ = outbound.ParseMaxAge(result.Response.Header.Get("Cache-Control"))
@@ -539,13 +692,14 @@ func (f *Fetcher) extractItems(ctx context.Context, jobs []extractJob, deadline 
 	return results
 }
 
-// ProbeError classifies a discovery failure.
+// ProbeError classifies a discovery failure using the fetch error vocabulary.
 type ProbeError struct {
-	Class string
+	class string
 	Err   error
 }
 
-func (e *ProbeError) Error() string { return e.Class + ": " + e.Err.Error() }
+func (e *ProbeError) Class() string { return e.class }
+func (e *ProbeError) Error() string { return e.class + ": " + e.Err.Error() }
 func (e *ProbeError) Unwrap() error { return e.Err }
 
 // parseOrigin returns the scheme://host:port of an absolute URL, folding
@@ -577,6 +731,39 @@ func sameOrigin(a, b string) bool {
 	}
 	right, ok := parseOrigin(b)
 	return ok && left == right
+}
+
+// looksLikeHTMLPage reports whether data is an HTML or XHTML page even when
+// it is served as text/xml or application/xml: skip a BOM, whitespace, a
+// leading XML declaration and a doctype, then look for an <html> root. An
+// XHTML page mis-served as text/xml otherwise looks like a broken feed and
+// its declared <link> feeds are never discovered.
+func looksLikeHTMLPage(data []byte) bool {
+	s := bytes.TrimLeft(data, " \t\r\n")
+	s = bytes.TrimPrefix(s, []byte{0xEF, 0xBB, 0xBF})
+	for {
+		s = bytes.TrimLeft(s, " \t\r\n")
+		// Inspect only the bounded prefix. Each declaration consumes input once.
+		hasPrefix := func(prefix string) bool {
+			return len(s) >= len(prefix) && bytes.EqualFold(s[:len(prefix)], []byte(prefix))
+		}
+		switch {
+		case hasPrefix("<?xml"):
+			i := bytes.Index(s, []byte("?>"))
+			if i < 0 {
+				return false
+			}
+			s = s[i+2:]
+		case hasPrefix("<!doctype"):
+			i := bytes.IndexByte(s, '>')
+			if i < 0 {
+				return false
+			}
+			s = s[i+1:]
+		default:
+			return hasPrefix("<html")
+		}
+	}
 }
 
 // Probe discovers a feed and returns its parsed, sanitised contents.
@@ -617,12 +804,12 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedC
 		if err == nil {
 			items, e := f.items(ctx, service.FeedToFetch{}, parsed.Items)
 			if e != nil {
-				return "", service.FeedMeta{}, nil, &ProbeError{Class: "parse", Err: e}
+				return "", service.FeedMeta{}, nil, &ProbeError{class: "parse", Err: e}
 			}
 			return r.FinalURL.String(), *metadata(parsed), items, nil
 		}
 		last = err
-		if strings.Contains(strings.ToLower(r.Response.Header.Get("Content-Type")), "html") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(data))), "<!doctype html") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(string(data))), "<html") {
+		if strings.Contains(strings.ToLower(r.Response.Header.Get("Content-Type")), "html") || looksLikeHTMLPage(data) {
 			candidates, e := feed.Discover(data, r.FinalURL.String())
 			if e == nil {
 				for _, c := range candidates {
@@ -636,9 +823,6 @@ func (f *Fetcher) Probe(ctx context.Context, rawURL string, creds *service.FeedC
 	if last == nil {
 		last = errors.New("no feed found")
 	}
-	class := string(outbound.ErrorClass(last))
-	if class == "" {
-		class = "parse"
-	}
-	return "", service.FeedMeta{}, nil, &ProbeError{Class: class, Err: last}
+	class := persistedErrorClass(outbound.ErrorClass(last))
+	return "", service.FeedMeta{}, nil, &ProbeError{class: class, Err: last}
 }

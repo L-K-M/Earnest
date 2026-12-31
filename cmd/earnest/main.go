@@ -32,6 +32,24 @@ var (
 	revision = "unknown"
 )
 
+// serverHelp follows the client commands in "earnest help". These commands
+// work on the server's own machine with its configuration, not over the API.
+const serverHelp = `
+On the server, with its environment:
+
+  serve                     run the server (also without any command)
+  migrate                   bring the database up to date
+  healthcheck               exit 0 when the server answers
+  user create|passwd <name> add a user or set a password
+  token list|create|revoke  manage tokens
+  compat-password --user <name>
+                            set the password for Google Reader apps
+  generation rotate         make every client load its state again, after a restore
+  eval --task <task>        measure summaries, classification or the front page
+  openapi                   print the API description
+  version                   print the version
+`
+
 func main() {
 	cmd := "serve"
 	if len(os.Args) > 1 {
@@ -60,7 +78,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "--json", "-json", "login", "logout", "whoami", "feeds", "entries", "read", "search",
-		"done", "later", "keep", "unread", "briefing", "annotate", "brief",
+		"done", "later", "keep", "unkeep", "unread", "briefing", "position", "annotate", "brief",
 		"notify", "triage", "revert", "activity", "saved-searches", "changes":
 		cli.Version = version
 		os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
@@ -78,11 +96,14 @@ func main() {
 		os.Exit(healthcheck())
 	case "version", "--version", "-version":
 		fmt.Printf("earnest %s (%s)\n", version, revision)
+	case "help", "--help", "-help", "-h":
+		cli.Run([]string{"help"}, os.Stdout, os.Stderr)
+		fmt.Print(serverHelp)
 	default:
 		fmt.Fprint(os.Stderr, "usage: earnest [serve|healthcheck|migrate|openapi|eval|generation|version|\n"+
 			"  user|token|compat-password|login|logout|whoami|feeds|entries|read|search|\n"+
-			"  done|later|keep|unread|briefing|annotate|brief|notify|triage|revert|\n"+
-			"  activity|saved-searches|changes]\n")
+			"  done|later|keep|unkeep|unread|briefing|position|annotate|brief|notify|\n"+
+			"  triage|revert|activity|saved-searches|changes]\n")
 		os.Exit(2)
 	}
 }

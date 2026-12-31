@@ -5,6 +5,8 @@ import type {Entry, Subscription} from '../reader'
 import {request} from '../request'
 import {usePipeline} from './pipeline'
 import {searchHref, type SearchRoute} from '../routes'
+import {FeedIcon} from '../EntryMedia'
+import {ConfirmDialog, type ConfirmOptions} from '../ConfirmDialog'
 
 export type SavedSearch = components['schemas']['SavedSearch']
 type Match = components['schemas']['SearchMatch']
@@ -15,21 +17,45 @@ export function useSavedSearches(enabled=true) {
   return useQuery({queryKey:['saved-searches'], enabled, queryFn:({signal}) => request<SavedSearch[] | null>('/v1/saved-searches',{signal})})
 }
 
-function Matches({matches, onOpen, query = ''}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string}) {
+// The source line under a result's title, matching the river rows' meta:
+// the feed's stored icon or letter mark and its name. Rendered only where
+// the caller can resolve subscriptions (Search); More like this has no list.
+function SourceLine({match, subscriptions}: {match: Match; subscriptions: Subscription[]}) {
+  const subscription = subscriptions.find(sub => sub.id === match.subscription_id && !sub.deleted)
+  const source = subscription?.title || 'Feed'
+  return <p className="search-meta"><FeedIcon subscription={subscription} title={source} /><span className="search-source">{source}</span></p>
+}
+
+function Matches({matches, onOpen, query = '', subscriptions}: {matches: Match[]; onOpen: (entry: Entry) => void; query?: string; subscriptions?: Subscription[]}) {
   const [error,setError] = useState('')
   const [opening,setOpening] = useState(false)
+  const alive = useRef(true)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => { alive.current = false; pending.current?.abort() }, [])
   async function open(id: number) {
+    pending.current?.abort()
+    const controller = new AbortController()
+    pending.current = controller
+    // Remember where the click happened. If the reader leaves this page while
+    // the entry request is in flight, the late response must not open an
+    // article over the new route.
+    const landed = window.location.pathname + window.location.search
     setOpening(true);setError('')
     try {
-      const result = await request<components['schemas']['EntriesPage']>(`/v1/entries?ids=${id}`)
+      const result = await request<components['schemas']['EntriesPage']>(`/v1/entries?ids=${id}`, {signal: controller.signal})
+      if (!alive.current || controller.signal.aborted || window.location.pathname + window.location.search !== landed) return
       const entry = result.entries?.find(entry => entry.id === id)
       if (!entry) throw new Error('This article is no longer available.')
       onOpen(entry)
-    } catch(error) {setError(error instanceof Error ? error.message : 'Could not open article.')}
-    finally {setOpening(false)}
+    } catch(error) {
+      if (!alive.current || controller.signal.aborted) return
+      setError(error instanceof Error ? error.message : 'Could not open article.')
+    }
+    finally {if (pending.current === controller) { pending.current = null; if (alive.current) setOpening(false) }}
   }
   return <>{(['entry','agent_note'] as const).map(kind => <section key={kind} aria-label={kind === 'entry' ? 'Article matches' : 'Agent note matches'}><h3>{kind === 'entry' ? 'Articles' : 'Agent notes'}</h3><ul>{matches.filter(match => match.kind === kind).map(match => <li key={`${kind}:${match.entry_id}:${match.annotation_id ?? 0}`}>
     <button disabled={opening} onClick={() => {void open(match.entry_id)}}>{match.title || 'Untitled'}</button>
+    {subscriptions && <SourceLine match={match} subscriptions={subscriptions} />}
     {kind === 'agent_note' && <p>Agent note · {match.agent_name || 'Unknown agent'}</p>}
     <p className="search-snippet">{highlight(match.snippet, query)}</p>
   </li>)}</ul></section>)}{error && <p role="alert">{error}</p>}</>
@@ -101,6 +127,7 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
   const [error,setError] = useState('')
   const [saving,setSaving] = useState(false)
   const [savedMessage,setSavedMessage] = useState('')
+  const [confirm,setConfirm] = useState<ConfirmOptions | null>(null)
   useEffect(() => {setRenameName(saved?.name ?? '');setSavedTitle(saved?.name ?? '');setRemoved(false);setRenameError('');setRenameMessage('')},[saved?.id,saved?.name])
   const activeSaved = saved && !removed
   const effectiveMode = pipeline.status.embed === 'enabled' ? mode : 'fulltext'
@@ -150,7 +177,12 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     finally {setRenaming(false)}
   }
   return <section className="search" aria-label="Search"><div className="page-header"><h2>{activeSaved ? savedTitle : 'Search'}</h2></div>
-    {activeSaved && <p><button disabled={saving || renaming} onClick={() => {if (window.confirm(`Delete the saved search “${savedTitle}”?`)) void remove()}}>Delete “{savedTitle}”</button></p>}
+    {activeSaved && <p><button disabled={saving || renaming} onClick={() => setConfirm({
+      title: 'Delete saved search',
+      message: <p>Delete the saved search “{savedTitle}”?</p>,
+      confirmLabel: 'Delete',
+      onConfirm: () => remove(),
+    })}>Delete “{savedTitle}”</button></p>}
     {activeSaved && <form onSubmit={event => {void rename(event)}}><label>Rename saved search<input value={renameName} onChange={event => {setRenameName(event.target.value);setRenameError('');setRenameMessage('')}}/></label><button disabled={renaming || saving}>{renaming ? 'Renaming…' : 'Rename'}</button></form>}
     {activeSaved && renameError && <p role="alert">{renameError}</p>}
     {activeSaved && renameMessage && <p role="status">{renameMessage}</p>}
@@ -171,10 +203,11 @@ export function Search({saved, route, onRoute, onDeleted, onOpen, subscriptions 
     {results.isFetching && <p role="status">Searching…</p>}
     {(status === 'disabled' || status === 'paused') && <p role="status">Hybrid search is {status}. <button onClick={() => {setMode('fulltext');publish({mode:'fulltext'},true)}}>Use full-text search</button></p>}
     {results.isSuccess && !unavailable && !matches.length && <p>No matches.</p>}
-    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query}/>}
+    {results.isSuccess && <Matches matches={matches} onOpen={onOpen} query={query} subscriptions={subscriptions}/>}
     {results.hasNextPage && <button disabled={results.isFetchingNextPage} onClick={() => {void results.fetchNextPage()}}>More search results</button>}
     {query && <form onSubmit={event => {void save(event)}}><label>Saved search name<input required value={name} onChange={event => setName(event.target.value)}/></label><button disabled={saving}>Save search as a view</button></form>}
     {savedMessage && <p role="status">{savedMessage}</p>}
+    {confirm && <ConfirmDialog options={confirm} onClose={() => setConfirm(null)} />}
   </section>
 }
 

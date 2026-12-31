@@ -3,7 +3,7 @@ package sanitize
 // The stored subset is defined by three sets:
 //
 //   - allowedElements: copied into the output, with the attributes listed in
-//     elementAttrs plus the global dir and lang.
+//     elementAttrs plus the global dir, lang and safe anchor id.
 //   - dropElements: removed together with their content. These execute code,
 //     load active resources, are raw-text containers, or are document
 //     metadata that has no place in stored article content.
@@ -11,12 +11,13 @@ package sanitize
 //     elements carry no meaning Earnest's clients rely on, but their text
 //     does.
 //
-// Event handlers, style, class and id are absent from elementAttrs on
-// purpose. Handlers run script; style can load remote resources and restyle
-// the reader itself; class and id would let stored content match the
-// client's own selectors, collide with its DOM, or smuggle readability's
-// class-based heuristics back in. None of them are needed to read an
-// article.
+// Event handlers, style and class are absent from elementAttrs on purpose.
+// Handlers run script; style can load remote resources and restyle the
+// reader itself; class would let stored content match the client's own
+// selectors or smuggle readability's class-based heuristics back in. An id
+// is kept only as a bounded anchor name, so same-document footnote links
+// work without giving content arbitrary attribute payloads. None of the
+// removed attributes are needed to read an article.
 
 // allowedElements is the element allowlist.
 var allowedElements = stringSet(
@@ -39,6 +40,7 @@ var allowedElements = stringSet(
 	"a", "em", "strong", "code", "sup", "sub", "abbr", "time", "span",
 	"b", "i", "u", "s", "small", "mark", "q", "cite", "del", "ins",
 	"kbd", "samp", "var",
+	"ruby", "rt", "rp",
 	"img",
 )
 

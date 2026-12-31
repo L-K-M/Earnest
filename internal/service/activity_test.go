@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +58,60 @@ func TestTriageAndRevert(t *testing.T) {
 		}
 		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo"); err != nil {
 			t.Fatal("replay undo", err)
+		}
+	})
+	t.Run("revert_is_idempotent_per_handle", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		ctx := context.Background()
+		id := f.ingest(t, "article")
+		a := surfaceAgent(t, f, "Morning", 3)
+		gen, err := f.db.Generation(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := f.s.Triage(ctx, a, TriageRequest{OpID: "triage", Generation: gen, EntryIDs: []int64{id}, Action: TriageDone})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo-1"); err != nil {
+			t.Fatal(err)
+		}
+		// A retry after a lost response arrives with a fresh operation id (the
+		// CLI mints one per invocation): it must replay the revert, not fail.
+		if err := f.s.RevertTriage(ctx, a, result.RevertHandle, "undo-2"); err != nil {
+			t.Fatalf("fresh-op-id retry of a completed revert: %v", err)
+		}
+		state, err := store.LoadState(ctx, f.db.Pool(), f.a.PrincipalID, id)
+		if err != nil || state.Shelf.Value != syncmodel.None {
+			t.Fatal(state, err)
+		}
+	})
+	t.Run("actionable_errors", func(t *testing.T) {
+		f := newCoreFixture(t, template)
+		ctx := context.Background()
+		id := f.ingest(t, "article")
+		a := surfaceAgent(t, f, "Morning", 3)
+		_, err := f.s.Triage(ctx, a, TriageRequest{OpID: "t", Generation: "stale-generation", EntryIDs: []int64{id}, Action: TriageDone})
+		if !errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "restored or its generation rotated") || !strings.Contains(err.Error(), "cannot be retried") || !strings.Contains(err.Error(), "new operation id") {
+			t.Fatalf("triage stale generation error = %v", err)
+		}
+		if err := f.s.RevertTriage(ctx, a, "not-a-real-handle", "r"); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "unknown revert handle") {
+			t.Fatalf("unknown handle error = %v", err)
+		}
+		gen, err := f.db.Generation(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := f.s.Triage(ctx, a, TriageRequest{OpID: "triage", Generation: gen, EntryIDs: []int64{id}, Action: TriageDone})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.db.RotateGeneration(ctx); err != nil {
+			t.Fatal(err)
+		}
+		err = f.s.RevertTriage(ctx, a, result.RevertHandle, "r")
+		if !errors.Is(err, ErrGone) || !strings.Contains(err.Error(), "dates from before a restore or generation rotation") || !strings.Contains(err.Error(), "can no longer be used") {
+			t.Fatalf("stale revert handle error = %v", err)
 		}
 	})
 	t.Run("human_edit_blocks_revert", func(t *testing.T) {
@@ -113,6 +169,47 @@ func TestTriageAndRevert(t *testing.T) {
 		}
 	})
 }
+func TestListActivityDescending(t *testing.T) {
+	template := storetest.NewTemplate(t)
+	f := newCoreFixture(t, template)
+	ctx := context.Background()
+	a := surfaceAgent(t, f, "Morning", 3)
+	for i := range 5 {
+		id := f.ingest(t, "article")
+		if _, err := f.s.PutAnnotation(ctx, a, PutAnnotationRequest{OpID: fmt.Sprintf("note-%d", i), EntryIDs: []int64{id}, Kind: AnnotationNote, Value: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asc, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Limit: 100})
+	if err != nil || len(asc) != 5 {
+		t.Fatal(asc, err)
+	}
+	for i := 1; i < len(asc); i++ {
+		if asc[i].ID <= asc[i-1].ID {
+			t.Fatalf("ascending page not ascending: %v", asc)
+		}
+	}
+	desc, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, Limit: 3})
+	if err != nil || len(desc) != 3 {
+		t.Fatal(desc, err)
+	}
+	if desc[0].ID != asc[4].ID || desc[2].ID != asc[2].ID {
+		t.Fatalf("descending page = ids %v, want the newest three of %v", desc, asc)
+	}
+	for i := 1; i < len(desc); i++ {
+		if desc[i].ID >= desc[i-1].ID {
+			t.Fatalf("descending page not descending: %v", desc)
+		}
+	}
+	older, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, BeforeID: desc[2].ID, Limit: 100})
+	if err != nil || len(older) != 2 || older[0].ID != asc[1].ID {
+		t.Fatalf("before_id page = %v, want the two older rows", older)
+	}
+	if _, err := f.s.ListActivity(ctx, f.a, ActivityFilter{PrincipalID: a.PrincipalID, Desc: true, AfterID: 1}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("after_id with desc = %v, want ErrInvalid", err)
+	}
+}
+
 func TestAnnotationRevert(t *testing.T) {
 	template := storetest.NewTemplate(t)
 	f := newCoreFixture(t, template)
@@ -319,6 +416,14 @@ func TestAgentChangesToUnseenFiltersBeforeLimit(t *testing.T) {
 	page, err := f.s.AgentChangesToUnseen(ctx, f.a, time.Time{}, ActivityFilter{AfterID: rows[0].ID, Limit: 1})
 	if err != nil || len(page) != 1 || page[0].ID <= rows[0].ID {
 		t.Fatalf("second page: %v %v", page, err)
+	}
+	latest, err := f.s.AgentChangesToUnseen(ctx, f.a, time.Time{}, ActivityFilter{Desc: true, Limit: 1})
+	if err != nil || len(latest) != 1 || latest[0].ID != page[0].ID {
+		t.Fatalf("newest changes: %v %v", latest, err)
+	}
+	older, err := f.s.AgentChangesToUnseen(ctx, f.a, time.Time{}, ActivityFilter{Desc: true, BeforeID: page[0].ID, Limit: 1})
+	if err != nil || len(older) != 1 || older[0].ID != rows[0].ID {
+		t.Fatalf("older changes: %v %v", older, err)
 	}
 }
 

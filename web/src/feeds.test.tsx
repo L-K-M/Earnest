@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {beforeEach, describe, expect, it, vi, type Mock} from 'vitest'
-import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {request} from './request'
 import {Feeds} from './FeedSettings'
 import {
@@ -63,8 +63,8 @@ describe('feed rules', () => {
     expect(explainHealth({...baseHealth, consecutive_failures: 2, error_class: 'gone'})).toContain('gone for good')
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'rate_limit'})).toContain('limiting')
     expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'denied_address'})).toContain('refused')
-    expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'mystery'})).toBe('Fetch failed (mystery).')
-    expect(explainHealth({...baseHealth, consecutive_failures: 1})).toBe('Fetch failed.')
+    expect(explainHealth({...baseHealth, consecutive_failures: 1, error_class: 'mystery'})).toBe('The feed could not be fetched (mystery).')
+    expect(explainHealth({...baseHealth, consecutive_failures: 1})).toBe('The feed could not be fetched.')
   })
 
   it('counts posts a day in words that agree with the number', () => {
@@ -198,6 +198,39 @@ describe('Feeds', () => {
     expect(screen.getByText('Broken Feed')).toBeTruthy()
   })
 
+  it('filters subscriptions to failing feeds only', async () => {
+    api({
+      '/v1/subscriptions': [
+        sub(),
+        sub({id: 2, title: 'Broken Feed', health: {...baseHealth, consecutive_failures: 2, error_class: 'gone'}}),
+      ],
+      '/v1/folders': [],
+      '/v1/mutes': [],
+    })
+    render(<Feeds onChanged={() => {}} />)
+    await screen.findByText('Broken Feed')
+    // The toggle appears only when at least one feed is failing.
+    const toggle = screen.getByLabelText(/Show only failing/)
+    expect(toggle).toBeTruthy()
+    expect(screen.getByText('Feed One')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.queryByText('Feed One')).toBeNull()
+    expect(screen.getByText('Broken Feed')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Feed One')).toBeTruthy()
+  })
+
+  it('hides the failing-only toggle when no feed is failing', async () => {
+    api({
+      '/v1/subscriptions': [sub(), sub({id: 2, title: 'Feed Two'})],
+      '/v1/folders': [],
+      '/v1/mutes': [],
+    })
+    render(<Feeds onChanged={() => {}} />)
+    await screen.findByText('Feed Two')
+    expect(screen.queryByLabelText(/Show only failing/)).toBeNull()
+  })
+
   it('opens the edit details of a failing feed by default', async () => {
     api({
       '/v1/subscriptions': [sub(), sub({id: 2, title: 'Broken Feed', health: {...baseHealth, consecutive_failures: 2, error_class: 'gone'}})],
@@ -314,15 +347,23 @@ describe('Feeds', () => {
 
   it('unsubscribes only after confirmation', async () => {
     api({'/v1/subscriptions': [sub()], '/v1/folders': [], '/v1/mutes': []})
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<Feeds onChanged={() => {}} />)
+    // The unsubscribe button opens the edit details; the button is inside.
     fireEvent.click(await screen.findByRole('button', {name: 'Unsubscribe'}))
+    // A styled dialog asks first; nothing is deleted yet.
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toMatch(/Unsubscribe from/)
     expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(0)
-    confirm.mockReturnValue(true)
+    // Cancel closes without deleting.
+    fireEvent.click(within(dialog).getByRole('button', {name: 'Cancel'}))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(0)
+    // Confirming deletes with an op id.
     fireEvent.click(screen.getByRole('button', {name: 'Unsubscribe'}))
+    const dialog2 = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog2).getByRole('button', {name: 'Unsubscribe'}))
     await waitFor(() => expect(calls('/v1/subscriptions/1', 'DELETE')).toHaveLength(1))
     expect(calls('/v1/subscriptions/1', 'DELETE')[0][0]).toContain('op_id=')
-    confirm.mockRestore()
   })
 
   it('imports OPML and reports the outcome', async () => {

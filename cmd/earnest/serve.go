@@ -72,6 +72,7 @@ func serve() error {
 	slog.SetLogLoggerLevel(cfg.LogLevel)
 	logger := slog.Default()
 	logger.Info("configuration", "config", cfg)
+	config.WarnUnknownEnvironment(logger, os.Environ())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -157,7 +158,7 @@ func serve() error {
 		}
 	}()
 
-	go runRetention(ctx, svc, time.Duration(cfg.RetentionDays)*24*time.Hour, logger)
+	go runRetention(ctx, svc, auth, time.Duration(cfg.RetentionDays)*24*time.Hour, logger)
 
 	var workers sync.WaitGroup
 	for _, job := range []struct {
@@ -272,17 +273,18 @@ func privatePorts(allow []string) []uint16 {
 	return ports
 }
 
-// runRetention prunes the change log and tombstones old entries on startup and
-// then once per retentionInterval until the process stops. Sweeps share the
-// serve context so shutdown abandons a pass instead of waiting on it.
-func runRetention(ctx context.Context, svc *service.Service, retention time.Duration, logger *slog.Logger) {
+// runRetention prunes the change log, tombstones old entries and drops expired
+// device codes on startup and then once per retentionInterval until the
+// process stops. Sweeps share the serve context so shutdown abandons a pass
+// instead of waiting on it.
+func runRetention(ctx context.Context, svc *service.Service, auth *service.Auth, retention time.Duration, logger *slog.Logger) {
 	ticker := time.NewTicker(retentionInterval)
 	defer ticker.Stop()
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		pruneRetention(ctx, svc, retention, logger)
+		pruneRetention(ctx, svc, auth, retention, logger)
 		select {
 		case <-ctx.Done():
 			return
@@ -291,7 +293,7 @@ func runRetention(ctx context.Context, svc *service.Service, retention time.Dura
 	}
 }
 
-func pruneRetention(ctx context.Context, svc *service.Service, retention time.Duration, logger *slog.Logger) {
+func pruneRetention(ctx context.Context, svc *service.Service, auth *service.Auth, retention time.Duration, logger *slog.Logger) {
 	now := time.Now().UTC()
 	if n, err := svc.RetainEntries(ctx, now, retention); err != nil {
 		if ctx.Err() == nil {
@@ -306,6 +308,22 @@ func pruneRetention(ctx context.Context, svc *service.Service, retention time.Du
 		}
 	} else if n > 0 {
 		logger.Info("change log pruned", "revisions", n)
+	}
+	// Device starts are unauthenticated writes, so their rows are pruned once
+	// they are long past expiry.
+	if n, err := auth.PruneExpiredDeviceCodes(ctx, service.DeviceCodeRetention); err != nil {
+		if ctx.Err() == nil {
+			logger.Error("device code pruning failed", "error", err)
+		}
+	} else if n > 0 {
+		logger.Info("expired device codes pruned", "count", n)
+	}
+	if n, err := svc.RetainSessions(ctx, now); err != nil {
+		if ctx.Err() == nil {
+			logger.Error("session retention failed", "error", err)
+		}
+	} else if n > 0 {
+		logger.Info("expired sessions pruned", "count", n)
 	}
 }
 

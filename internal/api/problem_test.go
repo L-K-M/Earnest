@@ -46,6 +46,9 @@ func TestProblems(t *testing.T) {
 			if tc.status == 500 && p.Detail != "" {
 				t.Fatal("internal error leaked")
 			}
+			if tc.status != 500 && p.Detail != "operation" {
+				t.Fatalf("detail = %q, want the wrapped message without the sentinel suffix", p.Detail)
+			}
 			rec := httptest.NewRecorder()
 			writeProblem(rec, p)
 			if rec.Header().Get("Content-Type") != "application/problem+json" {

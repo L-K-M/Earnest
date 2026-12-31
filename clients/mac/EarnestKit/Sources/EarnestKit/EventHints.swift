@@ -85,10 +85,11 @@ final class EventConnection: NSObject, URLSessionDataDelegate, @unchecked Sendab
     }
 }
 
-func eventStream(baseURL: URL, token: String?, cursor: String?) -> AsyncThrowingStream<APIRevision, Error> {
+func eventStream(baseURL: URL, token: String?, cursor: String?,
+                 configuration: URLSessionConfiguration? = nil) -> AsyncThrowingStream<APIRevision, Error> {
     AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
         let delegate = EventConnection(continuation)
-        let configuration = URLSessionConfiguration.ephemeral
+        let configuration = configuration ?? .ephemeral
         configuration.timeoutIntervalForRequest = 90
         configuration.timeoutIntervalForResource = .greatestFiniteMagnitude
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)

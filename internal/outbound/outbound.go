@@ -23,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/L-K-M/Earnest/internal/hostname"
+	"golang.org/x/net/idna"
 )
 
 const UserAgentFormat = "Earnest/%s (+https://github.com/L-K-M/Earnest)"
@@ -123,8 +124,10 @@ type Client struct {
 	transports map[Protocol]*http.Transport
 }
 type hostLimiter struct {
-	gate chan struct{}
-	next time.Time
+	gate       chan struct{}
+	next       time.Time
+	refs       int
+	evictTimer *time.Timer
 }
 type Result struct {
 	Response          *http.Response
@@ -238,7 +241,7 @@ func (c *Client) Do(request *http.Request, p Policy) (*Result, error) {
 			return nil, classified(RedirectLoop, errors.New("redirect loop"))
 		}
 		seen[req.URL.String()] = true
-		release, err := c.acquire(ctx, strings.ToLower(req.URL.Hostname()))
+		release, err := c.acquire(ctx, req.URL.Hostname())
 		if err != nil {
 			return nil, classifyNetwork(err)
 		}
@@ -310,8 +313,11 @@ func (c *Client) Do(request *http.Request, p Policy) (*Result, error) {
 }
 
 // AllowsCredentials reports whether credentials may be sent to u: over HTTPS
-// to any host, over HTTP only to loopback or an exact AllowHosts entry. A nil
-// client has no entries. The dial-time address checks apply as well.
+// to any host, over HTTP only to an exact AllowHosts entry or a loopback
+// address that the dial-time checks also permit (for example a matching
+// AllowPrefixes entry). A nil client has no entries. The dial-time address
+// and port checks apply as well, so a destination that could not be dialled
+// is refused here rather than after the credential has been saved.
 func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if u == nil {
 		return false
@@ -325,9 +331,6 @@ func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if u.Scheme != "http" || host == "" || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return false
 	}
-	if loopbackHost(host) {
-		return true
-	}
 	if c == nil {
 		return false
 	}
@@ -336,7 +339,20 @@ func (c *Client) AllowsCredentials(u *url.URL) bool {
 	if port == "" {
 		port = "80"
 	}
-	return c.allowlisted(net.JoinHostPort(host, port))
+	hostport := net.JoinHostPort(host, port)
+	if c.allowlisted(hostport) {
+		return true
+	}
+	if !loopbackHost(host) {
+		return false
+	}
+	if strings.EqualFold(host, localhostName) {
+		// localhost must resolve to loopback and pass the address check; the
+		// exact host:port allowlist was already checked above.
+		return c.allowed(netip.MustParseAddr("127.0.0.1"), hostport) || c.allowed(netip.MustParseAddr("::1"), hostport)
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback() && c.allowed(ip, hostport)
 }
 
 // checkCleartext refuses a hop that would send a secret over untrusted HTTP.
@@ -537,20 +553,49 @@ func (c *Client) newTransport(protocol Protocol) *http.Transport {
 		return nil, last
 	}}
 }
+
+// limiterKey canonicalises a host for the per-host limiter, so one server
+// has one spacing window whatever spelling a feed used. ASCII case folds, a
+// single final dot is dropped, IP literals take their canonical form and
+// IDNA names fold to their punycode; all of these dial the same server.
+func limiterKey(host string) string {
+	host = strings.TrimSuffix(hostname.Lower(host), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Unmap().String()
+	}
+	if ascii, err := idna.ToASCII(host); err == nil && ascii != "" {
+		return hostname.Lower(ascii)
+	}
+	return host
+}
+
 func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
+	host = limiterKey(host)
 	c.mu.Lock()
 	h := c.hosts[host]
 	if h == nil {
 		h = &hostLimiter{gate: make(chan struct{}, 1)}
 		c.hosts[host] = h
 	}
+	if h.evictTimer != nil {
+		h.evictTimer.Stop()
+		h.evictTimer = nil
+	}
+	// refs includes waiters as well as the request holding the gate. An idle
+	// timer must never remove a limiter that a waiter is about to use.
+	h.refs++
 	c.mu.Unlock()
+
 	select {
 	case h.gate <- struct{}{}:
 	case <-ctx.Done():
+		c.releaseHost(host, h, false)
 		return nil, ctx.Err()
 	}
+
+	c.mu.Lock()
 	wait := time.Until(h.next)
+	c.mu.Unlock()
 	if wait > 0 {
 		t := time.NewTimer(wait)
 		defer t.Stop()
@@ -558,11 +603,53 @@ func (c *Client) acquire(ctx context.Context, host string) (func(), error) {
 		case <-t.C:
 		case <-ctx.Done():
 			<-h.gate
+			c.releaseHost(host, h, false)
 			return nil, ctx.Err()
 		}
 	}
+	c.mu.Lock()
 	h.next = time.Now().Add(c.config.Spacing)
-	return func() { <-h.gate }, nil
+	c.mu.Unlock()
+	return func() { c.releaseHost(host, h, true) }, nil
+}
+
+func (c *Client) releaseHost(host string, h *hostLimiter, gateHeld bool) {
+	if gateHeld {
+		<-h.gate
+	}
+	c.mu.Lock()
+	h.refs--
+	if h.refs == 0 {
+		c.scheduleEvictionLocked(host, h)
+	}
+	c.mu.Unlock()
+}
+
+// scheduleEvictionLocked keeps the limiter until its next spacing deadline,
+// then removes it if no request or waiter has arrived in the meantime.
+func (c *Client) scheduleEvictionLocked(host string, h *hostLimiter) {
+	if h.evictTimer != nil {
+		h.evictTimer.Stop()
+	}
+	delay := time.Until(h.next)
+	if delay < 0 {
+		delay = 0
+	}
+	h.evictTimer = time.AfterFunc(delay, func() { c.evictIdle(host, h) })
+}
+
+func (c *Client) evictIdle(host string, h *hostLimiter) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.hosts[host] != h || h.refs != 0 {
+		return
+	}
+	h.evictTimer = nil
+	if delay := time.Until(h.next); delay > 0 {
+		c.scheduleEvictionLocked(host, h)
+		return
+	}
+	delete(c.hosts, host)
 }
 func readBody(resp *http.Response, limit int64) ([]byte, error) {
 	raw := &countReader{r: resp.Body}

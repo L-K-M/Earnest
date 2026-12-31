@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent} from 'react'
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query'
 import {useVirtualizer} from '@tanstack/react-virtual'
 import {emptyCopy} from './copy'
@@ -15,6 +15,7 @@ import {Link, whenPresent} from './router'
 import {explainHealth} from './feeds'
 import {articleMenu} from './menus'
 import {MENU_ATTRIBUTE, type MenuItem} from './ContextMenu'
+import {TideLine, tideLineEnabled, useTideBoundary} from './TideLine'
 
 type ClusterGroup = {entry: Entry; cluster_id?: number; also_in: number}
 type Page = {entries: Entry[]; next_cursor?: string; groups?: ClusterGroup[]}
@@ -23,6 +24,7 @@ type OpenMode = 'push' | 'replace'
 export type SessionSummary = {done: number; later: number; kept: number; seen: number}
 const seenWriteInterval = 600
 const SKELETON_ROWS = 7
+const EMPTY_ENTRIES: Entry[] = []
 
 // Passive position writes retry after a failure with this backoff, so a long
 // outage cannot cost a write per tick. The floor sits above one interval so a
@@ -57,11 +59,12 @@ function newTabClick(event: ReactMouseEvent): boolean {
   return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
 }
 
-export function River({view, subscriptions, actions, selected, onSelect, onOpen, onMenu, shortcuts, counts, summary, onNewestLoaded, unreadOnly = false, onUnreadOnlyChange, reading = false, since = '1970-01-01T00:00:00Z', sessionStart = '1970-01-01T00:00:00Z'}: {since?:string; sessionStart?:string; onNewestLoaded?: (seq: number) => void; view: View; subscriptions: Subscription[]; actions: ReaderActions; selected: Entry | null; onSelect: (entry: Entry) => void; onOpen: (entry: Entry, mode?: OpenMode) => void; onMenu?: (event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) => void; shortcuts: boolean; counts: boolean; summary: SessionSummary; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void; reading?: boolean}) {
+export function River({view, subscriptions, actions, selected, onSelect, onOpen, onMenu, onKeptPick, shortcuts, counts, summary, onNewestLoaded, unreadOnly = false, onUnreadOnlyChange, reading = false, since = '1970-01-01T00:00:00Z', sessionStart = '1970-01-01T00:00:00Z'}: {since?:string; sessionStart?:string; onNewestLoaded?: (seq: number) => void; view: View; subscriptions: Subscription[]; actions: ReaderActions; selected: Entry | null; onSelect: (entry: Entry) => void; onOpen: (entry: Entry, mode?: OpenMode) => void; onMenu?: (event: ReactMouseEvent<HTMLElement>, entry: Entry, items: MenuItem[]) => void; onKeptPick?: () => void; shortcuts: boolean; counts: boolean; summary: SessionSummary; unreadOnly?: boolean; onUnreadOnlyChange?: (value: boolean) => void; reading?: boolean}) {
   const pipeline = usePipeline()
   const key = viewKey(view)
   const scroller = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const headingID = useId()
   const [scrollMargin, setScrollMargin] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const pending = useRef(new Map<number, {entry: Entry; seenRev: number; seenChoices: number | undefined}>())
@@ -86,41 +89,60 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     // Switching back to a cached filter must fetch changes since its last use.
     refetchOnMount: 'always', refetchOnWindowFocus: false, staleTime: 0,
   })
-  const loaded = list.data?.pages.flatMap(page => page.entries) ?? []
+  const pages = list.data?.pages
+  const loaded = useMemo(() => pages ? pages.flatMap(page => page.entries) : EMPTY_ENTRIES, [pages])
   // Membership belongs to this mounted parent list, not to the open article,
   // a sync revision, or a fetched page. Grouped and flat lists keep their own
   // representatives so retaining rows cannot undo "One per story". Switching
   // visibility deliberately starts a new snapshot without remounting the list
   // (which would lose focus, grouping and queued user-open read intents).
   const [admission, setAdmitted] = useState<{unread: boolean; flat: Entry[]; clustered: Entry[]; groups: ClusterGroup[]}>({unread: filterUnread, flat: [], clustered: [], groups: []})
-  const admitted = admission.unread === filterUnread ? admission : {unread: filterUnread, flat: [], clustered: [], groups: []}
+  const admitted = useMemo(() => admission.unread === filterUnread ? admission : {unread: filterUnread, flat: [], clustered: [], groups: []}, [admission, filterUnread])
   const representation = cluster ? 'clustered' : 'flat'
+  // Re-check tombstones on every render: a sync deletion can arrive without
+  // changing the loaded pages or this component's props.
   const retained = filterUnread ? retainUnreadEntries(admitted[representation], loaded, actions.state, actions.deleted) : admitted[representation]
-  const groups = new Map((filterUnread ? admitted.groups : []).map(group => [group.entry.id, group]))
-  for (const page of list.data?.pages ?? []) {
-    for (const group of page.groups ?? []) groups.set(group.entry.id, group)
-  }
-  const rememberedGroups = [...groups.values()]
+  const groupById = useMemo(() => {
+    const map = new Map<number, ClusterGroup>((filterUnread ? admitted.groups : []).map(group => [group.entry.id, group]))
+    for (const page of pages ?? []) {
+      for (const group of page.groups ?? []) map.set(group.entry.id, group)
+    }
+    return map
+  }, [filterUnread, admitted.groups, pages])
+  const rememberedGroups = useMemo(() => [...groupById.values()], [groupById])
   const groupsChanged = filterUnread && (rememberedGroups.length !== admitted.groups.length || rememberedGroups.some((group, index) => group !== admitted.groups[index]))
   if (admitted !== admission || retained !== admitted[representation] || groupsChanged) setAdmitted({...admitted, [representation]: retained, groups: rememberedGroups})
-  const represented = new Set<number>()
+  const viewKind = view.kind
   const candidates = filterUnread ? retained : loaded
-  const entries = orderEntries(cluster && filterUnread ? candidates.filter(entry => {
-    const id = groups.get(entry.id)?.cluster_id
-    if (!id) return true
-    // A read representative stays the representative for this visit, even if
-    // a later server response chooses another unread member of the same story.
-    if (represented.has(id)) return false
-    represented.add(id)
-    return true
-  }) : candidates, view, subscriptions)
+  const entries = useMemo(() => {
+    let selected = candidates
+    if (cluster && filterUnread) {
+      const represented = new Set<number>()
+      selected = candidates.filter(entry => {
+        const id = groupById.get(entry.id)?.cluster_id
+        if (!id) return true
+        // A read representative stays the representative for this visit, even
+        // if a later server response chooses another unread member of the same
+        // story.
+        if (represented.has(id)) return false
+        represented.add(id)
+        return true
+      })
+    }
+    return orderEntries(selected, {kind: viewKind} as View, subscriptions)
+  }, [cluster, filterUnread, candidates, groupById, viewKind, subscriptions])
+
+  // The tide line: one quiet rule between what came since the last visit
+  // and what was there before. Frozen per list, so it never moves mid-read.
+  const tideId = useTideBoundary(entries, since, sessionStart, `${key}|${filterUnread}|${cluster}`, tideLineEnabled(view.kind))
   async function reload() {
     const result = await list.refetch()
     if (!result.isSuccess || !filterUnread) return
     const fresh = retainUnreadEntries([], result.data.pages.flatMap(page => page.entries), actionsRef.current.state, actionsRef.current.deleted)
     setAdmitted({unread: filterUnread, flat: [], clustered: [], groups: result.data.pages.flatMap(page => page.groups ?? []), [representation]: fresh})
   }
-  const clusterInfo = new Map(rememberedGroups.map(group => [group.entry.id, group.also_in]))
+  const clusterInfo = useMemo(() => new Map(rememberedGroups.map(group => [group.entry.id, group.also_in])), [rememberedGroups])
+  const subscriptionByID = useMemo(() => new Map(subscriptions.map(sub => [sub.id, sub])), [subscriptions])
   // Rows are measured (measureElement on each row) so long titles, blurbs and
   // zoomed text are never clipped; estimateSize is only the pre-measure guess.
   // eslint-disable-next-line react-hooks/incompatible-library -- Virtual owns mutable scroll measurements; this app does not use React Compiler.
@@ -154,7 +176,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
   // Report the newest loaded entry so the palette's "Mark the rest read" never
   // marks past what this view has shown. A ref keeps the parent's inline
   // callback from re-running the effect on every render.
-  const newestLoaded = entries.reduce((max, entry) => Math.max(max, entry.seq), 0)
+  const newestLoaded = useMemo(() => entries.reduce((max, entry) => Math.max(max, entry.seq), 0), [entries])
   const onNewestLoadedRef = useRef(onNewestLoaded)
   useEffect(() => { onNewestLoadedRef.current = onNewestLoaded }, [onNewestLoaded])
   useEffect(() => { onNewestLoadedRef.current?.(newestLoaded) }, [newestLoaded])
@@ -323,9 +345,18 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
   }, [entries, selected, move, hasNextPage, isFetching, isError, fetchNextPage, pageCount])
 
+  const keyboardState = useRef({entries, selected, shortcuts, open, move, actions, reading, advancePastEnd})
+  useLayoutEffect(() => {
+    keyboardState.current = {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd}
+  })
+
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
+      const {entries, selected, shortcuts, open, move, actions, reading, advancePastEnd} = keyboardState.current
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || !shortcutsAllowed(event.target, shortcuts)) return
+      // A held key repeats keydown. Only movement may repeat, so one press
+      // cannot toggle an action several times before the state settles.
+      if (event.repeat && event.key !== 'j' && event.key !== 'k') return
       // An empty list has no end to start from; j and k are no-ops too.
       if (entries.length === 0) return
       const index = entries.findIndex(entry => entry.id === selected?.id)
@@ -344,6 +375,43 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         return
       }
       if (!entry) return
+      // Space scrolls the article being read. Pressed when the reading pane
+      // cannot scroll any further, it goes on to the next article instead:
+      // one more press at the end, never an automatic jump. A Space pressed
+      // inside the article frame reaches here only when the frame could not
+      // scroll it (ArticleFrame passes that one on); any other Space keeps
+      // its native scroll. A held key repeats, and a repeat must not run
+      // through articles, so repeats are ignored.
+      if (event.key === ' ' && reading && !event.shiftKey && !event.repeat) {
+        const pane = document.querySelector<HTMLElement>('.reader-scroll')
+        const frame = pane?.querySelector<HTMLElement>('.article-body iframe')
+        // Only an article whose frame has reported its height can be at its
+        // end; while the body is still loading, a Space must never open the
+        // next article without anyone having seen this one.
+        const atEnd = pane !== null && Boolean(frame?.style.height) && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2
+        const inControl = event.target instanceof Element && Boolean(event.target.closest('button, a, summary, label, input, textarea, select, audio, video, [contenteditable]'))
+        if (atEnd && !inControl) {
+          event.preventDefault()
+          if (advancePastEnd(index, false)) return
+          move(Math.min(entries.length - 1, index + 1), index, false)
+        }
+        return
+      }
+      // n goes on to the next unread article, skipping what was already
+      // read. It stops at the end of the loaded list rather than wrapping
+      // around, so a press never opens something unexpected.
+      if (event.key === 'n' && !event.repeat) {
+        let next = -1
+        for (let at = index + 1; at < entries.length; at++) {
+          const state = actions.state(entries[at])
+          if (state.seen.value !== 'seen' && state.shelf.value !== 'done') { next = at; break }
+        }
+        if (next < 0) return
+        event.preventDefault()
+        const inList = event.target instanceof Node && Boolean(scroller.current?.contains(event.target))
+        move(next, index, inList)
+        return
+      }
       // Enter belongs to whatever control has focus (a link, a button, the
       // summary of a brief); it opens the selection only from plain content.
       if (event.key === 'o' || event.key === 'Enter') { if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return; event.preventDefault(); open(entry); return }
@@ -362,7 +430,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [entries, selected, shortcuts, open, move, actions, reading, advancePastEnd])
+  }, [])
 
   // Arrow keys work in the list whether or not single-key shortcuts are on.
   function listKeys(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -382,17 +450,17 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
     move(next, index, true)
   }
 
-  const unread = entries.filter(entry => { const state = actions.state(entry); return state.seen.value === 'unseen' && state.shelf.value !== 'done' }).length
+  const unread = useMemo(() => counts ? entries.reduce((total, entry) => { const state = actions.state(entry); return total + Number(state.seen.value === 'unseen' && state.shelf.value !== 'done') }, 0) : 0, [counts, entries, actions])
   const loading = list.isPending
   const failure = error || position.error?.message || list.error?.message
-  const feed = view.kind === 'feed' ? subscriptions.find(sub => sub.id === view.id) : undefined
+  const feed = view.kind === 'feed' && view.id !== undefined ? subscriptionByID.get(view.id) : undefined
   const feedProblem = feed ? explainHealth(feed.health) : null
   const rowsShown = new Set(visible.map(row => entries[row.index]?.id))
   const tabStop = selected && rowsShown.has(selected.id) ? selected.id : entries[visible[0]?.index ?? 0]?.id
   return <section className="river" aria-label="Articles">
     <header className="pane-header">
       <div className="pane-heading">
-        <h2 ref={heading} tabIndex={-1}>{view.title}</h2>
+        <h2 ref={heading} id={headingID} tabIndex={-1}>{view.title}</h2>
         <button type="button" className="icon-button" title="Refresh articles" disabled={!list.isSuccess || list.isRefetching} onClick={() => {void reload()}}><Icon name="refresh" /><span className="sr-only">Refresh articles</span></button>
       </div>
       <div className="pane-tools">
@@ -412,19 +480,24 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       {view.kind === 'today' && <TodayAgents since={since} onOpen={onOpen}/>}
       {loading && <div className="skeleton-rows" aria-hidden="true">{Array.from({length: SKELETON_ROWS}, (_, index) => <div key={index} className="skeleton-row"><div className="skeleton line" /><div className="skeleton line short" /></div>)}</div>}
       {loading && <p role="status" className="sr-only">Loading articles…</p>}
-      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list">
+      <div ref={listRef} className="virtual-list" style={{height: virtual.getTotalSize()}} role="list" aria-labelledby={headingID}>
         {visible.map(row => {
           const entry = entries[row.index]
           const state = actions.state(entry)
-          const subscription = subscriptions.find(sub => sub.id === entry.subscription_id)
+          const subscription = subscriptionByID.get(entry.subscription_id)
           const source = subscription?.title || 'Feed'
           const group = view.kind === 'edition' && (row.index === 0 || entries[row.index - 1].subscription_id !== entry.subscription_id)
           const alsoIn = clusterInfo.get(entry.id) ?? 0
           const isUnread = state.seen.value !== 'seen' && state.shelf.value !== 'done'
           const shelf = shelfLabel(state)
           const date = entry.published_at || entry.first_seen_at
-          return <div className="virtual-row" key={entry.id} role="listitem" data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
+          // Position in the set keeps screen-reader users oriented in a
+          // virtualized list. The size is only stated once the list is
+          // complete; while another page can load the total is unknown, so
+          // the attribute stays off rather than understating the set.
+          return <div className="virtual-row" key={entry.id} role="listitem" aria-posinset={row.index + 1} aria-setsize={list.hasNextPage ? undefined : entries.length} data-entry={entry.id} data-index={row.index} ref={virtual.measureElement} style={{transform: `translateY(${row.start - virtual.options.scrollMargin}px)`}}>
             {group && <h3 className="feed-group">{source}</h3>}
+            {entry.id === tideId && <TideLine />}
             <a className="entry" href={viewHref({kind: view.kind, id: view.id}, entry.id)} tabIndex={entry.id === tabStop ? 0 : -1} data-unread={isUnread || undefined} data-selected={selected?.id === entry.id || undefined} aria-current={reading && selected?.id === entry.id ? 'page' : undefined} onFocus={() => onSelect(entry)} onClick={event => { if (newTabClick(event)) return; event.preventDefault(); open(entry) }} onContextMenu={onMenu ? event => rowMenu(event, entry) : undefined} {...(onMenu ? {[MENU_ATTRIBUTE]: ''} : {})}>
               <span className="entry-body">
               <span className="entry-title" data-title={entry.title || 'Untitled'}>{isUnread && <span className="unread-dot" aria-hidden="true" />}<span className="entry-title-text">{entry.title || 'Untitled'}</span></span>
@@ -439,8 +512,14 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
       {list.hasNextPage && <p className="more-row"><button type="button" disabled={list.isFetchingNextPage} onClick={() => { void list.fetchNextPage() }}>{list.isFetchingNextPage ? 'Loading more…' : 'More articles'}</button></p>}
       {list.isSuccess && !list.hasNextPage && <section className="session-end" aria-label="Session end">
         <h3>{entries.length ? 'That is everything in this view.' : emptyLine(view)}</h3>
-        {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} seen, {summary.done} Done, {summary.later} Later, {summary.kept} Keep. Sync status shows any actions still waiting.</p>}
+        {(summary.seen + summary.done + summary.later + summary.kept > 0) && <p>Your choices this session: {summary.seen} marked read, {summary.done} Done, {summary.later} Later, {summary.kept} Kept. Sync status shows any actions still waiting.</p>}
         <SessionChanges since={sessionStart}/>
+        {/* The reread pick is offered only when the local copy holds a kept
+            article: a button that answers "nothing kept" is a small
+            disappointment at the end of a list. The empty Kept view already
+            says how to keep one. The pick itself happens where the sync copy
+            and the open path live, so it works offline. */}
+        {view.kind !== 'kept' && onKeptPick && (actions.keptCandidates?.().length ?? 0) > 0 && <p><button type="button" className="quiet small" onClick={onKeptPick}>One from your Kept shelf</button></p>}
         {entries.length > 0 && <p className="muted">You can leave the rest here.</p>}
       </section>}
     </div>

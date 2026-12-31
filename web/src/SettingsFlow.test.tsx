@@ -66,9 +66,11 @@ function savedBody() {
   return JSON.parse(String(call![1].body))
 }
 it('removes scoped metadata and inherited routes when removing their provider', async () => {
-  vi.spyOn(window,'confirm').mockReturnValue(true)
   mountAI()
   fireEvent.click(await screen.findByRole('button',{name:'Remove',}))
+  // The removal asks through the styled dialog; confirm it there.
+  const dialog = await screen.findByRole('dialog',{name:'Remove provider'})
+  fireEvent.click(within(dialog).getByRole('button',{name:'Remove'}))
   fireEvent.click(screen.getByRole('button',{name:'Save',}))
   await waitFor(() => expect(request.mock.calls.some(([,options]) => options?.method==='PUT')).toBe(true))
   const body=savedBody()
@@ -78,13 +80,14 @@ it('removes scoped metadata and inherited routes when removing their provider', 
   expect(body.tasks.find((task:{task:string}) => task.task==='embed').mode).toBe('off')
 })
 it.each(['venice', ''])('clears defaults and disables inherited routes when removing a model scoped to %s', async scope => {
-  vi.spyOn(window,'confirm').mockReturnValue(true)
   const config=aiFixture()
   config.models=config.models!.map(model=>({...model,provider:scope}))
   mountAI(config)
   await screen.findByText('qwen3',{selector:'strong'})
   fireEvent.click(screen.getByText('Model pricing',{exact:true}))
   fireEvent.click(screen.getByRole('button',{name:'Remove model',}))
+  const dialog = await screen.findByRole('dialog',{name:'Remove model'})
+  fireEvent.click(within(dialog).getByRole('button',{name:'Remove'}))
   fireEvent.click(screen.getByRole('button',{name:'Save',}))
   await waitFor(() => expect(request.mock.calls.some(([,options]) => options?.method==='PUT')).toBe(true))
   const body=savedBody()
@@ -171,13 +174,14 @@ it('keeps scoped and global model prices separate through a temporarily empty pr
 })
 
 it('keeps a scoped route when removing a shadowed legacy model', async () => {
-  vi.spyOn(window,'confirm').mockReturnValue(true)
   const config = aiFixture()
   config.models!.push({...config.models![0],provider:'',embedding_per_1m:'9'})
   mountAI(config)
   await screen.findAllByText('qwen3',{selector:'strong'})
   fireEvent.click(screen.getByText('Model pricing',{exact:true}))
   fireEvent.click(screen.getAllByRole('button',{name:'Remove model'})[1])
+  const dialog = await screen.findByRole('dialog',{name:'Remove model'})
+  fireEvent.click(within(dialog).getByRole('button',{name:'Remove'}))
   fireEvent.click(screen.getByRole('button',{name:'Save'}))
   await waitFor(() => expect(request.mock.calls.some(([,options]) => options?.method==='PUT')).toBe(true))
   expect(savedBody().defaults.embedding).toEqual({provider:'venice',model:'qwen3'})

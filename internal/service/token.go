@@ -94,7 +94,7 @@ func (a *Auth) CreateToken(ctx context.Context, actor Actor, opts TokenOptions) 
 	} else {
 		for _, s := range opts.Scopes {
 			if !slices.Contains(AgentScopes, s) {
-				return TokenSecret{}, fmt.Errorf("agent scope: %w", ErrInvalid)
+				return TokenSecret{}, fmt.Errorf("agent tokens cannot hold scope %q: %w", s, ErrInvalid)
 			}
 		}
 	}

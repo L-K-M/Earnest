@@ -65,6 +65,8 @@ class RotationReadStateTest {
     private val paths = CopyOnWriteArrayList<String>()
     private val batches = CopyOnWriteArrayList<String>()
     @Volatile private var entryStatus = 200
+    @Volatile private var contentStatus = 200
+    @Volatile private var contentUrlStatus = 404
 
     /** Holds the model's off-main-thread account restore until [restore] opens. */
     private class Sessions(initial: AuthenticatedSession, private val restore: CountDownLatch) : SessionStore {
@@ -93,13 +95,15 @@ class RotationReadStateTest {
             "/v1/entries/$ENTRY" -> ENTRY_JSON
             "/v1/subscriptions/3" -> SUBSCRIPTION
             "/v1/entries/$ENTRY/content" -> """{"entry_id":$ENTRY,"html":"<p>Article body</p>","text":"Article body","sanitizer_version":1,"source":"feed"}"""
+            "/v1/entries/$ENTRY/content-url" -> if (contentUrlStatus == 200) SIGNED_URL else "[]"
             "/v1/notifications/$NOTIFICATION" -> """{"id":$NOTIFICATION,"principal_id":1,"muted":false,"note":"","entry_ids":[$ENTRY],"category":"digest","status":"sent","budget":null,"why":null,"generation":"g1","created_at":"2026-11-03T00:00:00Z","replay":false}"""
             else -> "[]"
         }
         val status = when {
             // Without a signed URL the reader shows the stored copy.
-            path.endsWith("/content-url") -> 404
+            path.endsWith("/content-url") -> contentUrlStatus
             path == "/v1/entries/$ENTRY" -> entryStatus
+            path == "/v1/entries/$ENTRY/content" -> contentStatus
             else -> 200
         }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("test")
@@ -124,6 +128,8 @@ class RotationReadStateTest {
 
     private fun AppViewModel.awaitAccount() = compose.waitUntil(TIMEOUT_MS) { state.value.accountKey != null }
 
+    private lateinit var root: android.view.View
+
     @Composable
     private fun Screen(
         model: AppViewModel,
@@ -132,6 +138,7 @@ class RotationReadStateTest {
         delivery: Int = 0,
         onBack: (OnBackPressedDispatcher?) -> Unit = {},
     ) {
+        root = androidx.compose.ui.platform.LocalView.current
         onBack(LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher)
         EarnestTheme(ThemeSetting.LIGHT) {
             val state by model.state.collectAsState()
@@ -162,7 +169,16 @@ class RotationReadStateTest {
 
     // waitUntil alone does not run the main looper, so a state change made
     // in runOnIdle would never reach the screen; settle it on every poll.
-    private fun awaitSeen() = compose.waitUntil(TIMEOUT_MS) { compose.waitForIdle(); seen() }
+    private fun awaitSeen() {
+        var committed: android.webkit.WebView? = null
+        compose.waitUntil(TIMEOUT_MS) {
+            compose.runOnIdle {
+                val frame = findWebView(root)
+                if (frame !== committed && commitArticle(root)) committed = frame
+            }
+            seen()
+        }
+    }
 
     private fun articleLoads() = paths.count { it == "/v1/entries/$ENTRY/content" }
 
@@ -240,6 +256,40 @@ class RotationReadStateTest {
         awaitSeen()
     }
 
+    @Test fun anArticleWhoseContentCannotLoadStaysUnreadUntilItDoes() {
+        // The metadata loads; the content does not. Opening must not mark read.
+        contentStatus = 503
+        val model = model()
+        compose.setContent { Screen(model) }
+        model.awaitAccount()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(TITLE).onFirst().performClick()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+        expectUnread("an article whose content did not load must stay unread", unmarked = true)
+
+        contentStatus = 200
+        compose.onNodeWithText("Try again").performClick()
+        awaitSeen()
+    }
+
+    @Test fun anExpandedArticleWhoseContentCannotLoadStaysUnreadUntilItLoads() {
+        app.setArticleLayout(ArticleLayout.READING)
+        contentStatus = 503
+        val model = model()
+        compose.setContent { Screen(model) }
+        model.awaitAccount()
+        // The article is cached, as after a sync.
+        runBlocking(Dispatchers.IO) { model.loadEntry(ENTRY) }
+        compose.onNodeWithText("Articles").performClick()
+        compose.onNodeWithText(TITLE).performClick()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+        expectUnread("an expanded article whose content did not load must stay unread", unmarked = true)
+
+        contentStatus = 200
+        compose.onNodeWithText("Try again").performClick()
+        awaitSeen()
+    }
+
     @Test fun anArticleMarkedUnreadInReadInFeedStaysUnreadUntilYouExpandItAgain() {
         app.setArticleLayout(ArticleLayout.READING)
         val model = model()
@@ -298,6 +348,19 @@ class RotationReadStateTest {
         recreateAndExpectUnread(restoration, reloads = true, "rotating must not read the notified article again")
     }
 
+    @Test fun aSignedUrlAloneDoesNotMarkTheArticleRead() {
+        contentUrlStatus = 200
+        val model = model()
+        compose.setContent { Screen(model) }
+        model.awaitAccount()
+        compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(TITLE).onFirst().performClick()
+        // Hold back the frame commit until the live URL has loaded.
+        compose.waitUntil(TIMEOUT_MS) { compose.runOnIdle { findWebView(root)?.url?.startsWith("https://content.test/") == true } }
+        expectUnread("a received signed URL must not mark the article read", unmarked = true)
+        awaitSeen()
+    }
+
     private companion object {
         const val TIMEOUT_MS = 15_000L
         const val SETTLE_MS = 1_500L
@@ -305,6 +368,7 @@ class RotationReadStateTest {
         const val ENTRY = 2L
         const val NOTIFICATION = 9L
         const val TITLE = "A headline worth reading"
+        const val SIGNED_URL = """{"url":"https://content.test/signed","expires_at":"2099-12-31T00:00:00Z"}"""
         const val ENTRY_JSON = """{"id":$ENTRY,"subscription_id":3,"feed_id":5,"seq":4,"first_seen_at":"2026-11-03T00:00:00Z","title":"$TITLE","url":"https://news.test/article","author":"Author","rev":2,"deleted":false}"""
         const val SUBSCRIPTION = """{"id":3,"feed_id":5,"title":"Feed","url":"https://feed.test/rss","site_url":"https://feed.test","folder_id":0,"cadence":"today","extract":"none","rev":1,"deleted":false,"private":false,"muted":false,"initial_through_seq":0,"initial_fetch_pending":false,"health":{"next_fetch_at":"2026-11-10T00:00:00Z","consecutive_failures":0,"http_status":200,"posts_per_day":1.0,"firehose":false}}"""
         const val STATE = """{"principal":1,"entry_id":$ENTRY,"seen":{"value":"unseen","rev":1,"occurred_at":"2026-11-03T00:00:00Z","actor":1,"source":"passive"},"shelf":{"value":"none","rev":1,"occurred_at":"2026-11-03T00:00:00Z","actor":1,"source":"passive"},"kept":{"value":false,"rev":1,"occurred_at":"2026-11-03T00:00:00Z","actor":1,"source":"passive"},"state_rev":1}"""

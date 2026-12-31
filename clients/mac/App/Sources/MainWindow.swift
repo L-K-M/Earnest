@@ -510,7 +510,9 @@ struct WindowAccessor: NSViewRepresentable {
         case .frontPage:
             FrontPageView()
         case .allArticles:
-            if window.rows.isEmpty {
+            if !window.rows.isEmpty {
+                entryList
+            } else if window.listLoaded {
                 ContentUnavailableView {
                     Label {
                         Text("No Articles")
@@ -526,10 +528,12 @@ struct WindowAccessor: NSViewRepresentable {
                     }
                 }
             } else {
-                EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions, takeFocusRequest: window.takeListFocusRequest, media: model.media)
+                LoadingSurface()
             }
         case .later, .kept, .done:
-            if window.rows.isEmpty {
+            if !window.rows.isEmpty {
+                entryList
+            } else if window.listLoaded {
                 ContentUnavailableView {
                     Label {
                         Text(verbatim: emptyTitle)
@@ -541,7 +545,7 @@ struct WindowAccessor: NSViewRepresentable {
                     Text(emptyDetail)
                 }
             } else {
-                EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions, takeFocusRequest: window.takeListFocusRequest, media: model.media)
+                LoadingSurface()
             }
         case .feeds:
             FeedsView()
@@ -549,6 +553,28 @@ struct WindowAccessor: NSViewRepresentable {
             ActivityView()
         case .search:
             SearchView(search: window.search)
+        }
+    }
+
+    private var entryList: some View {
+        VStack(spacing: 0) {
+            EntryTable(entries: window.rows, selection: entrySelection, actions: window.tableActions,
+                       takeFocusRequest: window.takeListFocusRequest, media: model.media)
+            if window.hasMoreEntries {
+                Divider()
+                HStack(spacing: 6) {
+                    if window.loadingMoreEntries {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    }
+                    Button(window.loadingMoreEntries ? "Loading…" : (window.section == .allArticles ? "Load Older" : "Load More")) {
+                        window.requestMoreEntries()
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(window.loadingMoreEntries)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
         }
     }
 
@@ -653,5 +679,18 @@ struct WindowAccessor: NSViewRepresentable {
                     .disabled(true)
             }
         }
+    }
+}
+
+/// Shown while a surface's first load is still in flight, so a cold launch
+/// or slow connection never flashes a definitive empty state.
+struct LoadingSurface: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text("Loading…").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityLabel("Loading")
     }
 }

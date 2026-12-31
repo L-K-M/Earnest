@@ -11,7 +11,7 @@
 
 import { SyncClient, type ClientSnapshot, type DroppedOperation, type FlushRequest } from "./client.js";
 import { asArray, asObj, boolIn, intIn, parseJson, strIn, stringifyJson, type JsonObject, type JsonValue } from "./json.js";
-import { MemorySyncStore, defaultStore, type SnapshotDelta, type SyncStore } from "./store.js";
+import { MemorySyncStore, defaultStore, rawEntryPrefix, type SnapshotDelta, type SyncStore } from "./store.js";
 import {
   errInvalid,
   SyncError,
@@ -229,6 +229,8 @@ export class ReaderSync {
   private releaseLead: (() => void) | null = null;
   private busy: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private refreshDirty = false;
   private events: EventHandle | null = null;
   private abort = new AbortController();
   private failures = 0;
@@ -284,7 +286,12 @@ export class ReaderSync {
     });
     this.channel?.onMessage((message) => {
       if (message === "changed") {
-        void this.refresh();
+        // Kick at once so a leader flushes a peer's queued intent without
+        // waiting; the cache reload itself is coalesced (below), because a
+        // burst of notices must not make a follower reload everything per
+        // message.
+        this.kick();
+        this.scheduleRefresh();
         return;
       }
       this.kick();
@@ -302,6 +309,10 @@ export class ReaderSync {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
+    }
+    if (this.refreshTimer !== null) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
     }
     this.channel?.close();
     if (this.busy !== null) await this.busy.catch(() => undefined);
@@ -378,6 +389,14 @@ export class ReaderSync {
     return this.client.state(principal, entryId);
   }
 
+  // entriesAll lists every entry in this device's local copy (the bootstrap
+  // window), so a consumer can read local state without a network round trip.
+  // The entries carry no titles or bodies; resolve those through the ordinary
+  // entry path when opening one.
+  entriesAll(): Entry[] {
+    return this.client.entriesAll();
+  }
+
   hasEntry(entryId: bigint): boolean {
     return this.client.entry(entryId) !== undefined;
   }
@@ -452,7 +471,7 @@ export class ReaderSync {
   // intent must never be visible as if queued. The client and the raw items
   // journal their own changes, so neither a save nor a rollback copies the
   // whole cache.
-  private async mutate<T>(fn: () => T): Promise<T> {
+  private async mutate<T>(fn: () => T, options?: { broadcast?: boolean }): Promise<T> {
     return this.withLock(async () => {
       await this.reloadIfStale();
       const wasBootstrapped = this.bootstrapped;
@@ -469,7 +488,7 @@ export class ReaderSync {
       }
       this.client.checkpoint();
       this.rawJournal = { cleared: null, replaced: new Map() };
-      this.channel?.postMessage("changed");
+      if (options?.broadcast !== false) this.channel?.postMessage("changed");
       this.notify();
       return out;
     });
@@ -512,12 +531,31 @@ export class ReaderSync {
     if (storedVersion !== this.version) await this.reload();
   }
 
-  private async refresh(): Promise<void> {
+  // scheduleRefresh coalesces cross-tab reloads on a short trailing debounce.
+  // Every leader persist broadcasts "changed"; reloading the whole cache per
+  // message made a second tab pay a full IndexedDB read plus a cache rebuild
+  // for each change page, flush acknowledgement and queued action. Reloads
+  // inside mutate() stay immediate, so a tab's own writes never read stale
+  // state; only the reactive refresh waits, and a notice that arrives during
+  // a reload schedules one more pass instead of being lost.
+  private scheduleRefresh(): void {
+    this.refreshDirty = true;
+    if (this.refreshTimer !== null || !this.running) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      void this.flushRefresh();
+    }, 250);
+  }
+
+  private async flushRefresh(): Promise<void> {
+    if (!this.refreshDirty || !this.running) return;
+    this.refreshDirty = false;
     await this.withLock(async () => {
       await this.reloadIfStale();
       this.notify();
     });
     this.kick();
+    if (this.refreshDirty) this.scheduleRefresh();
   }
 
   private async reload(): Promise<void> {
@@ -526,7 +564,13 @@ export class ReaderSync {
       this.client = SyncClient.fromSnapshot(snap);
       // Older caches cannot distinguish gone acknowledgements from tombstones.
       this.bootstrapped = snap.bootstrapped === true && snap.goneEntries !== undefined;
-      this.rawItems = new Map(snap.rawItems ?? []);
+      // Earlier versions stored a raw copy of every entry, and a cache that is
+      // already bootstrapped is never filled again. Leave the copies out of
+      // memory and drop them from the store; if that fails, nothing is lost
+      // and the next start tries again.
+      const raw = snap.rawItems ?? [];
+      this.rawItems = new Map(raw.filter(([key]) => !key.startsWith(rawEntryPrefix)));
+      if (this.rawItems.size !== raw.length) await this.store.dropRawEntries?.().catch(() => undefined);
       this.version = snap.version ?? 0;
     } else {
       this.version = 0;
@@ -649,6 +693,10 @@ export class ReaderSync {
     }
     this.failures = 0;
     const { changes, next } = page;
+    // An empty page that leaves the cursor where it was changes nothing:
+    // skip the persist and the broadcast so an idle poll costs a second tab
+    // nothing.
+    if (changes.length === 0 && next.generation === cursor.generation && next.rev === cursor.rev) return false;
     try {
       await this.mutate(() => this.client.applyPage(changes, next));
     } catch (err) {
@@ -683,12 +731,14 @@ export class ReaderSync {
     // The cursor must be captured before paging; later commits replay
     // through /v1/changes. The flag stays false until every page merged,
     // so an interrupted pass re-bootstraps rather than trusting a
-    // partially filled cache.
+    // partially filled cache. Intermediate steps stay silent on the
+    // channel: a peer gains nothing from a half-filled cache and would
+    // reload it per flushed batch; the completion step below notifies once.
     await this.mutate(() => {
       this.client.beginBootstrap(cursor);
       this.bootstrapped = false;
       this.clearRaw();
-    });
+    }, { broadcast: false });
     // Pages are buffered so a large bootstrap pays one reload and one persist
     // per batch instead of per page. A crash between batches leaves the
     // snapshot unbootstrapped, so the next run starts over.
@@ -700,7 +750,7 @@ export class ReaderSync {
         for (const page of batch) {
           for (const item of page.items) this.mergeItem(page.kind, item);
         }
-      });
+      }, { broadcast: false });
     };
     for (const kind of BOOTSTRAP_KINDS) {
       let afterId = 0n;
@@ -789,7 +839,11 @@ export class ReaderSync {
       case "entries": {
         const entry = decodeEntry(item);
         this.client.mergeEntry(entry);
-        this.setRaw(`entry:${entry.id}`, item);
+        // No raw copy is kept: the decoded entry is the cache, and a raw
+        // projection per entry would double the heap and the IndexedDB write
+        // volume on large accounts for a resource() kind no caller reads.
+        // Change pages never refreshed these copies either, so they also went
+        // stale within one generation.
         return;
       }
     }

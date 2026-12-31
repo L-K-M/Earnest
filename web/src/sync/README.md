@@ -19,7 +19,8 @@ network access is injected through the shared request seam.
   Cursor/change replay, atomic contiguous pages, higher-revision merges
   (entries/objects whole; states per register), outbox coalescing with
   immutable in-flight groups, generation-aware acknowledgement, pending
-  overlay, 30-day intent expiry, snapshots.
+  overlay indexed by entry (a long offline outbox cannot turn every state
+  read into a full scan), 30-day intent expiry, snapshots.
 - `model.ts`: `Model`: in-memory port of the server's `internal/syncmodel`,
   used by tests to simulate every server-only vector step.
 - `store.ts`: `SyncStore`: `IdbSyncStore` and `MemorySyncStore`. The cursor,
@@ -58,8 +59,11 @@ Reads (synchronous, served from cache + pending overlay):
 - `sync.state(principal, entryId) -> State`: effective registers.
 - `sync.hasEntry(entryId)`, `sync.resource(kind, id)`: `resource` exposes
   the richer bootstrap projections (subscription title/url, folder name,
-  label definitions) keyed `"subscription" | "folder" | "entry" | "label"
-  | "labeldef"`.
+  label definitions) keyed `"subscription" | "folder" | "label" | "labeldef"`.
+  Entry projections are not cached raw: the decoded entries in the engine
+  are the cache, and a raw copy per entry would double the heap and the
+  IndexedDB write volume on large accounts for no reader. Copies that an
+  earlier version stored are dropped at the next start.
 - `sync.cursor()`, `sync.status()`.
 
 Writes (durable before return; queued intent survives reloads):
@@ -97,7 +101,11 @@ visibility), `onError`, `device` (storage/lock namespace per device).
   only the named op ids are ever cleared.
 - Cross-tab: every reload→mutate→persist runs inside a Web Lock
   (`navigator.locks` when present); a second lock elects one leader that
-  polls/flushes while followers share the snapshot; `BroadcastChannel`
-  wakes peers on change.
+  polls/flushes while followers share the snapshot; `BroadcastChannel` wakes
+  peers on change. Notices are coalesced on a short trailing debounce and
+  bootstrap flushes stay silent until completion, so a burst of leader
+  persists costs a follower one cache reload instead of one per message;
+  reloads inside `mutate()` stay immediate, so a tab's own writes never read
+  stale state.
 - `/v1/events` is a hint channel only; payloads always come from
   `/v1/changes`.

@@ -1,6 +1,7 @@
 package clientip
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -178,5 +179,66 @@ func TestMiddlewareResolvesKeyForHandlers(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), r)
 	if !ok || got != "100.64.0.5" {
 		t.Fatalf("Key under Middleware = %q, %v; want the configured proxy honoured", got, ok)
+	}
+}
+
+// One IPv6 /64 is one subscriber, not one address: an outsider rotating
+// interface identifiers would otherwise get an unlimited number of
+// rate-limit buckets (and the login/device maps grow per bucket).
+func TestKeyIPv6GroupedBySlash64(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 1; i <= 1000; i++ {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = fmt.Sprintf("[2001:db8:abcd:12:%x::1]:51234", i)
+		key, ok := Key(r)
+		if !ok {
+			t.Fatal("no key for IPv6 peer")
+		}
+		seen[key] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("%d distinct buckets for 1000 addresses in one /64, want 1", len(seen))
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.RemoteAddr = "[2001:db8:abcd:13::1]:51234"
+	other, _ := Key(r)
+	if other == "" || seen[other] {
+		t.Fatalf("a different /64 must keep its own bucket, got %q", other)
+	}
+}
+
+// The forwarded header is grouped the same way when a trusted proxy reports
+// the client.
+func TestKeyForwardedIPv6GroupedBySlash64(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 1; i <= 100; i++ {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = "127.0.0.1:8080"
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("2001:db8:abcd:99:%x::1", i))
+		key, ok := Key(r)
+		if !ok {
+			t.Fatal("no key for forwarded IPv6")
+		}
+		seen[key] = true
+	}
+	if len(seen) != 1 {
+		t.Fatalf("%d distinct buckets for forwarded addresses in one /64, want 1", len(seen))
+	}
+}
+
+// Devices of one tailnet can share a /64 (fd7a:115c:a1e0::/64) and stay apart.
+func TestKeyPrivateIPv6KeepsItsOwnBucket(t *testing.T) {
+	seen := map[string]bool{}
+	for _, address := range []string{"fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2", "fd7a:115c:a1e0::3"} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = "[" + address + "]:51234"
+		key, ok := Key(r)
+		if !ok {
+			t.Fatalf("no key for %s", address)
+		}
+		seen[key] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("%d buckets for three devices of one tailnet, want 3: %v", len(seen), seen)
 	}
 }

@@ -203,6 +203,7 @@ internal fun InlineArticleContent(
     typography: ReaderTypography,
     state: InlineArticleState,
     swipe: ArticleSwipeState? = null,
+    onDisplayed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val background = Color(readerBackground(typography, isSystemInDarkTheme()))
@@ -234,6 +235,7 @@ internal fun InlineArticleContent(
                 },
             onFallback = state::showCachedCopy,
             onLiveContent = state::showLiveCopy,
+            onDisplayed = onDisplayed,
             onWebView = { view ->
                 if (attached[0] !== view) {
                     attached[0] = view

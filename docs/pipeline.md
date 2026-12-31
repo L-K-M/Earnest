@@ -26,10 +26,12 @@ EARNEST_LLM_TASK_CLASSIFY_MODEL=claude-haiku-5-5
 Choose a classification model actually served by that provider. Local endpoints
 also need the explicit private-address outbound allowance documented there.
 Remove both provider and model settings for a task to disable it. The server
-starts the pipeline worker only if at least one task is enabled. It checks for
-work every second, processing bounded batches rather than launching one model
-call per feed goroutine. A database advisory lock prevents overlapping workers
-from spending twice on the same batch.
+runs the pipeline delivery worker alongside the other workers; with embed and
+classify disabled it returns without scanning. Productive passes check again
+after one second, while idle passes back off exponentially to 30 seconds. It
+processes bounded batches rather than launching one model call per feed
+goroutine. A database advisory lock prevents overlapping workers from spending
+twice on the same batch.
 
 `GET /v1/pipeline` reports each task as `enabled`, `disabled` (unconfigured,
 or its provider's key
@@ -116,7 +118,9 @@ calls). List at `GET /v1/watch-rules`; delete at
 The generic rule editor cannot turn it into a shelf, label or webhook action.
 
 Descriptions are embedded once per user, description and embedding model.
-Article vectors are compared at cosine threshold 0.80. An optional confirmation
+Cached description vectors are bounded per user and model: the 256 most
+recently written rows stay, older ones are evicted, so searches cannot grow the
+table forever. Article vectors are compared at cosine threshold 0.80. An optional confirmation
 uses the `classify` route and returns only a schema-validated boolean. Its daily
 call budget defaults to three and is separate from the notification budget.
 Attempts are reserved before calling the model to avoid repeat spending after a

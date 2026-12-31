@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,7 +60,7 @@ func (s *Service) Triage(ctx context.Context, a Actor, r TriageRequest) (TriageR
 			return err
 		}
 		if current.Generation != r.Generation {
-			return ErrGone
+			return staleGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "Triage", r.OpID)
 		if err != nil {
@@ -138,6 +139,9 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 		var ids []int64
 		err := tx.QueryRow(ctx, "SELECT principal_id,generation::text,activity_ids,expires_at FROM triage_handles WHERE handle_hash=$1", hashSecret(handle)).Scan(&principal, &generation, &ids, &expires)
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("unknown revert handle: %w", ErrNotFound)
+			}
 			return domainError(err)
 		}
 		if principal != a.PrincipalID {
@@ -151,7 +155,7 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 			return err
 		}
 		if current.Generation != generation {
-			return ErrGone
+			return staleRevertGeneration()
 		}
 		replay, err := replayOp(ctx, tx, a.PrincipalID, "RevertTriage", opID)
 		if err != nil {
@@ -159,6 +163,16 @@ func (s *Service) RevertTriage(ctx context.Context, a Actor, handle, opID string
 		}
 		if replay != nil {
 			return nil
+		}
+		// A retry that arrives with a fresh operation id (the CLI mints one per
+		// invocation) after this principal already reverted every activity of
+		// the handle replays the first revert instead of failing.
+		var already int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM activity_reverts WHERE activity_id = ANY($1) AND reverted_by=$2", ids, a.PrincipalID).Scan(&already); err != nil {
+			return err
+		}
+		if already == len(ids) {
+			return store.FinishOp(ctx, tx, a.PrincipalID, opID, map[string]any{"reverted": already})
 		}
 		// Reverse order also supports handles containing successive changes to one entry.
 		for i := len(ids) - 1; i >= 0; i-- {

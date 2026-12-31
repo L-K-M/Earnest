@@ -92,6 +92,15 @@ it('clips shortcut hints that do not fit whole and hides them on touch', () => {
   expect(coarse.slice(0, coarse.indexOf('\n}\n'))).toMatch(/\.tool-hint\b[^{]*\{\s*display: none/)
 })
 
+it('hides the reader toolbar scrollbar in Chromium and WebKit', () => {
+  // scrollbar-width alone hides it in Firefox and recent Chromium; older
+  // Chromium and Safari need the WebKit pseudo-element so the track never
+  // covers the toolbar on a narrow pane.
+  const toolbar = ruleBody('\n.reader-toolbar {')
+  expect(toolbar).toContain('scrollbar-width: none')
+  expect(css).toMatch(/\.reader-toolbar::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+})
+
 it('defines the icon tones and the sign-in glow in every theme block', () => {
   const guard = css.indexOf('@supports (color: light-dark(#000, #fff))')
   const base = tokens(ruleBody(':root, [data-theme=light], [data-theme=dark] {'))
@@ -148,6 +157,33 @@ it('keeps every icon tone legible on every surface', () => {
   }
 })
 
+it('keeps remaining small controls at least 24px tall', () => {
+  // These links, disclosures and wrapped checkbox labels were 16-23px tall,
+  // under the 24px WCAG 2.2 target minimum; touch screens use the app's
+  // 44px control height.
+  const coverage = ruleBody('\n.front-coverage-list a {')
+  expect(coverage).toContain('display: inline-flex')
+  expect(coverage).toMatch(/min-block-size:\s*1\.5rem/)
+  const title = ruleBody('\n.feed-title {')
+  expect(title).toContain('display: inline-flex')
+  expect(title).toMatch(/min-block-size:\s*1\.5rem/)
+  const site = ruleBody('\n.feed-site a {')
+  expect(site).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(site).toMatch(/min-inline-size:\s*1\.5rem/)
+  expect(ruleBody('\n.feed-edit > summary {')).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(ruleBody('\n.empty-state p > a:only-child {')).toMatch(/min-block-size:\s*1\.5rem/)
+  expect(ruleBody('\nlabel:has(> input[type=checkbox]), label:has(> input[type=radio]), label.check {')).toMatch(/min-block-size:\s*1\.5rem/)
+  const coarseStart = css.lastIndexOf('@media (pointer: coarse) {')
+  // Coarse overrides must come after the base rules or the later base rule
+  // wins the cascade and touch targets stay at 24px.
+  for (const selector of ['.front-coverage-list a {', '.feed-title {', '.feed-edit > summary {', '.feed-site a {', '.empty-state p > a:only-child {']) expect(css.indexOf(selector)).toBeLessThan(coarseStart)
+  const coarse = css.slice(coarseStart)
+  const block = coarse.slice(0, coarse.indexOf('\n}\n'))
+  for (const selector of ['.front-coverage-list a', '.feed-title', '.feed-edit > summary', '.feed-site a', '.empty-state p > a:only-child']) expect(block).toContain(selector)
+  expect(block).toMatch(/label:has\(> input\[type=checkbox\]\)[^}]*min-block-size:\s*var\(--control\)/)
+  expect(block).toMatch(/\.feed-site a\s*\{[^}]*min-inline-size:\s*var\(--control\)/)
+})
+
 it('centres sign-in and keeps an idle primary action distinct', () => {
   const login = ruleBody('\n.login {')
   expect(login).toContain('min-height: 100dvh')
@@ -180,4 +216,56 @@ it('keeps the read label legible on the front page card', () => {
   for (const surface of ['#ffffff', '#f8f6ef']) {
     expect(contrast(green!, surface)).toBeGreaterThanOrEqual(4.5)
   }
+})
+
+// The front story renders as a borderless newspaper column (front-layout.css
+// wins the cascade), so the card-era hover shadow paints a ghost rectangle
+// around transparent content. Hover feedback belongs to the headline link.
+it('keeps card shadows off the borderless front story', () => {
+  expect(frontCSS).toMatch(/\.front-story\s*\{[^}]*border:\s*0/)
+  expect(css).not.toMatch(/\.front-story:hover/)
+  expect(css).not.toMatch(/\.front-story\s*\{[^}]*box-shadow/)
+})
+
+// A lead that spans two grid rows is stretched to the height of the two
+// stories stacked beside it; a text-only lead then leaves a measured hole
+// of blank paper before the next row. Only a lead with a picture is tall
+// enough to earn the second row, and a text lead hugs its content so its
+// hairline rule marks where the story actually ends.
+it('spans the lead across two rows only when it carries a picture', () => {
+  const wide = frontCSS.slice(frontCSS.indexOf('@container newspaper (min-width: 62rem)'))
+  expect(wide).toMatch(/\.front-story\.lead:has\(\.front-image\)\s*\{[^}]*grid-row:\s*span 2/)
+  expect(wide).not.toMatch(/\.front-story\.lead\s*\{[^}]*grid-row/)
+  expect(wide).toMatch(/\.front-story\.lead\s*\{[^}]*align-self:\s*start/)
+})
+
+// The front page lives in the list pane, which the river-oriented print
+// rules hide, while front-layout.css hides the reader pane when no article
+// is open: without front-page print rules the paper prints as a blank
+// sheet. Printing the paper shows it in one column, keeps stories whole
+// across page breaks, and prints in daylight whatever the screen theme.
+it('prints the front page instead of a blank sheet', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.list-pane\s*\{[^}]*display:\s*block/)
+  expect(print).toMatch(/\.panes:has\(\.front\):not\(\.reading\)[^{]*\.front-story\s*\{[^}]*break-inside:\s*avoid/)
+  expect(print).toMatch(/:root\s*\{[^}]*color-scheme:\s*light/)
+})
+
+// A printed sheet is white paper: the screen theme paints the body in its
+// paper tone, which would leave a tinted block under the last story on the
+// final page, and the skip link is fixed chrome that repeats on every page.
+it('prints on plain white paper without the skip link', () => {
+  const print = css.slice(css.indexOf('@media print'))
+  expect(print).toMatch(/\.skip-link\s*\{[^}]*display:\s*none/)
+  expect(print).toMatch(/html,\s*body\s*\{[^}]*background:\s*#fff/)
+})
+
+it('keeps a one-line front-page headline link at least 24px tall', () => {
+  // A headline link is only as tall as its line-height (~20px) unless the
+  // rule gives it a block size; 24px is the WCAG 2.2 target minimum.
+  const rule = frontCSS.match(/\n\.front-headline a\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(rule).toMatch(/display:\s*inline-block/)
+  expect(rule).toMatch(/min-block-size:\s*1\.5rem/)
+  const coarse = frontCSS.match(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.front-headline a\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(coarse).toMatch(/min-block-size:\s*var\(--control\)/)
 })

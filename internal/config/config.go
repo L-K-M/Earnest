@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,9 @@ import (
 )
 
 const (
+	envLLMModels             = "EARNEST_LLM_MODELS"
+	envLLMProviderPrefix     = "EARNEST_LLM_PROVIDER_"
+	envLLMTaskPrefix         = "EARNEST_LLM_TASK_"
 	envContentAddr           = "EARNEST_CONTENT_ADDR"
 	envHTTPAddr              = "EARNEST_HTTP_ADDR"
 	envDatabaseURL           = "EARNEST_DATABASE_URL"
@@ -132,6 +136,116 @@ func (c Config) String() string {
 		c.HTTPAddr, c.ContentAddr, redactedValue, c.BaseURL, c.ContentOrigin, redactedValue,
 		strings.Join(c.OutboundAllowPrivate, ","), prefixList(c.TrustedProxies), c.LogLevel,
 		c.FetchMinInterval, c.FetchMaxInterval, c.FetchCacheMaxInterval, c.RetentionDays)
+}
+
+// knownEnvironment lists EARNEST_ variables read by the server, Compose,
+// the CLI, tests or release tooling. LLM provider variables are matched by
+// prefix and validated by internal/llm; LLM task variables are recognized
+// only for valid task and setting names so typos can be reported.
+var knownEnvironment = map[string]bool{
+	envHTTPAddr:                          true,
+	envContentAddr:                       true,
+	envDatabaseURL:                       true,
+	envBaseURL:                           true,
+	envContentOrigin:                     true,
+	envSecretKey:                         true,
+	envOutboundAllowPrivate:              true,
+	envTrustedProxies:                    true,
+	envLogLevel:                          true,
+	envFetchMinInterval:                  true,
+	envFetchMaxInterval:                  true,
+	envFetchCacheMaxInterval:             true,
+	envRetentionDays:                     true,
+	envPushVAPIDPrivateKey:               true,
+	envPushVAPIDPublicKey:                true,
+	envPushVAPIDSubject:                  true,
+	envPushVAPIDKeyFile:                  true,
+	envAPNsPrivateKey:                    true,
+	envAPNsKeyID:                         true,
+	envAPNsTeamID:                        true,
+	envAPNsSandbox:                       true,
+	envLLMModels:                         true,
+	"EARNEST_DB_PASSWORD":                true,
+	"EARNEST_DB_VOLUME":                  true,
+	"EARNEST_BACKUP_VOLUME":              true,
+	"EARNEST_BACKUP_KEEP":                true,
+	"EARNEST_PORT":                       true,
+	"EARNEST_CONTENT_PORT":               true,
+	"EARNEST_DB_BIND":                    true,
+	"EARNEST_DB_PORT":                    true,
+	"EARNEST_URL":                        true,
+	"EARNEST_TOKEN":                      true,
+	"EARNEST_TEST_DATABASE_URL":          true,
+	"EARNEST_MAC_SIGN_IDENTITY":          true,
+	"EARNEST_MAC_TEAM_ID":                true,
+	"EARNEST_MAC_NOTARY_PROFILE":         true,
+	"EARNEST_ANDROID_KEYSTORE":           true,
+	"EARNEST_ANDROID_KEYSTORE_BASE64":    true,
+	"EARNEST_ANDROID_STORE_PASSWORD":     true,
+	"EARNEST_ANDROID_KEY_ALIAS":          true,
+	"EARNEST_ANDROID_KEY_PASSWORD":       true,
+	"EARNEST_RELEASE_FIXTURE_BUILD_ROOT": true,
+}
+
+var (
+	llmTaskNames    = []string{"EMBED", "CLASSIFY", "BLURB", "SUMMARY", "EDITION", "COMPILE_RULE", "ASK"}
+	llmTaskSettings = []string{"PROVIDER", "MODEL"}
+)
+
+func validLLMTaskEnvironment(name string) bool {
+	rest, ok := strings.CutPrefix(name, envLLMTaskPrefix)
+	if !ok {
+		return false
+	}
+	for _, setting := range llmTaskSettings {
+		if task, ok := strings.CutSuffix(rest, "_"+setting); ok {
+			return slices.Contains(llmTaskNames, task)
+		}
+	}
+	return false
+}
+
+// UnknownEnvironment returns the sorted EARNEST_ variables that Earnest does
+// not recognize. It never returns values, so a typo in a secret's variable
+// name is safe to log.
+func UnknownEnvironment(environ []string) []string {
+	seen := map[string]bool{}
+	var unknown []string
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(name, "EARNEST_") || knownEnvironment[name] {
+			continue
+		}
+		if strings.HasPrefix(name, envLLMProviderPrefix) || validLLMTaskEnvironment(name) {
+			continue
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		unknown = append(unknown, name)
+	}
+	slices.Sort(unknown)
+	return unknown
+}
+
+// WarnUnknownEnvironment logs unknown EARNEST_ names without values. If an
+// LLM task variable is unknown, the same warning names the valid tasks and
+// settings so a typo is easy to correct.
+func WarnUnknownEnvironment(logger *slog.Logger, environ []string) {
+	unknown := UnknownEnvironment(environ)
+	if len(unknown) == 0 {
+		return
+	}
+	attrs := []any{"names", unknown}
+	for _, name := range unknown {
+		if strings.HasPrefix(name, envLLMTaskPrefix) {
+			attrs = append(attrs, "hint", "LLM task variables are EARNEST_LLM_TASK_<TASK>_PROVIDER or _MODEL with TASK in "+
+				strings.Join(llmTaskNames, ", ")+" and setting in "+strings.Join(llmTaskSettings, ", "))
+			break
+		}
+	}
+	logger.Warn("unknown EARNEST_ variables ignored", attrs...)
 }
 
 // Load reads the environment into a validated Config. Errors name the

@@ -71,7 +71,9 @@ it.each(['opml','kept'])('releases the %s import guard after completion and prot
   fireEvent.change(input, {target: {files: [file]}})
   fireEvent.click(screen.getByRole('button', {name: kind === 'opml' ? 'Import' : 'Import starred'}))
   await waitFor(() => expect(act).toHaveBeenCalled())
-  expect(navigate('/settings#reading')).toBe(true)
+  // The guard is released by the React update after the import, not by the
+  // call itself; wait for it instead of asserting between the two.
+  await waitFor(() => expect(navigate('/settings#reading')).toBe(true))
   resetLocation('/settings#labels')
   fireEvent.change(input, {target: {files: [new File([contents], 'other.json')]}})
   expect(navigate('/settings#reading')).toBe(false)

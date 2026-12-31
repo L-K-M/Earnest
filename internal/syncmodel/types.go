@@ -267,13 +267,15 @@ var (
 	ErrAttempted  = errors.New("notification attempt already recorded")
 )
 
-// OccurredAt clamps future clocks without promoting an old queued action.
+// OccurredAt clamps future clocks without promoting an old queued action. The
+// result has the database's microsecond precision, so a resolved state, its
+// change-log event and the stored row carry the same time.
 func OccurredAt(client, receipt time.Time) time.Time {
 	if client.Sub(receipt) > MaxFutureSkew {
-		return receipt.UTC()
+		client = receipt
 	}
 	if client.After(receipt) {
-		return receipt.UTC()
+		client = receipt
 	}
-	return client.UTC()
+	return client.UTC().Truncate(time.Microsecond)
 }

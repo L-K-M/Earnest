@@ -39,6 +39,8 @@ func TestDiscoverExplicitLinks(t *testing.T) {
 		"https://example.com/atom.xml",
 		"https://example.com/index.xml",
 		"https://example.com/feed.json",
+		"https://example.com/blog/feed",
+		"https://example.com/blog/index.xml",
 	}
 	if !reflect.DeepEqual(discoveredURLs(got), want) {
 		t.Fatalf("candidates = %v, want %v", discoveredURLs(got), want)
@@ -206,5 +208,35 @@ func TestDiscoverSkipsAlternateWithoutType(t *testing.T) {
 	}
 	if len(got) != len(fallbackFeedPaths) {
 		t.Fatalf("candidates = %v, want just the fallback paths", discoveredURLs(got))
+	}
+}
+
+// A page below the site root gets at most two more candidates, under its own
+// directory, appended after the root fallbacks so a subscriber only pays for
+// them when every declared link and root path failed. A root page gets none.
+func TestDiscoverBelowPagePath(t *testing.T) {
+	t.Parallel()
+
+	got, err := Discover([]byte("<html><body>x</body></html>"), "https://example.com/blog/post-1.html")
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	urls := discoveredURLs(got)
+	wantTail := []string{"https://example.com/blog/feed", "https://example.com/blog/index.xml"}
+	if got[len(got)-2:][0].URL != wantTail[0] || got[len(got)-1:][0].URL != wantTail[1] {
+		t.Fatalf("last candidates = %v, want %v", urls[len(urls)-2:], wantTail)
+	}
+	// The root fallbacks still come before the below-path candidates.
+	rootIdx := len(urls) - 2 - len(fallbackFeedPaths)
+	if rootIdx < 0 || urls[rootIdx] != "https://example.com/feed" {
+		t.Fatalf("root fallbacks not before below-path: %v", urls)
+	}
+
+	got, err = Discover([]byte("<html></html>"), "https://example.com/")
+	if err != nil {
+		t.Fatalf("Discover: %v", err)
+	}
+	if len(got) != len(fallbackFeedPaths) {
+		t.Fatalf("root page candidates = %v, want only the root fallbacks", discoveredURLs(got))
 	}
 }

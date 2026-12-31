@@ -155,6 +155,19 @@ public struct Write: Codable, Equatable, Sendable {
         try container.encode(inFlight, forKey: .inFlight)
     }
 }
+/// One element of a persisted collection. A row that no longer decodes is
+/// absent rather than fatal, so one corrupt row cannot lose the whole
+/// snapshot; skipping it clears `bootstrapComplete`, so the next sync uses
+/// the normal bootstrap path to re-fetch everything that went missing.
+private struct FailableRow<Wrapped: Codable>: Codable {
+    let value: Wrapped?
+    init(from decoder: Decoder) { value = try? Wrapped(from: decoder) }
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
 /// The durable client cache: everything under `cursor` plus the ordered
 /// outbox. Saving must atomically replace the whole snapshot.
 public struct SyncSnapshot: Codable, Equatable, Sendable {
@@ -172,17 +185,38 @@ public struct SyncSnapshot: Codable, Equatable, Sendable {
     public var outbox: [OutboxItem] = []
     public init() {}
     private enum CodingKeys: String, CodingKey { case cursor, bootstrapComplete, entries, states, objects, labelDefinitions, annotations, positions, unreadCounts, outbox }
+
+    /// Decode a collection row by row: one undecodable row is skipped and
+    /// marks the snapshot incomplete so the next sync bootstraps again.
+    private static func tolerantRows<Wrapped: Codable>(_ container: KeyedDecodingContainer<CodingKeys>,
+                                                       _ key: CodingKeys,
+                                                       incomplete: inout Bool) -> [Wrapped] {
+        guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return [] }
+        guard let boxed = try? container.decode([FailableRow<Wrapped>].self, forKey: key) else {
+            incomplete = true
+            return []
+        }
+        let values = boxed.compactMap(\.value)
+        if values.count != boxed.count { incomplete = true }
+        return values
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         cursor = try container.decodeIfPresent(Cursor.self, forKey: .cursor)
         bootstrapComplete = try container.decodeIfPresent(Bool.self, forKey: .bootstrapComplete) ?? false
-        entries = try container.decodeIfPresent([SyncEntry].self, forKey: .entries) ?? []
-        states = try container.decodeIfPresent([State].self, forKey: .states) ?? []
-        objects = try container.decodeIfPresent([SyncObject].self, forKey: .objects) ?? []
-        labelDefinitions = try container.decodeIfPresent([LabelDefinition].self, forKey: .labelDefinitions) ?? []
-        annotations = try container.decodeIfPresent([SyncAnnotation].self, forKey: .annotations) ?? []
-        positions = try container.decodeIfPresent([SyncPosition].self, forKey: .positions) ?? []
+        var incomplete = false
+        entries = Self.tolerantRows(container, .entries, incomplete: &incomplete)
+        states = Self.tolerantRows(container, .states, incomplete: &incomplete)
+        objects = Self.tolerantRows(container, .objects, incomplete: &incomplete)
+        labelDefinitions = Self.tolerantRows(container, .labelDefinitions, incomplete: &incomplete)
+        annotations = Self.tolerantRows(container, .annotations, incomplete: &incomplete)
+        positions = Self.tolerantRows(container, .positions, incomplete: &incomplete)
+        // Missing rows make the cache a partial snapshot, not a complete one.
+        if incomplete { bootstrapComplete = false }
         unreadCounts = try container.decodeIfPresent(APIUnreadCounts.self, forKey: .unreadCounts)
+        // The outbox stays strict: a queued action must never be dropped
+        // silently; a corrupt one fails the load so the caller can recover.
         let values = try container.decodeIfPresent([APIValue].self, forKey: .outbox) ?? []
         outbox = try values.map { value in
             let encoded = try JSONEncoder().encode(value)

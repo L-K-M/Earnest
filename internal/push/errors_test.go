@@ -120,11 +120,15 @@ func TestConnectionRefusedIsKnownNotDelivered(t *testing.T) {
 }
 
 func TestTimeoutAfterWriteIsUnknown(t *testing.T) {
+	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(500 * time.Millisecond)
+		// Hold the response open until Send has timed out, so a slow scheduler
+		// cannot let the 201 response race the 100 ms deadline.
+		<-release
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer srv.Close()
+	defer close(release)
 	transport, err := NewNtfy(testConfig(t, srv.URL))
 	if err != nil {
 		t.Fatal(err)

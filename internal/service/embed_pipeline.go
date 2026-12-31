@@ -126,6 +126,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
+		var pass pipelinePass
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -146,14 +147,27 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 					break
 				}
 				if err != nil {
-					return processed, err
+					if deferErr := s.deferEmbedding(ctx, &pass, entry, model, err); deferErr != nil {
+						return processed, deferErr
+					}
+					if pass.failed(err) {
+						break
+					}
+					continue
 				}
+				pass.succeeded()
 				dims, values = vector.SourceDimensions, vector.Values
 			}
 			if err := s.store.EmbedSave(ctx, entry, model, hash[:], dims, values); err != nil {
 				return processed, err
 			}
+			if _, err := s.store.Pool().Exec(ctx, `DELETE FROM jobs WHERE unique_key=$1 AND kind='embed'`, embeddingRetryKey(entry.ID)); err != nil {
+				return processed, fmt.Errorf("clear embedding retry: %w", err)
+			}
 			processed++
+		}
+		if err := s.endPipelinePass(ctx, pass); err != nil {
+			return processed, err
 		}
 		if _, err := s.ClusterPending(ctx, model, limit); err != nil {
 			return processed, err
@@ -165,6 +179,7 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 		if err != nil {
 			return processed, err
 		}
+		var pass pipelinePass
 		for _, entry := range entries {
 			consent, err := s.store.EmbedConsent(ctx, entry.ID)
 			if err != nil {
@@ -179,11 +194,15 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				break
 			}
 			if err != nil {
-				if deferErr := s.deferClassifier(ctx, entry, model); deferErr != nil {
+				if deferErr := s.deferClassifier(ctx, &pass, entry, model, err); deferErr != nil {
 					return processed, deferErr
+				}
+				if pass.failed(err) {
+					break
 				}
 				continue
 			}
+			pass.succeeded()
 			hash := content.Hash()
 			if err := s.store.ClassifySave(ctx, entry, model, pipeline.ClassifierPromptVersion, hash[:], labels); err != nil {
 				return processed, err
@@ -192,6 +211,9 @@ func (s *Service) RunPipeline(ctx context.Context, limit int) (int, error) {
 				return processed, fmt.Errorf("clear classifier retry: %w", err)
 			}
 			processed++
+		}
+		if err := s.endPipelinePass(ctx, pass); err != nil {
+			return processed, err
 		}
 	}
 	return processed, nil
