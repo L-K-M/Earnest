@@ -743,22 +743,25 @@ func looksLikeHTMLPage(data []byte) bool {
 	s = bytes.TrimPrefix(s, []byte{0xEF, 0xBB, 0xBF})
 	for {
 		s = bytes.TrimLeft(s, " \t\r\n")
-		lower := bytes.ToLower(s)
+		// Inspect only the bounded prefix. Each declaration consumes input once.
+		hasPrefix := func(prefix string) bool {
+			return len(s) >= len(prefix) && bytes.EqualFold(s[:len(prefix)], []byte(prefix))
+		}
 		switch {
-		case bytes.HasPrefix(lower, []byte("<?xml")):
-			i := bytes.Index(lower, []byte("?>"))
+		case hasPrefix("<?xml"):
+			i := bytes.Index(s, []byte("?>"))
 			if i < 0 {
 				return false
 			}
 			s = s[i+2:]
-		case bytes.HasPrefix(lower, []byte("<!doctype")):
-			i := bytes.IndexByte(lower, '>')
+		case hasPrefix("<!doctype"):
+			i := bytes.IndexByte(s, '>')
 			if i < 0 {
 				return false
 			}
 			s = s[i+1:]
 		default:
-			return bytes.HasPrefix(bytes.ToLower(s), []byte("<html"))
+			return hasPrefix("<html")
 		}
 	}
 }

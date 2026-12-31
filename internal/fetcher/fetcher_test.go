@@ -1363,3 +1363,13 @@ func TestProbeDeniedAddressIsPolicy(t *testing.T) {
 		t.Fatalf("Probe denied address class = %v (%v), want policy", pe, err)
 	}
 }
+
+func TestHTMLDiscoverySkipsDeclarationsWithoutCopyingThePage(t *testing.T) {
+	data := []byte(strings.Repeat("<?XmL ?>\n<!DocTYPE html>\n", 100) + "<HtML>")
+	if !looksLikeHTMLPage(data) || looksLikeHTMLPage([]byte("<?xml ?> <rss>")) {
+		t.Fatal("wrong root detection")
+	}
+	if allocs := testing.AllocsPerRun(5, func() { looksLikeHTMLPage(data) }); allocs > 2 {
+		t.Fatalf("discovery allocated %.0f times for one page", allocs)
+	}
+}

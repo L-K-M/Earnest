@@ -3,12 +3,14 @@ package feed
 import (
 	"strconv"
 	"strings"
+	"time"
 )
 
 // parseXMLFeed builds the shared tree and hands it to the right family parser.
-func parseXMLFeed(data []byte, opts ParseOptions, limits Limits, kind format) (*Feed, error) {
+// deadline is the parse deadline shared with the DTD check in Parse.
+func parseXMLFeed(data []byte, opts ParseOptions, limits Limits, deadline time.Time, kind format) (*Feed, error) {
 	dec := newXMLDecoder(data)
-	root, err := buildTree(dec, limits.deadline(), opts.BaseURL)
+	root, err := buildTree(dec, deadline, opts.BaseURL)
 	if err != nil {
 		return nil, err
 	}

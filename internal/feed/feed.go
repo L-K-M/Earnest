@@ -146,16 +146,25 @@ func Parse(data []byte, opts ParseOptions) (*Feed, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The DTD check runs on the decoded token stream, not the raw bytes, so
-	// a literal "<!DOCTYPE" in article text does not reject the document.
-	if err := rejectDTD(decoded, limits.deadline()); err != nil {
-		return nil, err
+	// One deadline covers the whole parse: the DTD scan and the tree walk
+	// share it, so a slow scan cannot double the total time budget.
+	deadline := limits.deadline()
+
+	// Format detection runs before the DTD check so JSON never pays for the
+	// XML token walk. JSON documents cannot declare a DTD, and a literal
+	// "<!DOCTYPE html>" stored in article text is ordinary JSON content.
+	kind := detectFormat(decoded)
+	if kind != formatJSON {
+		// The DTD check runs on the decoded token stream, not the raw bytes, so
+		// a literal "<!DOCTYPE" in article text does not reject the document.
+		if err := rejectDTD(decoded, deadline); err != nil {
+			return nil, err
+		}
 	}
 
-	kind := detectFormat(decoded)
 	switch kind {
 	case formatRSS, formatRSS1, formatAtom:
-		return parseXMLFeed(decoded, opts, limits, kind)
+		return parseXMLFeed(decoded, opts, limits, deadline, kind)
 	case formatJSON:
 		return parseJSONFeed(decoded, opts)
 	default:

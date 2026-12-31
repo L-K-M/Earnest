@@ -60,8 +60,13 @@ func ParseOPML(data []byte) (*OPML, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectDTD(decoded, time.Now().Add(DefaultLimits.Timeout)); err != nil {
+	// Avoid starting the decode if the DTD scan used the entire time budget.
+	deadline := time.Now().Add(DefaultLimits.Timeout)
+	if err := rejectDTD(decoded, deadline); err != nil {
 		return nil, err
+	}
+	if time.Now().After(deadline) {
+		return nil, ErrParseTimeout
 	}
 
 	var doc xmlOPML
