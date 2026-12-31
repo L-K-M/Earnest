@@ -305,4 +305,5 @@ it('hides the content error banner while offline, where Try again cannot work', 
   rerender(view())
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull())
   expect(screen.queryByText('Server unreachable')).toBeNull()
+  expect(screen.getByText('Saved text')).toBeTruthy()
 })
