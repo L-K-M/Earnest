@@ -162,9 +162,11 @@ internal fun EntryListScreen(
     // stand in for this.
     onExpand: (Long) -> Unit = {},
     onLoadContent: suspend (Long) -> ContentUrlResult? = { null },
+    // The expanded article's body reports it is showing; consumes its open's pending read mark.
+    onDisplayed: (Long) -> Unit = {},
     swipe: ArticleSwipeState = rememberArticleSwipeState(),
     inlineContent: @Composable (ContentUrlResult, CachedEntry, InlineArticleState) -> Unit = { content, entry, viewport ->
-        InlineArticleContent(content, typography(entry), viewport, swipe)
+        InlineArticleContent(content, typography(entry), viewport, swipe, onDisplayed = { onDisplayed(entry.id) })
     },
     readingState: FeedReadingState = rememberFeedReadingState(accountKey),
     listState: androidx.compose.foundation.lazy.LazyListState = readingState.list,

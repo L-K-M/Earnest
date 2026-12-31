@@ -82,12 +82,15 @@ class ArticleNavigationTest {
         model = AppViewModel(app, Sessions(AuthenticatedSession(identity, "token"))) { api() }
     }
 
+    private lateinit var root: android.view.View
+
     private fun show(
         restoration: StateRestorationTester? = null,
         onRegistry: (androidx.compose.runtime.saveable.SaveableStateRegistry) -> Unit = {},
     ) {
         val content = @androidx.compose.runtime.Composable {
             androidx.compose.runtime.saveable.LocalSaveableStateRegistry.current?.let(onRegistry)
+            root = androidx.compose.ui.platform.LocalView.current
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             EarnestTheme(ThemeSetting.LIGHT) {
                 val state by model.state.collectAsState()
@@ -107,7 +110,11 @@ class ArticleNavigationTest {
     }
 
     private fun awaitArticle(id: Long) {
-        await { seen(id) && compose.onAllNodesWithText(title(id)).fetchSemanticsNodes().isNotEmpty() }
+        await {
+            if (compose.onAllNodesWithText(title(id)).fetchSemanticsNodes().isEmpty()) return@await false
+            compose.runOnIdle { commitArticle(root) }
+            seen(id)
+        }
         compose.onNodeWithText("Article").assertExists()
         ENTRIES.filter { it != id }.forEach { compose.onNodeWithText(title(it)).assertDoesNotExist() }
     }

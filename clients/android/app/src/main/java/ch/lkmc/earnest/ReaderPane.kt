@@ -130,6 +130,8 @@ internal fun ArticlePane(
     findOpen: Boolean,
     onFindOpen: (Boolean) -> Unit,
     onMarkUnread: () -> Unit,
+    /** The article's body confirmed it is showing; consumes its open's pending read mark. */
+    onDisplayed: () -> Unit = {},
     onRetry: () -> Unit,
     onNotify: (String) -> Unit,
     /** Null beside its list, where Back and the app's options belong to the list's chrome. */
@@ -236,6 +238,7 @@ internal fun ArticlePane(
                             modifier = Modifier.widthIn(max = ReaderSpace.contentWidth).fillMaxSize(),
                             onFallback = { offlineCopy = true },
                             onLiveContent = { offlineCopy = false },
+                            onDisplayed = onDisplayed,
                             onWebView = { webView = it },
                             swipe = swipe,
                         )

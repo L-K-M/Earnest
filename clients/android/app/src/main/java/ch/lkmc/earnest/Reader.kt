@@ -127,6 +127,7 @@ internal fun Reader(
     onFallback: () -> Unit = {},
     onWebView: (WebView?) -> Unit = {},
     onLiveContent: () -> Unit = {},
+    onDisplayed: () -> Unit = {},
     onContentHeight: ((Int) -> Unit)? = null,
     onPageLoaded: () -> Unit = {},
     onRendererLost: () -> Unit = {},
@@ -140,6 +141,7 @@ internal fun Reader(
         cachedHtml?.let { offlineReaderHtml(it, typography, systemDark) }
     }
     val backgroundColor = readerBackground(typography, systemDark)
+    val displayedCallback = rememberUpdatedState(onDisplayed)
     val fallbackCallback = rememberUpdatedState(onFallback)
     val liveContentCallback = rememberUpdatedState(onLiveContent)
     val webViewCallback = rememberUpdatedState(onWebView)
@@ -177,6 +179,9 @@ internal fun Reader(
                     onPageLoaded = { loadedCallback.value() },
                     onScrollRefused = { swipeState.value?.pageRefusedScroll() },
                     backgroundColor = backgroundColor,
+                    onDisplayed = { view ->
+                        if (published[0] === view && !rendererLost) displayedCallback.value()
+                    },
                     onLiveContent = { liveContentCallback.value() },
                     onFallback = { fallbackCallback.value() },
                 )
@@ -332,6 +337,7 @@ internal fun createReaderWebView(
     onScrollRefused: () -> Unit = {},
     onLiveContent: () -> Unit = {},
     onFallback: () -> Unit = {},
+    onDisplayed: (WebView) -> Unit = {},
 ): WebView {
     val allowedOrigin = url?.toUri()
     fun allowed(uri: android.net.Uri): Boolean = allowedOrigin != null &&
@@ -389,12 +395,15 @@ internal fun createReaderWebView(
 
         webViewClient = object : WebViewClient() {
             private var usingFallback = url == null
+            private var failed = false
 
             private fun currentDocument(address: String) =
                 if (usingFallback) address == ASSET_URL else article(address.toUri())
 
             override fun onPageCommitVisible(view: WebView, url: String) {
-                if (!usingFallback && currentDocument(url)) onLiveContent()
+                if (failed || !currentDocument(url)) return
+                if (!usingFallback) onLiveContent()
+                onDisplayed(view)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -402,7 +411,12 @@ internal fun createReaderWebView(
             }
 
             private fun fallback(view: WebView, request: WebResourceRequest) {
-                if (usingFallback || cachedHtml == null || !request.isForMainFrame || !allowed(request.url)) return
+                if (!request.isForMainFrame || !currentDocument(request.url.toString())) return
+                // Chromium may commit its own error document at the failed URL.
+                if (usingFallback || cachedHtml == null) {
+                    failed = true
+                    return
+                }
                 usingFallback = true
                 view.loadUrl(ASSET_URL)
                 onFallback()

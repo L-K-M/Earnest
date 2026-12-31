@@ -2,6 +2,7 @@ package ch.lkmc.earnest
 
 import android.graphics.Color
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.view.View
 import android.view.ViewGroup
@@ -108,6 +109,53 @@ class ReaderSurfaceTest {
         compose.runOnIdle { assertFalse("a previously cached source must not label a fresh live page", state.offline) }
     }
 
+    @Test fun theReaderReportsDisplayOnlyWhenTheArticleActuallyShows() {
+        val url = "https://content.test/signed"
+        var displays = 0
+        var root: View? = null
+        compose.setContent {
+            root = LocalView.current
+            InlineArticleContent(
+                ContentUrlResult(url, null, "<p>Article</p>"),
+                ReaderTypography(ReaderTheme.DARK, 68, ReaderFont.SERIF),
+                remember { InlineArticleState() },
+                onDisplayed = { displays++ },
+            )
+        }
+        compose.runOnIdle {
+            val view = checkNotNull(findWebView(checkNotNull(root)))
+            val client = view.webViewClient
+            // A commit for anything but the article itself is not it showing.
+            client.onPageCommitVisible(view, "https://publisher.test/elsewhere")
+            assertEquals("a foreign commit must not report display", 0, displays)
+            // A live commit that arrives late is the article showing.
+            client.onPageCommitVisible(view, url)
+            assertEquals("the live article committing visible must report display", 1, displays)
+            // A main-frame failure whose cached copy takes over is showing too.
+            client.onReceivedError(view, mainFrameRequest(url), android.webkit.TestWebResourceError())
+            assertEquals("starting the fallback load is not a commit", 1, displays)
+            client.onPageCommitVisible(view, "https://appassets.androidplatform.net/article/index.html")
+            assertEquals("the cached document committed visible", 2, displays)
+            // A lost renderer removes the body; nothing new is showing.
+            client.onRenderProcessGone(view, object : RenderProcessGoneDetail() {
+                override fun didCrash() = false
+                override fun rendererPriorityAtExit() = WebView.RENDERER_PRIORITY_BOUND
+            })
+            assertEquals("a lost renderer must not report display", 2, displays)
+            view.destroy()
+        }
+    }
+
+    /** A main-frame request for [url], as the WebView client receives one. */
+    private fun mainFrameRequest(url: String): WebResourceRequest = object : WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(url)
+        override fun isForMainFrame() = true
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
     @Test fun aLongArticleShowsInFullInsideTheFeed() {
         var root: View? = null
         var itemHeight = 0
@@ -159,14 +207,6 @@ class ReaderSurfaceTest {
         compose.runOnIdle { assertTrue(checkNotNull(findWebView(checkNotNull(root))) !== old) }
     }
 
-    private fun findWebView(view: View): WebView? {
-        if (view is WebView) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) findWebView(view.getChildAt(index))?.let { return it }
-        }
-        return null
-    }
-
     @Test fun cachedDarkDocumentsThemeTheCanvasAsWellAsTheBody() {
         assertTrue(offlineReaderHtml("<p>Article</p>", ReaderTypography(ReaderTheme.DARK, 68, ReaderFont.SERIF), false)
             .contains("html{color-scheme:dark;background:#242424;color:#eee}"))
@@ -175,4 +215,21 @@ class ReaderSurfaceTest {
     private companion object {
         const val LONG_ARTICLE_PX = 1_200_000
     }
+}
+
+internal fun findWebView(view: View): WebView? {
+    if (view is WebView) return view
+    if (view is ViewGroup) {
+        for (index in 0 until view.childCount) findWebView(view.getChildAt(index))?.let { return it }
+    }
+    return null
+}
+
+// Robolectric records loadUrl but never paints the article. Deliver the native
+// callback only after a view has been created and a document requested.
+internal fun commitArticle(root: View): Boolean {
+    val view = findWebView(root) ?: return false
+    val url = view.url ?: return false
+    view.webViewClient.onPageCommitVisible(view, url)
+    return true
 }
