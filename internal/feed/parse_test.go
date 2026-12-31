@@ -839,3 +839,43 @@ func TestParseRSSAuthorNames(t *testing.T) {
 		}
 	}
 }
+
+func TestRSSPlainLinkAfterAtomLink(t *testing.T) {
+	const doc = `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+	<channel>
+		<title>News</title>
+		<atom:link rel="self" href="https://feeds.example.org/news.xml"/>
+		<link>https://example.org/news/</link>
+		<description>Local news</description>
+		<item>
+			<title>First</title>
+			<atom:link rel="alternate" href="https://mirror.example.org/first"/>
+			<link xml:base="https://example.org/articles/">first</link>
+		</item>
+		<item>
+			<title>Second</title>
+			<atom:link rel="self" href="https://feeds.example.org/second.xml"/>
+			<link>https://example.org/second</link>
+		</item>
+		<item>
+			<title>Third</title>
+			<atom:link rel="alternate" href="https://mirror.example.org/third"/>
+		</item>
+	</channel></rss>`
+	feed, err := Parse([]byte(doc), ParseOptions{BaseURL: "https://feeds.example.org/news.xml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feed.SiteURL != "https://example.org/news/" {
+		t.Errorf("site URL = %q", feed.SiteURL)
+	}
+	want := []string{"https://example.org/articles/first", "https://example.org/second", "https://mirror.example.org/third"}
+	if len(feed.Items) != len(want) {
+		t.Fatalf("got %d items, want %d", len(feed.Items), len(want))
+	}
+	for i, url := range want {
+		if got := feed.Items[i].URL; got != url {
+			t.Errorf("item %d URL = %q, want %q", i, got, url)
+		}
+	}
+}
