@@ -497,6 +497,28 @@ describe('keyboard story actions', () => {
     const id = Number(container.querySelector<HTMLElement>('.front-story')!.dataset.entry)
     return id
   }
+  it('starts at the last headline with k without opening or marking it read', async () => {
+    const {actions, onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'k'})
+    expect(document.activeElement).toBe([...container.querySelectorAll('.front-headline a')].at(-1))
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(actions.act).not.toHaveBeenCalled()
+  })
+
+  it('leaves typing alone when a story is selected', async () => {
+    const {actions, onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    selectFirst(container)
+    const input = document.createElement('input')
+    container.appendChild(input)
+    input.focus()
+    for (const key of ['j', 'o', 'e']) fireEvent.keyDown(input, {key})
+    expect(document.activeElement).toBe(input)
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(actions.act).not.toHaveBeenCalled()
+  })
+
   it('moves from the current story while acting on the open secondary source', async () => {
     const source = entry(4, 'Other source')
     current = page('rev-1', [
@@ -596,6 +618,7 @@ describe('keyboard story actions', () => {
     const id = selectFirst(container)
     fireEvent.keyDown(document.body, {key: 'e', repeat: true})
     fireEvent.keyDown(document.body, {key: 'e', ctrlKey: true})
+    fireEvent.keyDown(document.body, {key: 'e', isComposing: true})
     fireEvent.keyDown(document.body, {key: 'MediaPlay'})
     expect(actions.act).not.toHaveBeenCalled()
     fireEvent.keyDown(document.body, {key: 'e'})
