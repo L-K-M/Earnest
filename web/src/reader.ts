@@ -98,7 +98,7 @@ export function newestFirst(entries: Entry[]): Entry[] {
 export function shortcutsAllowed(target: EventTarget | null, enabled: boolean): boolean {
   if (!enabled || !(target instanceof Element)) return false
   // Keys pressed in an open menu belong to the menu.
-  return !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], dialog[open]')
+  return !target.closest('input, textarea, select, audio, video, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="menu"], dialog[open]')
 }
 export function isMarkUnreadShortcut(event: KeyboardEvent): boolean {
   return event.key === 'u' || (event.shiftKey && event.key === 'U')

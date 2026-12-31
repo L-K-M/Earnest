@@ -9,7 +9,7 @@ import type {Entry} from './reader'
 
 vi.mock('./request', () => ({request: vi.fn().mockResolvedValue({url: 'https://content.test/content/1'})}))
 const net = vi.hoisted(() => ({online: true}))
-vi.mock('./offline/Offline', () => ({useOnline: () => net.online, OfflineArticle: () => null}))
+vi.mock('./offline/Offline', () => ({useOnline: () => net.online, OfflineArticle: () => <div>Saved text</div>}))
 vi.mock('./pipeline/Pipeline', () => ({Summary: () => null}))
 vi.mock('./search/Search', () => ({MoreLikeThis: () => null}))
 afterEach(() => {
@@ -105,6 +105,10 @@ it('plays safe audio and video enclosures inline without preloading them', () =>
     <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
   </QueryClientProvider>)
   const attachments = screen.getByRole('region', {name: 'Attachments'})
+  expect(container.querySelector('audio[src],video[src]')).toBeNull()
+  fireEvent.click(within(attachments).getByRole('button', {name: 'Play episode.mp3'}))
+  expect(container.querySelector('video[src]')).toBeNull()
+  fireEvent.click(within(attachments).getByRole('button', {name: 'Play video attachment'}))
   const audio = container.querySelectorAll('audio')
   const video = container.querySelectorAll('video')
   expect(audio).toHaveLength(1)
@@ -169,11 +173,11 @@ it('shows media but not a picture from the same enclosure list', () => {
     {url: 'https://media.example.test/cover.webp', type: ''},
     {url: 'https://media.example.test/episode.mp3', type: 'audio/mpeg'},
   ], state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
-  const {container} = render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
     <Reader entry={entry} settings={defaultSettings} actions={{state: e => e.state, act: vi.fn()}} onClose={vi.fn()} onSettings={vi.fn()} renderBody={() => null} />
   </QueryClientProvider>)
   const attachments = screen.getByRole('region', {name: 'Attachments'})
-  expect(container.querySelectorAll('audio')).toHaveLength(1)
+  expect(within(attachments).getByRole('button', {name: 'Play episode.mp3'})).toBeTruthy()
   expect(within(attachments).getByRole('link', {name: 'Open episode.mp3'})).toBeTruthy()
   expect(attachments.textContent).not.toContain('cover.webp')
 })
@@ -270,6 +274,11 @@ it('reuses a fresh signed content URL across remounts and never across accounts'
   await screen.findByText('An article')
   expect(contentRequests()).toBe(1)
   second.unmount()
+  net.online = false
+  const offline = render(view(1))
+  expect(screen.getByText('Saved text')).toBeTruthy()
+  offline.unmount()
+  net.online = true
   // Another account never reuses the first account's capability.
   render(view(2))
   await waitFor(() => expect(contentRequests()).toBe(2))

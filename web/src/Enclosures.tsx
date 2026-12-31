@@ -1,3 +1,4 @@
+import {useState} from 'react'
 import type {Entry} from './reader'
 import {originalURL} from './reader'
 
@@ -62,9 +63,14 @@ function attachmentSize(length: number): string {
   return `${rounded} ${units[unit]}`
 }
 
-// Publisher-declared media stays outside the sanitised article document.
-// Preloading is off so merely opening the article does not contact the
-// publisher; pressing play or opening the link is the reader's choice.
+// Assign the source only after a deliberate click. Browsers can ignore preload.
+function Player({kind, url, label}: {kind: 'audio' | 'video'; url: string; label: string}) {
+  const [active, setActive] = useState(false)
+  if (!active) return <button type="button" aria-label={`Play ${label}`} onClick={() => setActive(true)}>Play</button>
+  const Media = kind
+  return <Media controls autoPlay playsInline preload="none" src={url} aria-label={`Play ${label}`} />
+}
+
 export function Enclosures({entry}: {entry: Entry}) {
   const attachments = (entry.enclosures ?? []).map(item => {
     const url = originalURL({url: item.url ?? ''})
@@ -72,13 +78,13 @@ export function Enclosures({entry}: {entry: Entry}) {
   }).filter((item): item is Attachment => item !== null && !pictureAttachment(item.type, item.url))
   if (attachments.length === 0) return null
   return <section className="article-enclosures" aria-label="Attachments">
+    <p className="muted">Playing or opening an attachment connects directly to the publisher.</p>
     {attachments.map((item, index) => {
       const kind = attachmentKind(item.type, item.url)
       const label = attachmentFileName(item.url) || (kind === 'audio' ? 'audio attachment' : kind === 'video' ? 'video attachment' : 'attachment')
       const size = attachmentSize(item.length)
       return <figure key={`${item.url}-${index}`}>
-        {kind === 'audio' && <audio controls preload="none" src={item.url} aria-label={`Play ${label}`} />}
-        {kind === 'video' && <video controls preload="none" playsInline src={item.url} aria-label={`Play ${label}`} />}
+        {kind !== 'file' && <Player kind={kind} url={item.url} label={label} />}
         <figcaption><a href={item.url} target="_blank" rel="noopener noreferrer">Open {label}</a>{size && <> · {size}</>}</figcaption>
       </figure>
     })}

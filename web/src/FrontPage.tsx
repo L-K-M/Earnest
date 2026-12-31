@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {shortcutsAllowed, type Entry, type ReaderActions, type Subscription} from './reader'
+import {isMarkUnreadShortcut, originalURL, shortcutsAllowed, type Entry, type ReaderActions, type Register, type Subscription, type Value} from './reader'
 import {request} from './request'
 import {frontHref, type FrontPeriod} from './routes'
 import {Link} from './router'
@@ -16,6 +16,9 @@ import type {ReadingSettings} from './Settings'
 // The server owns ranking and selection. The client keeps the visit's order
 // until the reader asks for the newer revision the background fetch found.
 const BACKGROUND_REFRESH_MS = 30_000
+// Keys the front page's keyboard handling reacts to; every other keydown,
+// including browser media and named keys, falls through untouched.
+const KEYS = new Set(['j', 'k', 'o', 'Enter', 'e', 's', 'f', 'm', 'u', 'U', 'v'])
 
 function FrontImage({src}: {src?: string}) {
   const [broken, setBroken] = useState(false)
@@ -145,6 +148,9 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   const [page, setPage] = useState<StoredFrontPage | undefined>(stored)
   const [available, setAvailable] = useState<FrontPageData | undefined>()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Keyboard action failures surface here, as the river does; the next
+  // successful save clears them.
+  const [actionError, setActionError] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -245,36 +251,74 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   useEffect(() => { onOpenRef.current = onOpen }, [onOpen])
   const readingRef = useRef(reading)
   useEffect(() => { readingRef.current = reading }, [reading])
+  const actionsRef = useRef(actions)
+  useEffect(() => { actionsRef.current = actions }, [actions])
   useEffect(() => {
     if (!shortcuts) return
+    // A failed keyboard action is surfaced, not swallowed; the next save
+    // that succeeds clears it.
+    function save(entry: Entry, register: Register, value: Value) {
+      void actionsRef.current.act(entry, register, value).then(() => setActionError('')).catch(error => {
+        setActionError(error instanceof Error && error.message ? error.message : 'Could not save the change.')
+      })
+    }
     function keyboard(event: KeyboardEvent) {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
       if (!shortcutsAllowed(event.target, true)) return
-      // A held key repeats keydown; movement keeps repeating, opening does not.
+      // A held key repeats keydown; movement keeps repeating, opening and
+      // the action letters do not.
       if (event.repeat && event.key !== 'j' && event.key !== 'k') return
-      if (event.key !== 'j' && event.key !== 'k' && event.key !== 'o') return
-      const root = document.querySelector<HTMLElement>('.front')
-      const articles = root ? [...root.querySelectorAll<HTMLElement>('.front-story')] : []
-      if (!articles.length) return
-      if (event.key === 'o') {
+      const key = event.key
+      // Media and other named keys belong to the browser, not to the paper.
+      if (!KEYS.has(key)) return
+      if (key === 'j' || key === 'k') {
+        const root = document.querySelector<HTMLElement>('.front')
+        const articles = root ? [...root.querySelectorAll<HTMLElement>('.front-story')] : []
+        if (!articles.length) return
+        const selectedID = selectedRef.current?.id
+        const current = selectedID === undefined ? -1 : articles.findIndex(article => article.dataset.entry === String(selectedID))
+        const next = key === 'j' ? Math.min(articles.length - 1, current + 1) : current < 0 ? articles.length - 1 : Math.max(0, current - 1)
+        const article = articles[next]
+        const entry = entryById.get(Number(article.dataset.entry))
+        if (!entry) return
+        event.preventDefault()
+        onSelectRef.current(entry)
+        article.querySelector<HTMLElement>('.front-headline a')?.focus({preventScroll: true})
+        article.scrollIntoView?.({block: 'nearest'})
+        // App chooses push or replace from the route, as it does for the river.
+        if (readingRef.current && current !== next) onOpenRef.current(entry)
+        return
+      }
+      if (key === 'o' || key === 'Enter') {
+        // Enter belongs to whatever control has focus; it opens the selection
+        // only from plain content.
+        if (key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return
         const entry = selectedRef.current ? entryById.get(selectedRef.current.id) : undefined
         if (!entry) return
         event.preventDefault()
         onOpenRef.current(entry)
         return
       }
-      const selectedID = selectedRef.current?.id
-      const current = selectedID === undefined ? -1 : articles.findIndex(article => article.dataset.entry === String(selectedID))
-      const next = event.key === 'j' ? Math.min(articles.length - 1, current + 1) : current < 0 ? articles.length - 1 : Math.max(0, current - 1)
-      const article = articles[next]
-      const entry = entryById.get(Number(article.dataset.entry))
+      const entry = selectedRef.current ? entryById.get(selectedRef.current.id) : undefined
       if (!entry) return
+      if (key === 'v') {
+        const original = originalURL(entry)
+        if (!original) return
+        event.preventDefault()
+        window.open(original, '_blank', 'noopener,noreferrer')
+        return
+      }
+      const marked = actionsRef.current.state(entry)
+      // While an article is open the app handles u and Shift+U for the story
+      // it displays, as in the river; m always marks the selection unread.
+      const markUnread = key === 'm' || (!readingRef.current && isMarkUnreadShortcut(event))
+      const action = key === 'e' ? ['shelf', 'done'] as const
+        : key === 's' ? ['shelf', marked.shelf.value === 'later' ? 'none' : 'later'] as const
+        : key === 'f' ? ['kept', marked.kept.value !== true] as const
+        : markUnread ? ['seen', 'unseen'] as const : null
+      if (!action) return
       event.preventDefault()
-      onSelectRef.current(entry)
-      article.querySelector<HTMLElement>('.front-headline a')?.focus({preventScroll: true})
-      article.scrollIntoView?.({block: 'nearest'})
-      // App chooses push or replace from the route, as it does for the river.
-      if (readingRef.current && current !== next) onOpenRef.current(entry)
+      save(entry, action[0], action[1])
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
@@ -333,6 +377,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
         <span>New coverage available</span>
         {newCount > 0 && <> <span className="front-available-count">· {newCount} new {newCount === 1 ? 'story' : 'stories'}</span></>}
       </> : ''}</p>
+      {actionError && <p role="alert" className="banner inline problem">{actionError}</p>}
       {query.isError && page && <p role="alert" className="banner inline">Could not refresh the front page. Showing the last update from <time dateTime={updatedAt}>{longDate(updatedAt)}</time>. <button type="button" className="quiet small" onClick={() => {void query.refetch()}}>Try again</button></p>}
     </header>
     <div className="front-agents">

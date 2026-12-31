@@ -100,6 +100,12 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
     return () => query.removeEventListener('change', changed)
   }, [])
   const content = useQuery({queryKey: ['content', userID, entry.id, typography.theme, typography.measure, typography.font], enabled:online, staleTime:CONTENT_URL_REUSE_MS, gcTime:CONTENT_URL_REUSE_MS, queryFn: () => request<{url: string}>(`/web/content-url/${entry.id}`)})
+  // A cached capability can't load a new frame offline. Preserve a frame
+  // already mounted in this reader across a network interruption.
+  const url = content.data && !content.isError ? readerURL(content.data.url, typography, dark) : null
+  const [mountedURL, setMountedURL] = useState<string | null>(null)
+  const frameURL = online || url === mountedURL ? url : null
+  if (mountedURL !== frameURL) setMountedURL(frameURL)
   const state = actions.state(entry)
   // The reading surface takes the article frame's palette, so a per-feed
   // theme never leaves a light frame floating on a dark pane.
@@ -178,7 +184,7 @@ export function Reader({entry, subscription, settings, actions, onClose, onSetti
           state, so the banner stays hidden until the connection returns. */}
       {online && content.error && <p role="alert" className="banner problem inline">{content.error.message} <button type="button" onClick={() => { void content.refetch() }}>Try again</button></p>}
       {online && content.isPending && <div className="article-loading" aria-busy="true"><p role="status" className="sr-only">Opening article…</p><div className="skeleton line" /><div className="skeleton line" /><div className="skeleton line short" /></div>}
-      <div className="article-body">{(!online && !content.data) || content.isError ? <OfflineArticle entryID={entry.id}/> : content.data && renderBody(readerURL(content.data.url, typography, dark))}</div>
+      <div className="article-body">{frameURL ? renderBody(frameURL) : (!online || content.isError) && <OfflineArticle entryID={entry.id}/>}</div>
       {onOpen && online && <MoreLikeThis key={entry.id} entryID={entry.id} onOpen={onOpen}/>}
     </div>
     <div id={`${ids}-typography`} popover="auto" className="popover" aria-labelledby={`${ids}-typography-title`} onToggle={event => { if ((event.nativeEvent as ToggleEvent).newState === 'open') firstTypographyField.current?.querySelector<HTMLElement>('select, input')?.focus() }}>

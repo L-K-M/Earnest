@@ -477,6 +477,113 @@ describe('keyboard movement', () => {
   })
 })
 
+describe('keyboard story actions', () => {
+  function mountActions(shortcutsOrActions: boolean | Partial<ReaderActions> = true, reading = false) {
+    const actions: ReaderActions = typeof shortcutsOrActions === 'object'
+      ? {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false, ...shortcutsOrActions}
+      : {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false}
+    const shortcuts = typeof shortcutsOrActions === 'boolean' ? shortcutsOrActions : true
+    const onOpen = vi.fn()
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
+    function Harness() {
+      const [selected, setSelected] = useState<Entry | null>(null)
+      return <FrontPage period="daily" userID={1} actions={actions} selected={selected} onSelect={setSelected} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={shortcuts} reading={reading} />
+    }
+    const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
+    return {actions, onOpen, container: view.container, unmount: view.unmount}
+  }
+  function selectFirst(container: HTMLElement) {
+    fireEvent.keyDown(document.body, {key: 'j'})
+    const id = Number(container.querySelector<HTMLElement>('.front-story')!.dataset.entry)
+    return id
+  }
+  it('archives, snoozes, stars and marks the selected story read', async () => {
+    let later = false
+    const act = vi.fn(async (_entry: Entry, register: Parameters<ReaderActions['act']>[1], value: Parameters<ReaderActions['act']>[2]) => {
+      if (register === 'shelf' && (value === 'later' || value === 'none')) later = value === 'later'
+    })
+    const {actions, container} = mountActions({state: () => state('unseen', later ? 'later' : 'none'), act})
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+    fireEvent.keyDown(document.body, {key: 's'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'later')
+    fireEvent.keyDown(document.body, {key: 's'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'none')
+    fireEvent.keyDown(document.body, {key: 'f'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'kept', true)
+    fireEvent.keyDown(document.body, {key: 'm'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+  })
+  it('marks the selected story unread with u and Shift+U, but leaves them to the app while reading', async () => {
+    const {actions, container, unmount} = mountActions()
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'u'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+    fireEvent.keyDown(document.body, {key: 'U', shiftKey: true})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'seen', 'unseen')
+    expect(actions.act).toHaveBeenCalledTimes(2)
+    unmount()
+    const reading = mountActions(true, true)
+    await screen.findByText('Lead story')
+    selectFirst(reading.container)
+    fireEvent.keyDown(document.body, {key: 'u'})
+    expect(reading.actions.act).not.toHaveBeenCalled()
+  })
+  it('opens the original story in a new tab with v', async () => {
+    const open = vi.fn()
+    const original = window.open
+    window.open = open
+    try {
+      const {container} = mountActions()
+      await screen.findByText('Lead story')
+      const id = selectFirst(container)
+      fireEvent.keyDown(document.body, {key: 'v'})
+      expect(open).toHaveBeenCalledWith(`https://example.test/${id}`, '_blank', 'noopener,noreferrer')
+    } finally {
+      window.open = original
+    }
+  })
+  it('opens the selection with Enter, but leaves Enter to focused controls', async () => {
+    const {onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    selectFirst(container)
+    const button = container.querySelector<HTMLElement>('.front-refresh button') ?? container.querySelector<HTMLElement>('button')!
+    button.focus()
+    fireEvent.keyDown(button, {key: 'Enter'})
+    expect(onOpen).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'Enter'})
+    expect(onOpen).toHaveBeenCalledTimes(1)
+  })
+  it('ignores actions with nothing selected, held keys, modifiers, composition and media keys', async () => {
+    const {actions, container} = mountActions()
+    await screen.findByText('Lead story')
+    for (const key of ['e', 's', 'f', 'm', 'u', 'v', 'Enter']) fireEvent.keyDown(document.body, {key})
+    expect(actions.act).not.toHaveBeenCalled()
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e', repeat: true})
+    fireEvent.keyDown(document.body, {key: 'e', ctrlKey: true})
+    fireEvent.keyDown(document.body, {key: 'MediaPlay'})
+    expect(actions.act).not.toHaveBeenCalled()
+    fireEvent.keyDown(document.body, {key: 'e'})
+    expect(actions.act).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+  })
+  it('surfaces a failed action and recovers after the next save', async () => {
+    const failing = vi.fn<ReaderActions['act']>().mockRejectedValueOnce(new Error('The server refused the change.')).mockResolvedValue(undefined)
+    const {container} = mountActions({act: failing})
+    await screen.findByText('Lead story')
+    const id = selectFirst(container)
+    fireEvent.keyDown(document.body, {key: 'e'})
+    await screen.findByRole('alert')
+    expect(screen.getByRole('alert').textContent).toContain('The server refused the change.')
+    fireEvent.keyDown(document.body, {key: 'e'})
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(failing).toHaveBeenLastCalledWith(expect.objectContaining({id}), 'shelf', 'done')
+  })
+})
+
 describe('the empty paper', () => {
   it('offers import and subscribe instead of blaming the window when no feeds exist', async () => {
     subscriptions = []

@@ -389,7 +389,7 @@ export function River({view, subscriptions, actions, selected, onSelect, onOpen,
         // end; while the body is still loading, a Space must never open the
         // next article without anyone having seen this one.
         const atEnd = pane !== null && Boolean(frame?.style.height) && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2
-        const inControl = event.target instanceof Element && Boolean(event.target.closest('button, a, summary, label, input, textarea, select, [contenteditable]'))
+        const inControl = event.target instanceof Element && Boolean(event.target.closest('button, a, summary, label, input, textarea, select, audio, video, [contenteditable]'))
         if (atEnd && !inControl) {
           event.preventDefault()
           if (advancePastEnd(index, false)) return
