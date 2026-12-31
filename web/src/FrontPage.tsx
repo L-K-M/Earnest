@@ -235,11 +235,12 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
   // opens the next story in place. Focus follows the selection so Enter
   // keeps working on the focused headline link. Refs keep the window
   // listener from re-binding on every render.
-  const entryById = useMemo(() => {
-    const map = new Map<number, Entry>()
+  // Movement follows stories, but actions apply to the source being read.
+  // A secondary source can be open even when its coverage list is collapsed.
+  const keyboardEntries = useMemo(() => {
+    const map = new Map<number, {entry: Entry; storyID: string}>()
     for (const section of sections) for (const story of section.stories) {
-      map.set(story.entry.id, story.entry)
-      for (const item of story.coverage ?? []) map.set(item.entry.id, item.entry)
+      for (const {entry} of story.coverage ?? []) map.set(entry.id, {entry, storyID: story.id})
     }
     return map
   }, [sections])
@@ -271,15 +272,15 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
       const key = event.key
       // Media and other named keys belong to the browser, not to the paper.
       if (!KEYS.has(key)) return
+      const selection = selectedRef.current ? keyboardEntries.get(selectedRef.current.id) : undefined
       if (key === 'j' || key === 'k') {
         const root = document.querySelector<HTMLElement>('.front')
         const articles = root ? [...root.querySelectorAll<HTMLElement>('.front-story')] : []
         if (!articles.length) return
-        const selectedID = selectedRef.current?.id
-        const current = selectedID === undefined ? -1 : articles.findIndex(article => article.dataset.entry === String(selectedID))
+        const current = selection ? articles.findIndex(article => article.dataset.story === selection.storyID) : -1
         const next = key === 'j' ? Math.min(articles.length - 1, current + 1) : current < 0 ? articles.length - 1 : Math.max(0, current - 1)
         const article = articles[next]
-        const entry = entryById.get(Number(article.dataset.entry))
+        const entry = keyboardEntries.get(Number(article.dataset.entry))?.entry
         if (!entry) return
         event.preventDefault()
         onSelectRef.current(entry)
@@ -289,18 +290,16 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
         if (readingRef.current && current !== next) onOpenRef.current(entry)
         return
       }
+      const entry = selection?.entry
+      if (!entry || entry.deleted || actionsRef.current.deleted?.(entry)) return
       if (key === 'o' || key === 'Enter') {
         // Enter belongs to whatever control has focus; it opens the selection
         // only from plain content.
         if (key === 'Enter' && event.target instanceof Element && event.target.closest('button, a, summary, label, [role="option"]')) return
-        const entry = selectedRef.current ? entryById.get(selectedRef.current.id) : undefined
-        if (!entry) return
         event.preventDefault()
         onOpenRef.current(entry)
         return
       }
-      const entry = selectedRef.current ? entryById.get(selectedRef.current.id) : undefined
-      if (!entry) return
       if (key === 'v') {
         const original = originalURL(entry)
         if (!original) return
@@ -322,7 +321,7 @@ export function FrontPage({period, userID, actions, selected, onSelect, onOpen, 
     }
     window.addEventListener('keydown', keyboard)
     return () => window.removeEventListener('keydown', keyboard)
-  }, [shortcuts, entryById])
+  }, [shortcuts, keyboardEntries])
 
   // Focus the masthead when the page first appears without an article open.
   useEffect(() => {
