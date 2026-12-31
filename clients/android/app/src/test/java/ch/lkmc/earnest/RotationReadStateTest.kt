@@ -170,10 +170,12 @@ class RotationReadStateTest {
     // waitUntil alone does not run the main looper, so a state change made
     // in runOnIdle would never reach the screen; settle it on every poll.
     private fun awaitSeen() {
-        var committed = false
+        var committed: android.webkit.WebView? = null
         compose.waitUntil(TIMEOUT_MS) {
-            compose.waitForIdle()
-            if (!committed) committed = compose.runOnIdle { commitArticle(root) }
+            compose.runOnIdle {
+                val frame = findWebView(root)
+                if (frame !== committed && commitArticle(root)) committed = frame
+            }
             seen()
         }
     }
@@ -353,8 +355,7 @@ class RotationReadStateTest {
         model.awaitAccount()
         compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText(TITLE).onFirst().performClick()
-        // The load hands the reader a signed URL; the mark owes to the page
-        // actually showing, which this harness never reports for a live URL.
+        // Hold back the frame commit until the live URL has loaded.
         compose.waitUntil(TIMEOUT_MS) { compose.runOnIdle { findWebView(root)?.url?.startsWith("https://content.test/") == true } }
         expectUnread("a received signed URL must not mark the article read", unmarked = true)
         awaitSeen()

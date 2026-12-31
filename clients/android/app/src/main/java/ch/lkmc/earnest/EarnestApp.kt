@@ -343,6 +343,10 @@ internal fun MainScaffold(
     // account to look up its article.
     LaunchedEffect(intentDelivery, state.accountKey) {
         if (intentDelivery == openedDelivery) return@LaunchedEffect
+        // On cold launch the adaptive scaffold must attach its transition
+        // before navigation. Otherwise it can record a detail destination
+        // while still showing the list.
+        androidx.compose.runtime.withFrameNanos { }
         val entryId = when {
             initialEntry != null -> initialEntry
             notificationId != null -> {

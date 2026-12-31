@@ -112,8 +112,9 @@ class ArticleNavigationTest {
     private fun awaitArticle(id: Long) {
         await {
             if (compose.onAllNodesWithText(title(id)).fetchSemanticsNodes().isEmpty()) return@await false
-            compose.runOnIdle { commitArticle(root) }
-            seen(id)
+            // On a return swipe the previous read mark is already present.
+            // Wait for this visit's frame before measuring the saved state.
+            compose.runOnIdle { commitArticle(root) } && seen(id)
         }
         compose.onNodeWithText("Article").assertExists()
         ENTRIES.filter { it != id }.forEach { compose.onNodeWithText(title(it)).assertDoesNotExist() }
