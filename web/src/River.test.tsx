@@ -354,6 +354,14 @@ describe('river interactions', () => {
     expect(screen.getByText('Feed · Done')).toBeTruthy()
     expect(screen.getByText('Feed · Later')).toBeTruthy()
   })
+  it('leaves v alone when the selected article has no usable original', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const rows = [{...entries[0], url: '   '}, ...entries.slice(1)]
+    mount(true, 'disabled', rows[0], rows)
+    await screen.findByText('Article 1')
+    expect(fireEvent.keyDown(document.body, {key: 'v'})).toBe(true)
+    expect(open).not.toHaveBeenCalled()
+  })
   it('handles deliberate shortcuts without changing row order', async () => {
     const {act,onSelect}=mount()
     await screen.findByText('Article 1')

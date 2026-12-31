@@ -105,6 +105,7 @@ describe('articleMenu', () => {
     const items = articleMenu(state('unseen', 'none', false), deps(), false)
     expect(ids(items)).not.toContain('open-original')
     expect(item(items, 'open-tab')).toBeTruthy()
+    expect(items.map(value => value === SEPARATOR ? '-' : value.label)).toEqual(['Open', 'Open in new tab', '-', 'Done', 'Later', 'Keep', 'Mark read'])
   })
 
   it('offers to undo each state an article already has', async () => {
