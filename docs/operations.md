@@ -52,6 +52,11 @@ Configure your MCP client with the HTTPS app URL plus `/mcp` and the token as a 
 
 ## Backups and restore
 
+Compose sets `PGDATA` to the existing `/var/lib/postgresql/data` mount. If you
+used a different data directory, verify the active volume and back it up
+before updating. Changing the path does not upgrade a PostgreSQL cluster.
+Use a dump and restore or `pg_upgrade` for a major version change.
+
 Compose's backup service dumps its Postgres database on startup and every 24 hours, retaining 14 successful custom-format dumps by default. `EARNEST_BACKUP_KEEP` and `EARNEST_BACKUP_VOLUME` change retention and location. If `EARNEST_DATABASE_URL` targets an external database, arrange separate backups and restore for it: these scripts target Compose Postgres. Copy dumps off host and protect them along with the original `EARNEST_SECRET_KEY` and any VAPID keys.
 
 Test recovery periodically on a separate disposable stack and database, never by overwriting production. Stop all other applications and notification workers using the target database, copy in the original secret and a dump, then from that stack's checkout run:
