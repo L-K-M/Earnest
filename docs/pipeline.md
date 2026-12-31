@@ -119,7 +119,7 @@ The generic rule editor cannot turn it into a shelf, label or webhook action.
 
 Descriptions are embedded once per user, description and embedding model.
 Cached description vectors are bounded per user and model: the 256 most
-recently used rows stay, older ones are evicted, so searches cannot grow the
+recently written rows stay, older ones are evicted, so searches cannot grow the
 table forever. Article vectors are compared at cosine threshold 0.80. An optional confirmation
 uses the `classify` route and returns only a schema-validated boolean. Its daily
 call budget defaults to three and is separate from the notification budget.

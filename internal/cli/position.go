@@ -18,7 +18,7 @@ func validPositionView(v viewFilter) bool {
 
 // position shows or advances this principal's own resume anchor in one view.
 // Without a seq it reads GET /v1/positions/{view}; with a seq it writes
-// PUT /v1/positions/{view} under a fresh op_id, so retries replay.
+// PUT /v1/positions/{view} under a fresh op_id for each invocation.
 func (a *app) position(ctx context.Context, args []string) error {
 	view := viewToday
 	fs := newFlagSet("position")

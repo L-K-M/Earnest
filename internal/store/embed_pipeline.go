@@ -117,7 +117,7 @@ func (s *Store) SemanticQueryGet(ctx context.Context, user int64, description, m
 const SemanticQueryCap = 256
 
 // SemanticQueryPut saves a description vector, partitioned by user and model,
-// refreshes its recency and evicts the least recently used rows beyond the cap.
+// refreshes its recency and evicts the oldest writes beyond the cap.
 func (s *Store) SemanticQueryPut(ctx context.Context, user int64, description, model string, vector []float32) error {
 	literal, err := formatHalfvec(vector)
 	if err != nil {

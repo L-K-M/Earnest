@@ -45,9 +45,10 @@ its title or stored text. JSON and raw OPML exports keep their original data;
 render them with a suitable viewer rather than treating them as safe terminal text.
 
 Mutations print their result; state batches list every `op_id`. Most mutations
-generate a UUIDv7 `op_id` client-side and retries are safe: the
-server deduplicates per principal, so a repeated command after a lost response
-replays the original outcome instead of applying it twice. The exceptions are
+generate a UUIDv7 `op_id` client-side. The server deduplicates requests
+that reuse the same operation ID for the same principal. Running a command
+again creates a new ID. Check the result before repeating a command after
+a lost response. The exceptions to operation-ID handling are
 OPML import, kept import, and saved-search mutations. OPML import has no
 `op_id`; re-importing the same tree reuses folders and subscriptions. Kept
 import is idempotent by article identity, so importing the same file again
@@ -117,8 +118,8 @@ earnest position 1234             # advance the position to seq 1234
 ```
 
 Without a `seq`, `position` reads `GET /v1/positions/{view}`. With one, it
-writes `PUT /v1/positions/{view}` under a fresh `op_id`, so a retried command
-replays instead of applying twice. Advancing your own position is what makes
+writes `PUT /v1/positions/{view}` under a fresh `op_id`. Read the position
+to check whether an update succeeded before running it again. Advancing your own position is what makes
 the next `briefing` show only newer entries; it never marks anything seen. An
 agent token moves only its own position (`position:own`); moving yours is what
 `triage` is for.

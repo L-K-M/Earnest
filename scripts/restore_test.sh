@@ -41,7 +41,7 @@ require_log() {
     fi
 }
 require_log 'restore did not stop the backup writer' 'compose stop earnest backup'
-require_log 'rotation did not override the external database URL' 'url=postgres://earnest:fixture-password@postgres:5432/earnest compose run'
+require_log 'rotation did not override the external database URL' 'url= compose run --rm --no-deps earnest generation rotate'
 require_log 'restore did not restart the backup writer' 'compose start backup'
 if [ "$failed" -ne 0 ]; then
     cat "$DOCKER_LOG" >&2

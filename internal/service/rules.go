@@ -203,29 +203,39 @@ func matchesRule(p RulePredicate, e ruleEntry) bool {
 	return false
 }
 
-// eachRuleEntry streams matching entries one row at a time, so a dry run
-// over a large window holds one article body in memory instead of the whole
-// window. The callback runs on the rows' connection's pool siblings; pool
-// queries inside it are fine, and returning an error stops the scan.
+// Release each page's connection before invoking callbacks. Applying a rule
+// can take another connection, and model calls may wait on external services.
 func (s *Service) eachRuleEntry(ctx context.Context, user int64, since time.Time, ids []int64, fn func(ruleEntry) error) error {
-	rows, err := s.store.Pool().Query(ctx, `SELECT e.id,e.feed_id,coalesce(s.folder_id,0),e.title,e.author,e.first_seen_at,coalesce(c.text,''),e.content_hash FROM entries e JOIN subscriptions s ON s.feed_id=e.feed_id AND s.user_id=$1 AND s.deleted_at IS NULL LEFT JOIN LATERAL (SELECT text FROM contents WHERE entry_id=e.id AND content_hash=e.content_hash ORDER BY (source='extracted') DESC,sanitizer_version DESC LIMIT 1) c ON true WHERE e.deleted_at IS NULL AND e.first_seen_at >= $2 AND ($3::bigint[] IS NULL OR e.id=ANY($3)) ORDER BY e.seq DESC`, user, since, ids)
-	if err != nil {
-		return fmt.Errorf("load rule entries: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var e ruleEntry
-		if err := rows.Scan(&e.ID, &e.FeedID, &e.FolderID, &e.Title, &e.Author, &e.FirstSeen, &e.Body, &e.ContentHash); err != nil {
-			return fmt.Errorf("scan rule entry: %w", err)
+	const pageSize = 32
+	var before *int64
+	for {
+		rows, err := s.store.Pool().Query(ctx, `SELECT e.seq,e.id,e.feed_id,coalesce(s.folder_id,0),e.title,e.author,e.first_seen_at,coalesce(c.text,''),e.content_hash
+ FROM entries e JOIN subscriptions s ON s.feed_id=e.feed_id AND s.user_id=$1 AND s.deleted_at IS NULL
+ LEFT JOIN LATERAL (SELECT text FROM contents WHERE entry_id=e.id AND content_hash=e.content_hash ORDER BY (source='extracted') DESC,sanitizer_version DESC LIMIT 1) c ON true
+ WHERE e.deleted_at IS NULL AND e.first_seen_at >= $2 AND ($3::bigint[] IS NULL OR e.id=ANY($3))
+ AND ($4::bigint IS NULL OR e.seq < $4) ORDER BY e.seq DESC LIMIT $5`, user, since, ids, before, pageSize)
+		if err != nil {
+			return fmt.Errorf("load rule entries: %w", err)
 		}
-		if err := fn(e); err != nil {
-			return err
+		var last int64
+		page, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ruleEntry, error) {
+			var e ruleEntry
+			err := row.Scan(&last, &e.ID, &e.FeedID, &e.FolderID, &e.Title, &e.Author, &e.FirstSeen, &e.Body, &e.ContentHash)
+			return e, err
+		})
+		if err != nil {
+			return fmt.Errorf("read rule entries: %w", err)
 		}
+		for _, e := range page {
+			if err := fn(e); err != nil {
+				return err
+			}
+		}
+		if len(page) < pageSize {
+			return nil
+		}
+		before = &last
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read rule entries: %w", err)
-	}
-	return nil
 }
 
 func (s *Service) ruleEntries(ctx context.Context, user int64, since time.Time, ids []int64) ([]ruleEntry, error) {

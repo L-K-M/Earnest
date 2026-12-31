@@ -437,11 +437,14 @@ func TestEachRuleEntryStreamsRows(t *testing.T) {
 	f := newCoreFixture(t, storetest.NewTemplate(t))
 	ctx := context.Background()
 	ingested := []int64{}
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 67; i++ {
 		ingested = append(ingested, f.ingest(t, fmt.Sprintf("stream %d", i)))
 	}
 	var got []int64
 	err := f.s.eachRuleEntry(ctx, f.a.UserID, time.Time{}, nil, func(e ruleEntry) error {
+		if count := f.s.store.Pool().Stat().AcquiredConns(); count != 0 {
+			return fmt.Errorf("rule callback still holds %d database connections", count)
+		}
 		got = append(got, e.ID)
 		if e.Body == "" {
 			return fmt.Errorf("entry %d arrived without its body", e.ID)
@@ -452,7 +455,8 @@ func TestEachRuleEntryStreamsRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Newest sequence first, every row delivered exactly once.
-	want := []int64{ingested[4], ingested[3], ingested[2], ingested[1], ingested[0]}
+	want := slices.Clone(ingested)
+	slices.Reverse(want)
 	if !slices.Equal(got, want) {
 		t.Fatalf("streamed %v, want %v", got, want)
 	}
