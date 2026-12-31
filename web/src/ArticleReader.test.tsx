@@ -33,7 +33,10 @@ it('opens the article title in a new tab without giving the publisher an opener'
   expect(link.getAttribute('rel')).toBe('noopener noreferrer')
 })
 
-it('offers no original link when the article carries no publisher URL', () => {
+it('copies and shares the reader address when the article carries no publisher URL', () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  const share = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', {clipboard: {writeText}, share})
   vi.stubGlobal('matchMedia', () => ({matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn()}))
   const entry = {id: 1, feed_id: 2, title: 'An article', url: '', state: {shelf: {value: 'none'}, kept: {value: false}}} as Entry
   render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
@@ -42,7 +45,11 @@ it('offers no original link when the article carries no publisher URL', () => {
   expect(screen.queryByRole('link', {name: 'Open original'})).toBeNull()
   const heading = screen.getByRole('heading', {name: 'An article'})
   expect(within(heading).queryByRole('link')).toBeNull()
-  expect(within(screen.getByRole('group', {name: 'Article actions'})).getByRole('button', {name: 'Copy link'})).toBeTruthy()
+  const toolbar = within(screen.getByRole('group', {name: 'Article actions'}))
+  fireEvent.click(toolbar.getByRole('button', {name: 'Copy link'}))
+  expect(writeText).toHaveBeenCalledWith(window.location.href)
+  fireEvent.click(toolbar.getByRole('button', {name: 'Share'}))
+  expect(share).toHaveBeenCalledWith({title: entry.title, url: window.location.href})
 })
 
 it('labels the close and unread shortcuts and shows the shortcut hints it is given', () => {
@@ -305,4 +312,5 @@ it('hides the content error banner while offline, where Try again cannot work', 
   rerender(view())
   await waitFor(() => expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull())
   expect(screen.queryByText('Server unreachable')).toBeNull()
+  expect(screen.getByText('Saved text')).toBeTruthy()
 })

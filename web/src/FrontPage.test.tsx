@@ -478,7 +478,7 @@ describe('keyboard movement', () => {
 })
 
 describe('keyboard story actions', () => {
-  function mountActions(shortcutsOrActions: boolean | Partial<ReaderActions> = true, reading = false) {
+  function mountActions(shortcutsOrActions: boolean | Partial<ReaderActions> = true, reading = false, initial: Entry | null = null) {
     const actions: ReaderActions = typeof shortcutsOrActions === 'object'
       ? {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false, ...shortcutsOrActions}
       : {act: vi.fn().mockResolvedValue(undefined), state: value => value.state, deleted: () => false}
@@ -486,7 +486,7 @@ describe('keyboard story actions', () => {
     const onOpen = vi.fn()
     const client = new QueryClient({defaultOptions: {queries: {retry: false}}})
     function Harness() {
-      const [selected, setSelected] = useState<Entry | null>(null)
+      const [selected, setSelected] = useState<Entry | null>(initial)
       return <FrontPage period="daily" userID={1} actions={actions} selected={selected} onSelect={setSelected} onOpen={onOpen} since="2026-01-01T00:00:00Z" sessionStart="2026-01-01T00:00:00Z" font="serif" shortcuts={shortcuts} reading={reading} />
     }
     const view = render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>)
@@ -497,6 +497,59 @@ describe('keyboard story actions', () => {
     const id = Number(container.querySelector<HTMLElement>('.front-story')!.dataset.entry)
     return id
   }
+  it('starts at the last headline with k without opening or marking it read', async () => {
+    const {actions, onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    fireEvent.keyDown(document.body, {key: 'k'})
+    expect(document.activeElement).toBe([...container.querySelectorAll('.front-headline a')].at(-1))
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(actions.act).not.toHaveBeenCalled()
+  })
+
+  it('leaves typing alone when a story is selected', async () => {
+    const {actions, onOpen, container} = mountActions()
+    await screen.findByText('Lead story')
+    selectFirst(container)
+    const input = document.createElement('input')
+    container.appendChild(input)
+    input.focus()
+    for (const key of ['j', 'o', 'e']) fireEvent.keyDown(input, {key})
+    expect(document.activeElement).toBe(input)
+    expect(onOpen).not.toHaveBeenCalled()
+    expect(actions.act).not.toHaveBeenCalled()
+  })
+
+  it('moves from the current story while acting on the open secondary source', async () => {
+    const source = entry(4, 'Other source')
+    current = page('rev-1', [
+      story('entry:1', 'Lead story'),
+      story('entry:2', 'Second story', {coverage: [
+        {entry: entry(2, 'Second story'), source_title: 'Headline'},
+        {entry: source, source_title: 'Other'},
+      ]}),
+      story('entry:3', 'Next story'),
+    ])
+    const {actions, onOpen} = mountActions(true, true, source)
+    await screen.findByText('Second story')
+    fireEvent.keyDown(document.body, {key: 'f'})
+    expect(actions.act).toHaveBeenCalledWith(source, 'kept', true)
+    fireEvent.keyDown(document.body, {key: 'j'})
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({id: 3}))
+  })
+
+  it('does not open or change a selection that has since been deleted', async () => {
+    current = page('rev-1', [story('entry:1', 'Original', {coverage: [
+      {entry: entry(1), source_title: 'Removed'},
+      {entry: entry(2, 'Replacement'), source_title: 'Remaining'},
+    ]})])
+    const {actions, onOpen} = mountActions({deleted: value => value.id === 1}, false, entry(1))
+    await screen.findByText('Replacement')
+    fireEvent.keyDown(document.body, {key: 'e'})
+    fireEvent.keyDown(document.body, {key: 'o'})
+    expect(actions.act).not.toHaveBeenCalled()
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
   it('archives, snoozes, stars and marks the selected story read', async () => {
     let later = false
     const act = vi.fn(async (_entry: Entry, register: Parameters<ReaderActions['act']>[1], value: Parameters<ReaderActions['act']>[2]) => {
@@ -565,6 +618,7 @@ describe('keyboard story actions', () => {
     const id = selectFirst(container)
     fireEvent.keyDown(document.body, {key: 'e', repeat: true})
     fireEvent.keyDown(document.body, {key: 'e', ctrlKey: true})
+    fireEvent.keyDown(document.body, {key: 'e', isComposing: true})
     fireEvent.keyDown(document.body, {key: 'MediaPlay'})
     expect(actions.act).not.toHaveBeenCalled()
     fireEvent.keyDown(document.body, {key: 'e'})

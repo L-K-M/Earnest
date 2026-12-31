@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -212,6 +213,10 @@ func jsonFeedAuthor(m map[string]any) string {
 	return ""
 }
 
+// Match the whole version identifier. Allow later 1.x revisions and
+// publisher variations such as an omitted scheme or trailing slash.
+var jsonFeedV1URL = regexp.MustCompile(`^(?:(?:https?:)?//)?(?:www\.)?jsonfeed\.org/version/1(?:\.[0-9]+)?/?$`)
+
 // supportedJSONFeedVersion accepts the JSON Feed version URL and the bare
 // 1.x version strings some publishers send, but rejects other versions rather
 // than guessing at their shape.
@@ -220,7 +225,7 @@ func supportedJSONFeedVersion(v string) bool {
 	if v == "1" || v == "1.0" || v == "1.1" {
 		return true
 	}
-	return strings.Contains(v, "jsonfeed.org/version/1")
+	return jsonFeedV1URL.MatchString(v)
 }
 
 // expectDelim checks a JSON delimiter token.
