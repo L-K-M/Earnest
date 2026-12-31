@@ -38,3 +38,30 @@ func TestHTTPAgentNotificationStatus(t *testing.T) {
 		t.Fatal(rec.Body)
 	}
 }
+
+func TestNotificationReleaseStatus(t *testing.T) {
+	f := newAPIFixture(t, storetest.NewTemplate(t))
+	agent, _ := surfaceAgent(t, f)
+	const path = "/v1/notifications/release-status"
+	requireStatus(t, f.do(t, http.MethodGet, path, nil, agent), http.StatusForbidden)
+	gen := generation(t, f)
+	check := func(want bool) {
+		t.Helper()
+		rec := f.do(t, http.MethodGet, path, nil, f.session())
+		requireStatus(t, rec, http.StatusOK)
+		got := decodeBody[struct {
+			Generation string
+			Released   bool
+		}](t, rec)
+		if got.Generation != gen || got.Released != want {
+			t.Fatalf("release state: %+v", got)
+		}
+	}
+	check(true)
+	if _, err := f.db.Pool().Exec(t.Context(), "UPDATE system SET notifications_released=false WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	requireStatus(t, f.do(t, http.MethodPost, "/v1/notifications:release", releaseBody{Generation: gen, OpID: "release-status-test"}, f.session()), http.StatusOK)
+	check(true)
+}

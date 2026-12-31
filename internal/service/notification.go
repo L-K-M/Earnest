@@ -419,6 +419,21 @@ func (s *Service) MuteAgent(ctx context.Context, a Actor, principal int64, mode 
 	})
 }
 
+// NotificationReleaseStatus distinguishes a restore from a quiet-hours hold.
+type NotificationReleaseStatus struct {
+	Generation string `json:"generation"`
+	Released   bool   `json:"released"`
+}
+
+func (s *Service) NotificationReleaseStatus(ctx context.Context, a Actor) (NotificationReleaseStatus, error) {
+	var status NotificationReleaseStatus
+	if err := s.notificationHuman(ctx, a); err != nil {
+		return status, err
+	}
+	err := s.store.Pool().QueryRow(ctx, "SELECT generation::text, notifications_released FROM system WHERE singleton").Scan(&status.Generation, &status.Released)
+	return status, err
+}
+
 // ReleaseNotifications opens the current generation only. Old pending rows remain withheld.
 func (s *Service) ReleaseNotifications(ctx context.Context, a Actor, generation, opID string) error {
 	if a.Kind != PrincipalHuman {

@@ -153,6 +153,9 @@ var rightsDecisions = map[string]rightsPolicy{
 	"unmute-agent":             rightsHuman,
 	"unsubscribe":              rightsHuman,
 	"vapid-public-key":         rightsHuman,
+
+	// Restore state is available only to the human who can release delivery.
+	"notification-release-status": rightsHuman,
 }
 
 func (p rightsPolicy) allowsAgent(scope service.Scope) bool {

@@ -45,7 +45,7 @@ it('shows filtered activity and session changes',async()=>{
  vi.mocked(request).mockResolvedValue([row]);mount(<SessionChanges since="2026-01-01T00:00:00Z"/>);expect(await screen.findByText('Agent changes this session:')).toBeTruthy()
 })
 it('shows notification provenance, inert note, mute controls and release',async()=>{
- vi.mocked(request).mockImplementation(async path=>path==='/v1/notifications/8'?notification:path.startsWith('/v1/notifications?')?[notification]:path==='/v1/bootstrap'?{generation:'g'}:{})
+ vi.mocked(request).mockImplementation(async path=>path==='/v1/notifications/8'?notification:path.startsWith('/v1/notifications?')?[notification]:path==='/v1/notifications/release-status'?{generation:'g',released:false}:{})
  const view=mount(<Notifications onOpen={vi.fn()} onOpenSettings={vi.fn()}/>);fireEvent.click(await screen.findByText(/Scout · alert/));await screen.findByText(hostile)
  expect(view.container.querySelectorAll('a,img,script')).toHaveLength(0);expect(screen.getByText(/Matching rule: 4/)).toBeTruthy();expect(screen.queryByText('Unmute Scout')).toBeNull()
  fireEvent.click(screen.getByText('Mute Scout'));await waitFor(()=>expect(vi.mocked(request).mock.calls.some(([path,opts])=>path==='/v1/agents/2/mute' && opts?.method==='PUT')).toBe(true))
@@ -117,9 +117,23 @@ it('hides the release button when no notification is held',async()=>{
  expect(screen.queryByRole('button',{name:'Release current notifications'})).toBeNull()
 })
 
-it('shows the release button when a notification is held',async()=>{
- vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/notifications?')?[notification]:path==='/v1/bootstrap'?{generation:'g'}:{})
+it('offers release after restoration even with an empty notification list',async()=>{
+ vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/notifications?')?[]:path==='/v1/notifications/release-status'?{generation:'g',released:false}:{})
+ mount(<Notifications onOpen={vi.fn()} onOpenSettings={vi.fn()}/>)
+ expect(await screen.findByRole('button',{name:'Release current notifications'})).toBeTruthy()
+})
+it('does not offer release for a quiet-hours hold in a released generation',async()=>{
+ vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/notifications?')?[notification]:{generation:'g',released:true})
  mount(<Notifications onOpen={vi.fn()} onOpenSettings={vi.fn()}/>)
  await screen.findByText(/Scout · alert/)
- expect(screen.getByRole('button',{name:'Release current notifications'})).toBeTruthy()
+ expect(screen.queryByRole('button',{name:'Release current notifications'})).toBeNull()
+})
+it('requests newest activity and agent changes first',async()=>{
+ vi.mocked(request).mockImplementation(async path=>path.startsWith('/v1/activity?')?{activities:[row]}:[])
+ mount(<><ActivityScreen/><SessionChanges since="2026-01-01T00:00:00Z"/></>)
+ await screen.findByText('Scout')
+ for(const prefix of ['/v1/activity?', '/v1/activity/agent-changes?']){
+   const path=vi.mocked(request).mock.calls.find(([p])=>p.startsWith(prefix))?.[0] ?? ''
+   expect(new URL(path,location.href).searchParams.get('order')).toBe('desc')
+ }
 })

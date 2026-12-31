@@ -417,6 +417,14 @@ func TestAgentChangesToUnseenFiltersBeforeLimit(t *testing.T) {
 	if err != nil || len(page) != 1 || page[0].ID <= rows[0].ID {
 		t.Fatalf("second page: %v %v", page, err)
 	}
+	latest, err := f.s.AgentChangesToUnseen(ctx, f.a, time.Time{}, ActivityFilter{Desc: true, Limit: 1})
+	if err != nil || len(latest) != 1 || latest[0].ID != page[0].ID {
+		t.Fatalf("newest changes: %v %v", latest, err)
+	}
+	older, err := f.s.AgentChangesToUnseen(ctx, f.a, time.Time{}, ActivityFilter{Desc: true, BeforeID: page[0].ID, Limit: 1})
+	if err != nil || len(older) != 1 || older[0].ID != rows[0].ID {
+		t.Fatalf("older changes: %v %v", older, err)
+	}
 }
 
 func TestRevertPublishesChangeHint(t *testing.T) {
