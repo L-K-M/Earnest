@@ -232,7 +232,8 @@ it.each([
 
 it.each([
   {path:'/feeds/8/articles/4', shortcuts:true, hints:'j k: Next or previous; ?: All shortcuts'},
-  {path:'/today/articles/4', shortcuts:true, hints:'?: All shortcuts'},
+  {path:'/today/articles/4', shortcuts:true, hints:'j k: Next or previous; ?: All shortcuts'},
+  {path:'/today/articles/4', shortcuts:false, hints:''},
   // A feed that is gone shows an explanation instead of a list to move through.
   {path:'/feeds/99/articles/4', shortcuts:true, hints:'?: All shortcuts'},
   {path:'/feeds/8/articles/4', shortcuts:false, hints:''},
@@ -251,7 +252,7 @@ it.each([
     expect(act).not.toHaveBeenCalled()
     expect(location.pathname).toBe(path)
     fireEvent.keyDown(document.body,{key:'Escape'})
-    await waitFor(() => expect(location.pathname).toBe('/feeds/8'))
+    await waitFor(() => expect(location.pathname).toBe(path.startsWith('/today/') ? '/front' : '/feeds/8'))
   }
 })
 

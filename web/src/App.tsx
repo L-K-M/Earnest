@@ -53,8 +53,8 @@ const GO_TO: Record<string, string> = {t:'/front', e:'/front?period=weekly', l:'
 const DAILY: FrontTarget = {kind: 'front', period: 'daily'}
 const THEME_COLORS: Record<string, string> = {light:'#f8f6ef', dark:'#1d1d1b', black:'#000000', eink:'#ffffff'}
 // The reader toolbar's spare room recalls the shortcuts that work beside it,
-// most useful first. j and k need an article list's key handler; the Front
-// page and a list that is gone have none, so their reader recalls the help.
+// most useful first. Both the front page and the river handle j and k.
+// A missing list only offers help.
 const HELP_HINT: KeyHint = {keys:['?'], label:'All shortcuts'}
 // Said once above the form when a session ended by itself.
 const SESSION_ENDED_NOTICE = 'Your session ended. Sign in to continue where you left off.'
@@ -822,7 +822,7 @@ function Session({ended, onEnded, onResumed, onLogout}: {ended: 'expired' | null
 
   function readerPane(): ReactNode {
     if (!reading) return <ReaderPlaceholder shortcuts={shortcuts} />
-    if (openEntry) return <Reader key={openEntry.id} userID={userID} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} entryID={openEntry.id} userID={userID} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'river' && !resolved.missing ? LIST_READER_HINTS : READER_HINTS} />
+    if (openEntry) return <Reader key={openEntry.id} userID={userID} onOpen={openElsewhere} entry={openEntry} subscription={subs.find(sub => sub.id === openEntry.subscription_id)} settings={settings} actions={actions} onSettings={savedSettings} onNotify={notify} renderBody={url => <ArticleFrame src={url} entryID={openEntry.id} userID={userID} />} onClose={closeReader} hints={!shortcuts ? [] : route.name === 'front' || (route.name === 'river' && !resolved.missing) ? LIST_READER_HINTS : READER_HINTS} />
     if (openQuery.isError) return <ReaderProblem error={openQuery.error} onBack={closeReader} onRetry={() => {void openQuery.refetch()}} />
     return <ReaderSkeleton />
   }

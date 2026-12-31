@@ -31,12 +31,13 @@ const SESSION_ENDED = 'Your session ended. Sign in to continue where you left of
 // How the server answers from now on: normally, with Earnest's own 401 (the
 // session is gone), or with another server's 401 (a proxy or a captive
 // portal that knows nothing about sessions).
-let server: 'ok' | 'ended' | 'proxy'
+let server: 'ok' | 'ended' | 'proxy' | 'offline'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}})
 const unauthorized = () => new Response(JSON.stringify({type: '/problems/unauthorized', title: 'Unauthorized', status: 401}), {status: 401, headers: {'Content-Type': 'application/problem+json'}})
 const proxy = () => new Response('<html>Sign in to the network</html>', {status: 401, headers: {'Content-Type': 'text/html'}})
 
 function answer(path: string): Response {
+  if (server === 'offline') throw new TypeError('Failed to fetch')
   if (server === 'proxy') return proxy()
   if (path === '/v1/session/login') { server = 'ok'; return json({csrf_token: 'again'}) }
   if (server === 'ended') return unauthorized()
@@ -90,11 +91,11 @@ it('returns to sign-in when the server ends the session, and comes back to the s
   expect(screen.queryByText(SESSION_ENDED)).toBeNull()
 })
 
-it('keeps the session when another server answers 401', async () => {
+it.each(['proxy', 'offline'] as const)('keeps the session after a %s failure', async failure => {
   history.replaceState(null, '', '/front')
   render(app)
   await screen.findByRole('heading', {name: 'No stories in this window'})
-  server = 'proxy'
+  server = failure
   await act(async () => { await app.props.client.refetchQueries({queryKey: ['front']}) })
   // More than one part of the page may report its failed request.
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)

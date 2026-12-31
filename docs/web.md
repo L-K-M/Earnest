@@ -96,7 +96,7 @@ its direct feeds unfiled. Folder nesting is preserved in sync and OPML exports.
    screens), `/` searches, `?` shows help, and Ctrl+K or Command+K opens the
    command palette. Single-key commands ignore text fields, editable regions
    and dialogs, and respect the account off switch. While they are on and
-   there is room, the reader's toolbar shows `j` and `k` (in a list, not on the
+   there is room, the reader's toolbar shows `j` and `k` (in a list or on the
    Front page) and `?` between the article's actions and the links out, on
    devices with a mouse or trackpad. Rows are links, so an
    article opens in a new tab with the usual modifier click.
