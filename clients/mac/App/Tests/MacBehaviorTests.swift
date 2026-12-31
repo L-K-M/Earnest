@@ -70,6 +70,51 @@ import EarnestKit
         ContentHTTP.assertFinished()
     }
 
+    func testFailedRapidEditsRestoreTheConfirmedCadence() async throws {
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "PATCH"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        model.setCadence(1, "now")
+        model.setCadence(1, "week")
+        try await waitUntil { model.error != nil }
+        XCTAssertEqual(model.feeds.first?.cadence, "today")
+        ContentHTTP.assertFinished()
+    }
+
+    func testPendingEditFailsAfterAnEarlierEditWasConfirmed() async throws {
+        let started = DispatchSemaphore(value: 0)
+        let firstResponse = DispatchSemaphore(value: 0)
+        let session = ContentHTTP.install([
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "today"))]"),
+            .init(path: "/v1/subscriptions/1", body: feedJSON(cadence: "now"), method: "PATCH",
+                  beforeResponse: { started.signal(); _ = firstResponse.wait(timeout: .now() + 5) }),
+            .init(path: "/v1/subscriptions", body: "[\(feedJSON(cadence: "now"))]"),
+            .init(path: "/v1/subscriptions/1", status: 500,
+                  body: #"{"type":"about:blank","title":"Server","status":500}"#, method: "PATCH"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let api = try EarnestAPI(baseURL: URL(string: "https://api.test")!, tokenStore: ContentTokens(), session: session)
+        let model = try makeModel(api: api)
+        defer { model.signOut() }
+        await model.refreshFeeds()
+        model.setCadence(1, "now")
+        try await waitUntil { started.wait(timeout: .now()) == .success }
+        model.setCadence(1, "week")
+        XCTAssertEqual(model.feeds.first?.cadence, "week")
+        firstResponse.signal()
+        try await waitUntil { model.error != nil }
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.feeds.first?.cadence, "now")
+        ContentHTTP.assertFinished()
+    }
+
     func testCancellingACadenceEditBeforeSendingRestoresTheOldValue() async throws {
         let session = ContentHTTP.install([
             .init(path: "/v1/subscriptions/1", status: 500,
