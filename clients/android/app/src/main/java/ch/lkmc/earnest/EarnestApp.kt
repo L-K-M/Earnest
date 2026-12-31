@@ -342,7 +342,7 @@ internal fun MainScaffold(
     // article once the account has restored. A notification needs the
     // account to look up its article.
     LaunchedEffect(intentDelivery, state.accountKey) {
-        if (intentDelivery == openedDelivery || state.accountKey == null) return@LaunchedEffect
+        if (intentDelivery == openedDelivery) return@LaunchedEffect
         val entryId = when {
             initialEntry != null -> initialEntry
             notificationId != null -> {
@@ -361,6 +361,12 @@ internal fun MainScaffold(
     // Runs again after a rotation or process restore; the load fetches what
     // the reader shows, and only the reader reporting it showing marks it read.
     LaunchedEffect(selected, state.accountKey, readerRetry) {
+        // A cold-start link can open before the account is restored. Bind
+        // it once to the first session that can load the selected article.
+        val pending = readOnLoad
+        if (pending != null && pending.session == null && pending.entryId == selected && state.accountKey != null) {
+            readOnLoad = pending.copy(session = state.accountKey)
+        }
         reader.load(selected, state.accountKey) { id ->
             if (model.loadEntry(id) == null) throw java.io.IOException("This entry is no longer available.")
             // A signed URL or a cached result alone marks nothing: the pending

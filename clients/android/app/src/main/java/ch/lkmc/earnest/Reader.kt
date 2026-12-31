@@ -336,8 +336,8 @@ internal fun createReaderWebView(
     onPageLoaded: () -> Unit = {},
     onScrollRefused: () -> Unit = {},
     onLiveContent: () -> Unit = {},
-    onFallback: () -> Unit = {},
     onDisplayed: (WebView) -> Unit = {},
+    onFallback: () -> Unit = {},
 ): WebView {
     val allowedOrigin = url?.toUri()
     fun allowed(uri: android.net.Uri): Boolean = allowedOrigin != null &&
